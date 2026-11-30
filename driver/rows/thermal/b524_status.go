@@ -5,6 +5,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/roweval"
 )
 
+// B524CircuitRawStatus defines the native one-byte status row for a circuit instance.
 func B524CircuitRawStatus(instance byte) roweval.NativeRow[input.B524Selector] {
 	return roweval.NativeRow[input.B524Selector]{
 		ID:   "circuit_unknown_10",
@@ -14,6 +15,7 @@ func B524CircuitRawStatus(instance byte) roweval.NativeRow[input.B524Selector] {
 	}
 }
 
+// EvaluateB524CircuitRawStatus evaluates a circuit status reply with exactly one payload byte.
 func EvaluateB524CircuitRawStatus(instance byte, acquired roweval.Acquired[input.B524Selector]) (roweval.Evaluation, error) {
 	if len(acquired.Payload) != 1 {
 		return roweval.Evaluation{}, nil

@@ -43,21 +43,44 @@ type VaillantCatalogueReply struct {
 	Decode json.RawMessage `json:"decode,omitempty"`
 }
 
-// DecodeVaillantCatalogue decodes a retained B519 positive logical body. The
-// operation comes from the corresponding request. Other services keep raw evidence.
+// DecodeVaillantCatalogue interprets a retained logical reply. The operation
+// comes from the corresponding request, and the raw input is retained independently.
 func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte) (VaillantCatalogueReply, error) {
 	result := VaillantCatalogueReply{Raw: bytes.Clone(logical)}
-	if primary != 0xb5 || secondary != 0x19 {
+	if primary != 0xb5 {
 		return result, nil
 	}
-	result.Found = true
+	var err error
+	switch secondary {
+	case 0x01, 0x02:
+		result.Found = true
+		result.Decode, err = decodeLegacyReply(secondary)
+	case 0x12:
+		if operation == 0x06 {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpDHW(logical)
+		}
+	case 0x19:
+		result.Found = true
+		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)
+	case 0x23:
+		if operation == 3 || operation == 6 || operation == 7 {
+			result.Found = true
+			result.Decode, err = decodeModuleSensors(operation, logical)
+		}
+	}
+	return result, err
+}
+
+func evaluateLogicalReply(secondary, operation byte, view string, logical []byte,
+	evaluate func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
 	input := struct {
 		Context map[string]any   `json:"context"`
 		Fields  map[string][]int `json:"fields"`
 	}{
 		Context: map[string]any{
-			"primary": primary, "secondary": secondary, "operation": operation,
-			"direction": "positive", "view": "logical-body",
+			"primary": byte(0xb5), "secondary": secondary, "operation": operation,
+			"direction": "positive", "view": view,
 		},
 		Fields: map[string][]int{"logical_object": make([]int, len(logical))},
 	}
@@ -66,8 +89,7 @@ func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte)
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	result.Decode, err = catalogvaillant.B519OpaqueViewInterpret(encoded)
-	return result, err
+	return evaluate(encoded)
 }

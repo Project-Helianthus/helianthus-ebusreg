@@ -11,10 +11,11 @@ import (
 )
 
 type catalogueReplyInput struct {
-	Primary   byte   `json:"primary"`
-	Secondary byte   `json:"secondary"`
-	Operation byte   `json:"operation"`
-	Logical   []byte `json:"logical"`
+	Primary     byte   `json:"primary"`
+	Secondary   byte   `json:"secondary"`
+	Operation   byte   `json:"operation"`
+	Logical     []byte `json:"logical"`
+	Subselector *byte  `json:"subselector,omitempty"`
 }
 
 // DeclareVaillantCatalogueDecode registers the detached logical reply
@@ -27,7 +28,7 @@ func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semd
 		if err := json.Unmarshal(input, &reply); err != nil {
 			return nil, err
 		}
-		result, err := DecodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Logical)
+		result, err := decodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Subselector, reply.Logical)
 		if err != nil {
 			return nil, err
 		}
@@ -46,6 +47,10 @@ type VaillantCatalogueReply struct {
 // DecodeVaillantCatalogue interprets a retained logical reply. The operation
 // comes from the corresponding request, and the raw input is retained independently.
 func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte) (VaillantCatalogueReply, error) {
+	return decodeVaillantCatalogue(primary, secondary, operation, nil, logical)
+}
+
+func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *byte, logical []byte) (VaillantCatalogueReply, error) {
 	result := VaillantCatalogueReply{Raw: bytes.Clone(logical)}
 	if primary != 0xb5 {
 		return result, nil
@@ -55,11 +60,32 @@ func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte)
 	case 0x01, 0x02:
 		result.Found = true
 		result.Decode, err = decodeLegacyReply(secondary)
+	case 0x03:
+		if operation == 1 && subselector != nil && *subselector >= 1 && *subselector <= 5 {
+			result.Found = true
+			result.Decode, err = decodeHistoryReply(operation, logical)
+		} else if operation == 0 && subselector != nil {
+			result.Found = true
+			result.Decode, err = decodeCurrentCategories(*subselector, logical)
+		}
+	case 0x07:
+		if operation == 9 && subselector != nil && *subselector == 0x31 {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpLoad(logical)
+		}
 	case 0x12:
 		if operation == 0x06 {
 			result.Found = true
 			result.Decode, err = decodeHeatPumpDHW(logical)
 		}
+	case 0x16:
+		if operation == 0x10 {
+			result.Found = true
+			result.Decode, err = decodeStatisticsReply(logical)
+		}
+	case 0x17:
+		result.Found = true
+		result.Decode, err = decodeTunnelReply(logical)
 	case 0x19:
 		result.Found = true
 		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)

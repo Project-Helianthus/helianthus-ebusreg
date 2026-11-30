@@ -633,6 +633,12 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 	)
 	poller.shadow = passive.shadow
 
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	baselinePoller, baselineProvider := prepareEnergyPoller(&energyCatalogueBus{})
+	baseline, err := fillEnergyCatalogues(baselinePoller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	for _, reply := range []struct {
 		register uint16
@@ -668,23 +674,38 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 		}
 	}
 
-	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
 	view, err := fillEnergyCatalogues(poller, context.Background(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertEnergyReads(t, bus.reads)
 	assertEnergyProjection(t, provider.EnergyTotals())
-	for _, totals := range []*output.EnergyTotals{&view, provider.EnergyTotals()} {
-		solar := energyDirectionNamed(totals, "solar_yield_total")
+	for _, pair := range [][2]*output.EnergyTotals{{&view, &baseline}, {provider.EnergyTotals(), baselineProvider.EnergyTotals()}} {
+		totals, baseline := pair[0], pair[1]
+		if !reflect.DeepEqual(totals.RegisterDirections, baseline.RegisterDirections) ||
+			!reflect.DeepEqual(totals.Gas, baseline.Gas) ||
+			!reflect.DeepEqual(totals.Electric, baseline.Electric) ||
+			!reflect.DeepEqual(totals.Solar, baseline.Solar) {
+			t.Fatalf("retained yields changed the existing energy projection: %+v", totals)
+		}
+		solar := catalogueDirectionNamed(totals.CatalogueDirections, "solar_yield_total")
 		if solar.ValueKWh == nil || *solar.ValueKWh != 42 || solar.Period != "all" || solar.Source != "solar" ||
 			solar.Usage != "yield" || solar.Freshness == "" || solar.ObservedAt != now.UTC().Format(time.RFC3339Nano) ||
 			!bytes.Equal(solar.Raw, []byte{42, 0, 0, 0}) {
 			t.Fatalf("retained solar yield = %+v", solar)
 		}
-		environment := energyDirectionNamed(totals, "environmental_yield_total")
+		environment := catalogueDirectionNamed(totals.CatalogueDirections, "environmental_yield_total")
 		if environment.ValueKWh != nil || !bytes.Equal(environment.Raw, []byte{7}) {
 			t.Fatalf("retained environmental yield = %+v", environment)
 		}
 	}
+}
+
+func catalogueDirectionNamed(directions []output.EnergyDirection, name string) output.EnergyDirection {
+	for _, item := range directions {
+		if item.Name == name {
+			return item
+		}
+	}
+	return output.EnergyDirection{}
 }

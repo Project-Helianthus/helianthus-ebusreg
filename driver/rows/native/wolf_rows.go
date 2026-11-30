@@ -1,8 +1,6 @@
 package native
 
 import (
-	"encoding/binary"
-
 	wolfcat "github.com/Project-Helianthus/helianthus-ebusreg/catalog/wolf"
 	"github.com/Project-Helianthus/helianthus-ebusreg/providers/wolf"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -40,6 +38,9 @@ func publishWolfFlow(observation VendorObservation, heatGenerator bool, publish 
 		field.Name != "temp_vorlauf_ist" || len(observation.Raw) != 2 {
 		return nil
 	}
-	kelvin := float64(int(binary.LittleEndian.Uint16(observation.Raw))*10+27315) / 100
-	return publish("thermal.measurement.heat_generator_flow_temperature", kelvin)
+	celsius, ok := field.Value.(float64)
+	if !ok {
+		return nil
+	}
+	return publish("thermal.measurement.heat_generator_flow_temperature", celsius+273.15)
 }

@@ -132,3 +132,21 @@ func checkVendorNamespace(t *testing.T, p VendorProfile, snapshot []VendorObserv
 		}
 	}
 }
+
+func TestEbusVendorWolfFlowBindingUsesDecodedValue(t *testing.T) {
+	observation := VendorObservation{
+		Command: VendorCommand{0x50, 0x22},
+		Raw:     []byte{0, 0},
+		Value:   wolfcat.Field{Name: "temp_vorlauf_ist", Value: 0.5},
+	}
+	called := false
+	if err := PublishVendorBinding(observation, true, func(id semreg.DefinitionID, kelvin float64) error {
+		called = true
+		if id != "thermal.measurement.heat_generator_flow_temperature" || kelvin != 273.65 {
+			t.Fatalf("binding = %s %v", id, kelvin)
+		}
+		return nil
+	}); err != nil || !called {
+		t.Fatalf("binding called %v, err %v", called, err)
+	}
+}

@@ -134,8 +134,8 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 			totals.Solar = published.Solar
 		}
 	}
-	totals.SetRegisterDirections(append(directions, retainedEnergyDirections(p)...))
-	totals.SetCatalogueDirections(catalogue)
+	totals.SetRegisterDirections(directions)
+	totals.SetCatalogueDirections(append(catalogue, retainedEnergyDirections(p)...))
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
 	if !p.catalogueState().storeEnergy(totals) {

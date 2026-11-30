@@ -41,7 +41,7 @@ func TestVaillantCatalogueDecodeB519(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			encoded, err := json.Marshal(catalogueReplyInput{0xb5, tc.secondary, tc.operation, tc.logical})
+			encoded, err := json.Marshal(catalogueReplyInput{Primary: 0xb5, Secondary: tc.secondary, Operation: tc.operation, Logical: tc.logical})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -92,10 +92,13 @@ func EnergyCandidates() ([]output.EnergyResidual, error) {
 func EnergySweepReads(family string) []RegisterRead {
 	reads := RegisterSweep(nativepoints.DeviceClassController, family, nil, nil)
 	return slices.DeleteFunc(reads, func(read RegisterRead) bool {
-		key := read.Selector
-		return key.Opcode != 2 || key.Group != 0 ||
-			(key.Register != 0x003d && key.Register != 0x003e)
+		return !isEnergyYield(read.Selector)
 	})
+}
+
+func isEnergyYield(key RegisterSelector) bool {
+	return key.Primary == 0xb5 && key.Secondary == 0x24 && key.Opcode == 2 && key.Group == 0 &&
+		(key.Register == 0x003d || key.Register == 0x003e)
 }
 
 // EnergySweepDirection projects a retained lifetime yield beside the energy
@@ -112,7 +115,9 @@ func EnergySweepDirection(entry RetainedRegister, freshness string) output.Energ
 	case 0x003e:
 		direction.Source = "environment"
 	}
-	if entry.Native != nil && entry.Native.NativeUnit == "kWh" {
+	if entry.DecodeError != nil {
+		direction.Label = entry.DecodeError.Error()
+	} else if entry.Native != nil && entry.Native.NativeUnit == "kWh" {
 		if kwh, err := strconv.ParseFloat(entry.Native.Native, 64); err == nil && kwh != 0xffffffff {
 			direction.ValueKWh = &kwh
 		}

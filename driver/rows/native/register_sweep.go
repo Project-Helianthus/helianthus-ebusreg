@@ -106,6 +106,13 @@ func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(na
 			point.Codec = nativepoints.CodecUint8
 		}
 	}
+	if isEnergyYield(read.Selector) && bytes.Equal(raw, []byte{0xff, 0xff, 0xff, 0xff}) {
+		entry.DecodeError = &nativepoints.DecodeError{
+			DeviceClass: point.DeviceClass, Name: point.Name,
+			Failure: nativepoints.DecodeSentinel, Length: len(raw), Width: 4,
+		}
+		return entry
+	}
 	value, err := decode(point, raw)
 	if err != nil {
 		entry.DecodeError = err

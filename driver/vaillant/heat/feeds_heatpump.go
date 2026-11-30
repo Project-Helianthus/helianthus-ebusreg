@@ -8,20 +8,20 @@ func PumpFeeds() []Feed {
 		{
 			ID: "heatpump.high_pressure", Subject: "refrigerant", Selector: "14 00",
 			InstanceMin: min, InstanceMax: max, NativeName: "refrigerant_high_pressure", NativeUnit: "bar",
-			Element: "thermal.measurement.refrigerant_high_side_pressure", Conversion: "bar", Grade: "Hypothesis",
-			SourceRank: sourceRankPrimary, Hold: "pressure reference is not stated",
+			Conversion: "namespace", Grade: "Hypothesis",
+			SourceRank: sourceRankPrimary, Gap: "pressure reference is not stated",
 		},
 		{
 			ID: "heatpump.low_pressure", Subject: "refrigerant", Selector: "15 00",
 			InstanceMin: min, InstanceMax: max, NativeName: "refrigerant_low_pressure", NativeUnit: "bar",
-			Element: "thermal.measurement.refrigerant_low_side_pressure", Conversion: "bar", Grade: "Hypothesis",
-			SourceRank: sourceRankPrimary, Hold: "pressure reference is not stated",
+			Conversion: "namespace", Grade: "Hypothesis",
+			SourceRank: sourceRankPrimary, Gap: "pressure reference is not stated",
 		},
 		{
 			ID: "heatpump.high_pressure_interface", Subject: "refrigerant", Selector: "54 02 00 6A 09",
 			InstanceMin: min, InstanceMax: max, NativeName: "refrigerant_high_pressure", NativeUnit: "bar",
-			Element: "thermal.measurement.refrigerant_high_side_pressure", Conversion: "bar", Grade: "Hypothesis",
-			SourceRank: sourceRankSecondary, Hold: "pressure reference is not stated",
+			Conversion: "namespace", Grade: "Hypothesis",
+			SourceRank: sourceRankSecondary, Gap: "pressure reference is not stated",
 		},
 		{
 			ID: "heatpump.condensing", Subject: "refrigerant", Selector: "54 02 00 A6 0E",

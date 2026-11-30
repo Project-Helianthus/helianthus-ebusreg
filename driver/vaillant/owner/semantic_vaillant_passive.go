@@ -84,7 +84,11 @@ func waitForPassiveShadowRetry(ctx context.Context) bool {
 }
 
 func (p *vaillantSemanticPoller) handleAdjudicatedPassiveEvent(event engine.AdjudicatedPassiveEvent) {
-	if p == nil || p.shadow == nil {
+	if p == nil {
+		return
+	}
+	p.retainPassiveVWZHydraulics(event)
+	if p.shadow == nil {
 		return
 	}
 	if event.Disposition != engine.DedupDispositionUnmatchedThirdParty ||

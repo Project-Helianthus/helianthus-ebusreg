@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -46,13 +47,17 @@ type RegisterRead struct {
 
 	point            nativepoints.Point
 	oneByteCandidate bool
+	serviceData      []byte
+	serviceDecode    func([]byte) (json.RawMessage, error)
 }
 
 // Request builds the wire frame for this read between the given source and target.
 func (read RegisterRead) Request(source, target byte) protocol.Frame {
 	key := read.Selector
 	frame := protocol.Frame{Source: source, Target: target, Primary: key.Primary, Secondary: key.Secondary}
-	if key.Secondary == 0x09 && key.Opcode == 0x54 {
+	if read.serviceData != nil {
+		frame.Data = bytes.Clone(read.serviceData)
+	} else if key.Secondary == 0x09 && key.Opcode == 0x54 {
 		frame.Data = binary.BigEndian.AppendUint16([]byte{key.Opcode, key.Group, key.Instance}, key.Register)
 	} else if key.Secondary == 0x09 {
 		frame.Data = binary.BigEndian.AppendUint16([]byte{key.Opcode}, key.Register)
@@ -73,6 +78,7 @@ type RetainedRegister struct {
 	SI          *nativepoints.Value
 	DecodeError error `json:"-"`
 	Candidate   *RegisterWidthCandidate
+	Catalogue   json.RawMessage `json:"catalogue,omitempty"`
 }
 
 // RegisterWidthCandidate records an alternative reply width and its evidence level.
@@ -95,6 +101,10 @@ func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(na
 	entry := RetainedRegister{
 		Selector: read.Selector, Name: read.Name, Level: read.Level,
 		Raw: bytes.Clone(raw), ReceivedAt: receivedAt,
+	}
+	if read.serviceDecode != nil {
+		entry.Catalogue, entry.DecodeError = read.serviceDecode(raw)
+		return entry
 	}
 	point := read.point
 	if point.Codec == nativepoints.CodecUnknown {

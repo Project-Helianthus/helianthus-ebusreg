@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
@@ -66,6 +67,9 @@ func refreshEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, ses
 func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, session semdriver.Session) (output.EnergyTotals, error) {
 	if p.catalogueStateReleased() {
 		return output.EnergyTotals{}, errCatalogueStateReleased
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	catalogue, residuals, candidates, err := loadEnergyCatalogueRows(p)
 	if err != nil {
@@ -134,7 +138,12 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		}
 	}
 	totals.SetRegisterDirections(directions)
-	totals.SetCatalogueDirections(append(catalogue, retainedEnergyDirections(p)...))
+	var statistics []output.EnergyDirection
+	for _, sample := range p.readEnergyStatistics(ctx, session, acquisition, reference) {
+		entry := sample.read.Retain(sample.raw, sample.at)
+		statistics = append(statistics, native.EnergyStatisticsDirection(entry, string(sample.freshness)))
+	}
+	totals.SetCatalogueDirections(slices.Concat(catalogue, retainedEnergyDirections(p), statistics))
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
 	if !p.catalogueState().storeEnergy(totals) {

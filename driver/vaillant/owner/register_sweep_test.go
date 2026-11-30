@@ -200,7 +200,8 @@ func TestVaillantControllerCodebookFamilyUsesBusIdentity(t *testing.T) {
 		"BASV2": "controller-720", "CTLV2": "controller-720", "BASS2": "controller-720", "Unknown": "unknown",
 	} {
 		p := &vaillantSemanticPoller{controller: 0x15, reg: newTestRegistry(registry.DeviceInfo{Address: 0x15, DeviceID: id})}
-		if got := p.codebookFamily(); got != want {
+		identity, _ := p.controllerIdentity()
+		if got := controllerCodebookFamily(identity); got != want {
 			t.Errorf("bus identity %q family = %q, want %q", id, got, want)
 		}
 	}
@@ -261,6 +262,124 @@ func TestVaillantRegisterSweepUsesHeatPumpIdentityWithoutController(t *testing.T
 			entries := p.registerSweep.snapshot(0x08)
 			if count == 0 || len(entries) != count || !bytes.Equal(entries[0].Raw, []byte{0x42}) {
 				t.Fatalf("heat-pump requests=%d, entries=%d", count, len(entries))
+			}
+		})
+	}
+}
+
+func TestVaillantPublishedCodebookKeepsRegisteredIdentity(t *testing.T) {
+	p := &vaillantSemanticPoller{controller: 0x15, reg: newTestRegistry(registry.DeviceInfo{Address: 0x15, DeviceID: "BASV2"})}
+	if got := p.codebookFamily(); got != "basv2" {
+		t.Fatalf("published catalogue lookup = %q, want basv2", got)
+	}
+}
+
+func TestVaillantRegisterSweepReadsIdentifiedFunctionModules(t *testing.T) {
+	now := time.Unix(100, 0)
+	p := &vaillantSemanticPoller{
+		tasks: newSemanticTaskScheduler(), scheduler: engine.NewSemanticReadScheduler(), source: 0x31,
+		configInterval: time.Minute,
+		reg: newTestRegistry(
+			registry.DeviceInfo{Address: 0x52, Manufacturer: "Vaillant", DeviceID: "VR_70"},
+			registry.DeviceInfo{Address: 0x26, Manufacturer: "Vaillant", DeviceID: "VR_71"},
+			registry.DeviceInfo{Address: 0x27, Manufacturer: "Vaillant", DeviceID: "VR66"},
+		),
+		nowFn: func() time.Time { return now },
+	}
+	raw := []byte{0xc9, 0x21, 7, 0, 0x80, 0x10, 0, 0xf0, 0xff, 0, 0, 0, 0, 0, 0xff, 0, 0}
+	want := map[byte][]byte{0x52: {3}, 0x26: {6, 7}}
+	got := make(map[byte][]byte)
+	p.sendFrameFn = func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if frame.Primary != 0xb5 || frame.Secondary != 0x23 || frame.Source != 0x31 || len(frame.Data) != 1 {
+			t.Fatalf("unexpected function module read: %+v", frame)
+		}
+		got[frame.Target] = append(got[frame.Target], frame.Data[0])
+		return &protocol.Frame{Data: raw}, nil
+	}
+	p.sweepRegisters(context.Background())
+	p.sweepRegisters(context.Background())
+	if len(got) != len(want) {
+		t.Fatalf("targets and requests = %x, want %x", got, want)
+	}
+	for target, operations := range want {
+		if !bytes.Equal(got[target], operations) {
+			t.Fatalf("target %02x operations = %x, want %x", target, got[target], operations)
+		}
+		entries := p.registerSweep.snapshot(target)
+		if len(entries) != len(operations) {
+			t.Fatalf("target %02x retained = %+v", target, entries)
+		}
+		for index, entry := range entries {
+			if entry.Selector != (native.RegisterSelector{Primary: 0xb5, Secondary: 0x23, Opcode: operations[index]}) ||
+				!bytes.Equal(entry.Raw, raw) || entry.Level != "Hypothesis" || !entry.ReceivedAt.Equal(now) ||
+				entry.DecodeError != nil || !bytes.Contains(entry.Catalogue, []byte(`"status-zero-valid"`)) {
+				t.Fatalf("unexpected module entry: %+v", entry)
+			}
+		}
+	}
+}
+
+func TestVaillantOwnerSchedulesNativeHeatPumpReads(t *testing.T) {
+	now := time.Unix(100, 0)
+	for _, id := range []string{"HMU00", "BAI00"} {
+		t.Run(id, func(t *testing.T) {
+			p := &vaillantSemanticPoller{
+				source: 0x31, stateInterval: 30 * time.Second,
+				reg:   newTestRegistry(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: id}),
+				nowFn: func() time.Time { return now },
+			}
+			var frames []protocol.Frame
+			p.sendFrameFn = func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				frames = append(frames, frame)
+				return &protocol.Frame{Data: []byte{0x80}}, nil
+			}
+			want := []struct {
+				key       semanticTaskKey
+				interval  time.Duration
+				secondary byte
+				payload   []byte
+			}{
+				{"refresh_native_heat_pump_hydraulics", 30 * time.Second, 0x12, []byte{0x13, 0}},
+				{"refresh_native_heat_pump_load", 5 * time.Second, 7, []byte{9, 0x31}},
+				{"refresh_native_heat_pump_status", 60 * time.Second, 7, []byte{9, 0}},
+			}
+			schedule := p.pollSchedule()
+			for i, item := range want {
+				var found bool
+				for _, task := range schedule.recurring {
+					if task.key != item.key {
+						continue
+					}
+					found = true
+					if task.interval != item.interval {
+						t.Fatalf("interval for %s = %s, want %s", item.key, task.interval, item.interval)
+					}
+					task.refresh(context.Background())
+				}
+				if !found {
+					t.Fatalf("no scheduled read for %s", item.key)
+				}
+				if id == "BAI00" {
+					if len(frames) != 0 {
+						t.Fatalf("boiler received heat-pump request: %+v", frames)
+					}
+					continue
+				}
+				if len(frames) != i+1 {
+					t.Fatalf("requests = %+v, expected %d", frames, i+1)
+				}
+				frame := frames[i]
+				if frame.Source != 0x31 || frame.Target != 0x08 || frame.Primary != 0xb5 ||
+					frame.Secondary != item.secondary || !bytes.Equal(frame.Data, item.payload) {
+					t.Fatalf("request = %+v, want secondary %02x data %x", frame, item.secondary, item.payload)
+				}
+			}
+			if id == "HMU00" {
+				entries := p.registerSweep.snapshot(0x08)
+				if len(entries) != 3 || !entries[2].ReceivedAt.Equal(now) || !bytes.Equal(entries[2].Raw, []byte{0x80}) ||
+					!bytes.Contains(entries[1].Catalogue, []byte(`"percent":-64`)) {
+					t.Fatalf("retained heat-pump service replies: %+v", entries)
+				}
 			}
 		})
 	}

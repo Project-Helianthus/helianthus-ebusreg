@@ -709,3 +709,65 @@ func catalogueDirectionNamed(directions []output.EnergyDirection, name string) o
 	}
 	return output.EnergyDirection{}
 }
+
+func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
+	bus := &energyCatalogueBus{}
+	p, _ := prepareEnergyPoller(bus)
+	p.reg = newTestRegistry(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "BASV2"})
+	p.controller, p.source = 0x15, 0x31
+	now := time.Date(2024, time.March, 15, 8, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+	b524 := p.sendFrameFn
+	seen := make(map[[3]byte]bool)
+	p.sendFrameFn = func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if frame.Secondary == 0x24 {
+			return b524(ctx, frame)
+		}
+		data := frame.Data
+		if frame.Primary != 0xb5 || frame.Secondary != 0x16 || frame.Target != 0x15 || frame.Source != 0x31 ||
+			len(data) != 8 || data[0] != 0x10 || data[1] > 3 || data[2] != 0xff || data[3] != 0xff ||
+			data[4] != 1 && data[4] != 3 && data[4] != 4 || data[5] != 3 && data[5] != 4 {
+			t.Fatalf("statistics request = %+v", frame)
+		}
+		want := [4]uint16{0, 0x306f, 0x3060, 0x3000}
+		if date := binary.LittleEndian.Uint16(data[6:]); date != want[data[1]] {
+			t.Fatalf("period %d date word = %04x, want %04x", data[1], date, want[data[1]])
+		}
+		key := [3]byte{data[1], data[4], data[5]}
+		if seen[key] {
+			t.Fatalf("duplicate statistics request %x", data)
+		}
+		seen[key] = true
+		reply := []byte{data[1], 0, 0, data[4], data[5], data[6], data[7], 0, 0x50, 0xc3, 0x47, 0xaa}
+		if key == [3]byte{2, 4, 4} {
+			reply[4] = 3 // The selector belongs to another usage.
+		}
+		return &protocol.Frame{Data: reply}, nil
+	}
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	totals, err := refreshEnergyCatalogues(p, context.Background(), session)
+	if err != nil || len(seen) != 24 {
+		t.Fatalf("statistics directions = %d, want 24; error %v", len(seen), err)
+	}
+	var matched, mismatch bool
+	for _, entry := range totals.CatalogueDirections {
+		if entry.Family != "B516" || entry.Period != "month" || entry.Source != "gas" {
+			continue
+		}
+		switch entry.Usage {
+		case "climate":
+			matched = entry.ValueKWh != nil && *entry.ValueKWh == 100 && entry.Freshness != "" &&
+				entry.ScopeYear == 2024 && entry.ScopeMonth == 3 && entry.ObservedAt == now.Format(time.RFC3339Nano) &&
+				len(entry.Raw) == 12 && entry.Raw[11] == 0xaa
+		case "hot_water":
+			mismatch = entry.ValueKWh == nil && len(entry.Raw) == 12 && entry.Label != ""
+		}
+	}
+	if !matched || !mismatch {
+		t.Fatalf("statistics accepted=%t, mismatched selector retained raw=%t", matched, mismatch)
+	}
+	entries := p.registerSweep.snapshot(0x15)
+	if len(entries) != 24 {
+		t.Fatalf("retained statistics reads = %d, want 24", len(entries))
+	}
+}

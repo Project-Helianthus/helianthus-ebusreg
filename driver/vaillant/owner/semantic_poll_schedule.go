@@ -6,6 +6,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 )
 
 // semanticPollTask describes submission only; refresh owns acquisition and publication.
@@ -252,5 +254,11 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		key: semanticTaskRefreshCurrentError, interval: p.boilerSlowInterval,
 		priority: semanticTaskPriorityLow, refresh: p.refreshCurrentError,
 	})
+	// B507 documents separate refresh periods for the load and opaque status.
+	schedule.recurring = append(schedule.recurring,
+		p.heatPumpServiceTask("refresh_native_heat_pump_load", 5*time.Second, native.HeatPumpLoadRead()),
+		p.heatPumpServiceTask("refresh_native_heat_pump_status", 60*time.Second, native.HeatPumpStatusRead()),
+		p.heatPumpServiceTask("refresh_native_heat_pump_hydraulics", p.stateInterval, native.HeatPumpHydraulicsRead()),
+	)
 	return schedule
 }

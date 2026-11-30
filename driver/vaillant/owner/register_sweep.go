@@ -13,6 +13,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 type sweepSample struct {
@@ -30,6 +31,11 @@ type sweepKey struct {
 type sweepDevice struct {
 	target byte
 	class  nativepoints.DeviceClass
+}
+
+type sweepServiceReads struct {
+	target byte
+	reads  []native.RegisterRead
 }
 
 type registerSweepState struct {
@@ -86,8 +92,20 @@ func (p *vaillantSemanticPoller) sweepRegisters(ctx context.Context) {
 		{controller, nativepoints.DeviceClassController},
 		{boiler, nativepoints.DeviceClassBoiler},
 	}
+	s := &p.registerSweep
+	if s.attempted == nil {
+		s.attempted = make(map[sweepKey]bool)
+	}
 	if p.reg != nil {
+		var serviceReads []sweepServiceReads
 		p.reg.IterateSnapshots(func(device registry.DeviceEntrySnapshot) bool {
+			target := snapshotTargetAddressForRouting(device)
+			if target == 0 {
+				return true
+			}
+			if reads := native.FunctionModuleReads(strings.TrimSpace(device.DeviceID)); len(reads) != 0 {
+				serviceReads = append(serviceReads, sweepServiceReads{target, reads})
+			}
 			// protocols/vaillant/ebus-vaillant-b509-heatpump-register-map.md defines distinct layouts for these identities.
 			var class nativepoints.DeviceClass
 			id := normalizeDeviceID(device.DeviceID)
@@ -99,14 +117,14 @@ func (p *vaillantSemanticPoller) sweepRegisters(ctx context.Context) {
 			default:
 				return true
 			}
-			devices = append(devices, sweepDevice{snapshotTargetAddressForRouting(device), class})
+			devices = append(devices, sweepDevice{target, class})
 			return true
 		})
-	}
-
-	s := &p.registerSweep
-	if s.attempted == nil {
-		s.attempted = make(map[sweepKey]bool)
+		for _, device := range serviceReads {
+			if !p.sweepReads(ctx, device.target, device.reads) {
+				return
+			}
+		}
 	}
 	for _, device := range devices {
 		if device.target == 0 {
@@ -115,7 +133,10 @@ func (p *vaillantSemanticPoller) sweepRegisters(ctx context.Context) {
 		var family string
 		var instances map[native.RegisterGroup][]byte
 		if device.class == nativepoints.DeviceClassController {
-			family = p.codebookFamily()
+			if p.reg != nil {
+				identity, _ := p.reg.LookupEntrySnapshot(device.target)
+				family = controllerCodebookFamily(identity)
+			}
 			scheduledGroups := make(map[byte]bool, len(remoteDeviceGroups))
 			for _, group := range remoteDeviceGroups {
 				scheduledGroups[group.group] = true
@@ -200,10 +221,13 @@ func (p *vaillantSemanticPoller) registerSweepInstances() map[native.RegisterGro
 
 func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey, read native.RegisterRead) bool {
 	watch := sweepWatch(key)
-	canonical := watch.Canonical()
+	var canonical string
+	if watch != nil {
+		canonical = watch.Canonical()
+	}
 	s := &p.registerSweep
 	s.mu.Lock()
-	scheduled := key.Opcode != 0x54 && s.scheduled[canonical]
+	scheduled := watch != nil && key.Opcode != 0x54 && s.scheduled[canonical]
 	sample := s.samples[key]
 	s.mu.Unlock()
 	if scheduled {
@@ -212,17 +236,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 
 	// The sweep uses the same freshness policy while leaving the foreground
 	// watch's cache untouched. The 54 extension has a distinct wire selector.
-	descriptor := semanticReadWatchDescriptorDefault(watch)
-	if p.watchObserver != nil && key.Opcode != 0x54 {
-		if observation := p.watchObserver.Observe(watch); observation.HasDescriptor {
-			descriptor = semanticReadWatchDescriptorFromObservation(watch, observation.Descriptor)
-		}
-	}
-	maxAge, err := descriptor.EffectiveFreshnessTTL(EngineCollaborator{})
-	if err != nil {
-		descriptor = semanticReadWatchDescriptorDefault(watch)
-		maxAge, _ = descriptor.EffectiveFreshnessTTL(EngineCollaborator{})
-	}
+	freshness, maxAge := p.sweepFreshness(watch, key.Opcode)
 	if !sample.at.IsZero() && p.now().Sub(sample.at) < maxAge {
 		return true
 	}
@@ -252,7 +266,8 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 	}
 
 	var receivedAt time.Time
-	cacheKey := fmt.Sprintf("sweep/%s/%02x/%02x/%02x", canonical, key.Opcode, key.Group, key.Instance)
+	cacheKey := fmt.Sprintf("sweep/%02x/%02x/%02x/%02x/%02x/%02x/%04x",
+		key.target, key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register)
 	value, err := p.scheduler.Get(ctx, cacheKey, maxAge, func(ctx context.Context) ([]byte, error) {
 		request := read.Request(source, key.target)
 		request.FrameType = protocol.FrameTypeInitiatorTarget
@@ -271,34 +286,147 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		return nil, fmt.Errorf("register sweep: missing matching reply")
 	})
 	if err == nil && !receivedAt.IsZero() {
-		s.mu.Lock()
-		if s.samples == nil {
-			s.samples = make(map[sweepKey]sweepSample)
-		}
-		s.samples[key] = sweepSample{read: read, raw: bytes.Clone(value), at: receivedAt, freshness: descriptor.FreshnessProfile}
-		s.mu.Unlock()
+		s.store(key, read, value, receivedAt, freshness)
 	}
 	return true
 }
 
-func sweepWatch(key sweepKey) engine.WatchKey {
-	if key.Secondary == 0x24 {
-		return engine.NewB524WatchKey(key.target, key.Opcode, key.Group, key.Instance, key.Register)
+func (p *vaillantSemanticPoller) sweepFreshness(watch engine.WatchKey, opcode byte) (engine.WatchFreshnessProfile, time.Duration) {
+	if watch == nil {
+		return engine.WatchFreshnessProfileConfig, p.configInterval
 	}
-	return engine.NewB509WatchKey(key.target, key.Register)
+	descriptor := semanticReadWatchDescriptorDefault(watch)
+	if p.watchObserver != nil && opcode != 0x54 {
+		if observation := p.watchObserver.Observe(watch); observation.HasDescriptor {
+			descriptor = semanticReadWatchDescriptorFromObservation(watch, observation.Descriptor)
+		}
+	}
+	maxAge, err := descriptor.EffectiveFreshnessTTL(EngineCollaborator{})
+	if err != nil {
+		descriptor = semanticReadWatchDescriptorDefault(watch)
+		maxAge, _ = descriptor.EffectiveFreshnessTTL(EngineCollaborator{})
+	}
+	return descriptor.FreshnessProfile, maxAge
+}
+
+func (s *registerSweepState) store(key sweepKey, read native.RegisterRead, raw []byte, at time.Time, freshness engine.WatchFreshnessProfile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.samples == nil {
+		s.samples = make(map[sweepKey]sweepSample)
+	}
+	s.samples[key] = sweepSample{read: read, raw: bytes.Clone(raw), at: at, freshness: freshness}
+}
+
+func (p *vaillantSemanticPoller) heatPumpServiceTask(key semanticTaskKey, interval time.Duration, read native.RegisterRead) semanticPollTask {
+	return semanticPollTask{key: key, interval: interval, priority: semanticTaskPriorityLow, refresh: func(ctx context.Context) {
+		const target = 0x08
+		if p.reg == nil {
+			return
+		}
+		device, ok := p.reg.LookupEntrySnapshot(target)
+		if !ok || snapshotTargetAddressForRouting(device) != target {
+			return
+		}
+		id := normalizeDeviceID(device.DeviceID)
+		if !strings.HasPrefix(id, "HMU") && (read.Selector.Secondary == 0x12 || id != "EHP00") {
+			return
+		}
+
+		p.readMu.Lock()
+		defer p.readMu.Unlock()
+		p.mu.Lock()
+		source, timeout := p.source, p.requestTimeout
+		p.mu.Unlock()
+		if timeout <= 0 {
+			timeout = 2 * time.Second
+		}
+		request := read.Request(source, target)
+		request.FrameType = protocol.FrameTypeInitiatorTarget
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		if reply, err := p.sendSemanticFrame(reqCtx, request); err == nil && reply != nil {
+			p.registerSweep.store(sweepKey{target, read.Selector}, read, reply.Data, p.now(), engine.WatchFreshnessProfileStateFast)
+		}
+	}}
+}
+
+func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, session semdriver.Session,
+	acquisition semdriver.CalendarAcquisition, reference semdriver.CalendarReference) []sweepSample {
+	p.mu.Lock()
+	target, source, timeout := p.controller, p.source, p.requestTimeout
+	p.mu.Unlock()
+	if target == 0 || p.reg == nil {
+		return nil
+	}
+	device, found := p.reg.LookupEntrySnapshot(target)
+	if !found || controllerCodebookFamily(device) != "controller-720" {
+		return nil
+	}
+	var instant time.Time
+	energy := p.energyLedger()
+	if energyResponseAdmitted(session, acquisition, energy, reference) {
+		instant = reference.Instant()
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	const freshness = engine.WatchFreshnessProfileConfig
+	var entries []sweepSample
+	for _, read := range native.EnergyStatisticsReads(instant) {
+		if ctx.Err() != nil {
+			break
+		}
+		dated := read.Selector.Group != 0
+		if dated && !energyResponseAdmitted(session, acquisition, energy, reference) {
+			break
+		}
+		request := read.Request(source, target)
+		request.FrameType = protocol.FrameTypeInitiatorTarget
+		p.readMu.Lock()
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		reply, err := p.sendSemanticFrame(reqCtx, request)
+		cancel()
+		p.readMu.Unlock()
+		if dated && !energyResponseAdmitted(session, acquisition, energy, reference) {
+			break
+		}
+		key := sweepKey{target, read.Selector}
+		if err == nil && reply != nil {
+			p.registerSweep.store(key, read, reply.Data, p.now(), freshness)
+		}
+		sample, ok := p.registerSweep.sample(key)
+		if ok && bytes.Equal(sample.read.Request(source, target).Data, request.Data) {
+			entries = append(entries, sample)
+		}
+	}
+	return entries
+}
+
+func sweepWatch(key sweepKey) engine.WatchKey {
+	switch key.Secondary {
+	case 0x24:
+		return engine.NewB524WatchKey(key.target, key.Opcode, key.Group, key.Instance, key.Register)
+	case 0x09:
+		return engine.NewB509WatchKey(key.target, key.Register)
+	default:
+		return nil
+	}
 }
 
 func sweepPayload(key native.RegisterSelector, reply []byte) ([]byte, bool) {
 	switch {
 	case key.Secondary == 0x24:
 		return parseB524ReadPayload(reply, key.Opcode, key.Group, key.Instance, key.Register)
-	case key.Opcode == 0x54:
+	case key.Secondary == 0x09 && key.Opcode == 0x54:
 		if len(reply) < 4 || reply[0] != key.Group || reply[1]&1 == 0 ||
 			reply[2] != byte(key.Register>>8) || reply[3] != byte(key.Register) {
 			return nil, false
 		}
 		return reply[4:], true
-	default:
+	case key.Secondary == 0x09:
 		return parseB509ReadPayload(reply, key.Register)
+	default:
+		return reply, true
 	}
 }

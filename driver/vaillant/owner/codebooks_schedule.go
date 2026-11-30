@@ -42,22 +42,22 @@ func (p *vaillantSemanticPoller) refreshPublishedCatalogues(ctx context.Context)
 	}
 }
 
-// codebookFamily resolves the controller identification to its catalogue family.
 func (p *vaillantSemanticPoller) codebookFamily() string {
+	snapshot, _ := p.controllerIdentity()
+	return strings.ToLower(strings.TrimSpace(snapshot.DeviceID))
+}
+
+func (p *vaillantSemanticPoller) controllerIdentity() (registry.DeviceEntrySnapshot, bool) {
 	if p == nil || p.reg == nil {
-		return ""
+		return registry.DeviceEntrySnapshot{}, false
 	}
 	p.mu.Lock()
 	controller := p.controller
 	p.mu.Unlock()
 	if controller == 0 {
-		return ""
+		return registry.DeviceEntrySnapshot{}, false
 	}
-	snapshot, ok := p.reg.LookupEntrySnapshot(controller)
-	if !ok {
-		return ""
-	}
-	return controllerCodebookFamily(snapshot)
+	return p.reg.LookupEntrySnapshot(controller)
 }
 
 func controllerCodebookFamily(device registry.DeviceEntrySnapshot) string {

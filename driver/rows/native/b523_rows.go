@@ -6,6 +6,26 @@ import (
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 )
 
+// FunctionModuleReads returns the documented B523 sensor requests for an identified module.
+func FunctionModuleReads(deviceID string) []RegisterRead {
+	switch deviceID {
+	case "VR_70":
+		return []RegisterRead{moduleSensorRead(3, "module_sensor_data")}
+	case "VR_71":
+		return []RegisterRead{moduleSensorRead(6, "module_sensor_data_1"), moduleSensorRead(7, "module_sensor_data_2")}
+	default:
+		return nil
+	}
+}
+
+func moduleSensorRead(operation byte, name string) RegisterRead {
+	return RegisterRead{
+		Selector: RegisterSelector{Primary: 0xb5, Secondary: 0x23, Opcode: operation},
+		Name:     name, Level: "Hypothesis", serviceData: []byte{operation},
+		serviceDecode: func(body []byte) (json.RawMessage, error) { return decodeModuleSensors(operation, body) },
+	}
+}
+
 func decodeModuleSensors(operation byte, logical []byte) (json.RawMessage, error) {
 	views := make(map[string]json.RawMessage, 2)
 	for _, view := range []string{"status-zero-valid", "status-zero-valid-or-low"} {

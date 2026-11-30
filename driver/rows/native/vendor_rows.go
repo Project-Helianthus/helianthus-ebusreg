@@ -63,16 +63,24 @@ var vendorProfiles = []func(registry.DeviceInfo) (VendorProfile, bool){
 
 // Request builds an admitted read or an explicitly invoked write using the vendor provider.
 func (p VendorProfile) Request(command VendorCommand, write bool, params map[string]any) (protocol.Frame, error) {
-	_, method := p.method(command, write)
+	plane, ok := p.plane.(router.Plane)
+	if !ok {
+		return protocol.Frame{}, fmt.Errorf("%s: no routable vendor plane", p.Name)
+	}
+	_, method := vendorMethod(p.Messages, plane, command, write)
 	if method == nil {
 		return protocol.Frame{}, fmt.Errorf("%s: no request for %02x/%02x in this direction", p.Name, command.Primary, command.Secondary)
 	}
-	return p.plane.(router.Plane).BuildRequest(method, params)
+	return plane.BuildRequest(method, params)
 }
 
 // RetainReply decodes a reply using the matching read row and its request parameters.
 func (p VendorProfile) RetainReply(command VendorCommand, reply protocol.Frame, params map[string]any) (VendorObservation, error) {
-	row, method := p.method(command, false)
+	plane, ok := p.plane.(router.Plane)
+	if !ok {
+		return VendorObservation{}, fmt.Errorf("%s: no routable vendor plane", p.Name)
+	}
+	row, method := vendorMethod(p.Messages, plane, command, false)
 	if method == nil {
 		return VendorObservation{}, fmt.Errorf("%s: no read for %02x/%02x", p.Name, command.Primary, command.Secondary)
 	}
@@ -84,7 +92,7 @@ func (p VendorProfile) RetainReply(command VendorCommand, reply protocol.Frame, 
 	} else if p.Name == "kromschroeder" && command == (VendorCommand{0x50, 0x00}) {
 		return row.retain(reply.Data, nil), fmt.Errorf("kromschroeder: expected memory reply 50/01")
 	}
-	value, err := p.plane.(router.Plane).DecodeResponse(method, wire, params)
+	value, err := plane.DecodeResponse(method, wire, params)
 	return row.retain(reply.Data, value), err
 }
 
@@ -122,12 +130,12 @@ func PublishVendorBinding(observation VendorObservation, heatGenerator bool, pub
 	return publishWolfFlow(observation, heatGenerator, publish)
 }
 
-func (p VendorProfile) method(command VendorCommand, write bool) (VendorMessage, registry.Method) {
-	for _, row := range p.Messages {
+func vendorMethod(messages []VendorMessage, plane router.Plane, command VendorCommand, write bool) (VendorMessage, registry.Method) {
+	for _, row := range messages {
 		if row.Command != command || (write && !row.Write) || (!write && !row.Read) {
 			continue
 		}
-		for _, method := range p.plane.Methods() {
+		for _, method := range plane.Methods() {
 			template := method.Template()
 			if template.Primary() == command.Primary && template.Secondary() == command.Secondary && method.ReadOnly() != write {
 				return row, method

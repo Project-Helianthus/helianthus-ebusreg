@@ -94,9 +94,15 @@ for line in Path(sys.argv[2]).read_text().splitlines():
             buckets[bucket].append('{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, '
                                    'Secondary: 0x24, Locations: []nativepoints.Location{{' + location + '}}}},')
 
+b509_names = {
+    "b509_boiler": "b509Boiler",
+    "b509_heat_pump": "b509HeatPump",
+    "b509_heat_pump_interface_unit": "b509HeatPumpInterfaceUnit",
+}
 for name, rows in sorted(buckets.items()):
+    go_name = b509_names.get(name, name)
     (root / f"driver/rows/native/{name}_rows.go").write_text(
         'package native\n\nimport "github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"\n\n'
-        f"var {name}Rows = []registerRow{{\n" + "\n".join("\t" + row for row in rows) + "\n}\n"
+        f"var {go_name}Rows = []registerRow{{\n" + "\n".join("\t" + row for row in rows) + "\n}\n"
     )
 print(sum(map(len, buckets.values())), len(buckets))

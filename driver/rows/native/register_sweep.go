@@ -19,12 +19,13 @@ type registerRow struct {
 }
 
 var registerTables = [][]registerRow{
-	b509_boilerRows, b509_heat_pumpRows, b509_heat_pump_interface_unitRows,
+	b509BoilerRows, b509HeatPumpRows, b509HeatPumpInterfaceUnitRows,
 	b524_02_00Rows, b524_02_01Rows, b524_02_02Rows, b524_02_03Rows, b524_02_04Rows, b524_02_05Rows, b524_02_08Rows, b524_02_09Rows, b524_02_0aRows,
 	b524_06_01Rows, b524_06_02Rows, b524_06_03Rows, b524_06_04Rows, b524_06_05Rows, b524_06_06Rows, b524_06_07Rows, b524_06_08Rows,
 	b524_06_09Rows, b524_06_0aRows, b524_06_0bRows, b524_06_0cRows, b524_06_0dRows, b524_06_0eRows, b524_06_0fRows,
 }
 
+// RegisterSelector identifies a register by command, opcode, group, instance and address.
 type RegisterSelector struct {
 	Primary, Secondary byte
 	Opcode, Group      byte
@@ -32,10 +33,12 @@ type RegisterSelector struct {
 	Register           uint16
 }
 
+// RegisterGroup identifies the opcode and group used to look up discovered instances.
 type RegisterGroup struct {
 	Opcode, Group byte
 }
 
+// RegisterRead describes a sweep request and the row used to decode its reply.
 type RegisterRead struct {
 	Selector RegisterSelector
 	Name     string
@@ -45,6 +48,7 @@ type RegisterRead struct {
 	oneByteCandidate bool
 }
 
+// Request builds the wire frame for this read between the given source and target.
 func (read RegisterRead) Request(source, target byte) protocol.Frame {
 	key := read.Selector
 	frame := protocol.Frame{Source: source, Target: target, Primary: key.Primary, Secondary: key.Secondary}
@@ -58,6 +62,7 @@ func (read RegisterRead) Request(source, target byte) protocol.Frame {
 	return frame
 }
 
+// RetainedRegister holds the raw reply, receive time and any decoded values or decode error.
 type RetainedRegister struct {
 	Selector    RegisterSelector
 	Name        string
@@ -70,15 +75,18 @@ type RetainedRegister struct {
 	Candidate   *RegisterWidthCandidate
 }
 
+// RegisterWidthCandidate records an alternative reply width and its evidence level.
 type RegisterWidthCandidate struct {
 	Width int
 	Level string
 }
 
+// Age returns the elapsed time from receipt to the supplied time.
 func (entry RetainedRegister) Age(now time.Time) time.Duration {
 	return now.Sub(entry.ReceivedAt)
 }
 
+// Retain copies the raw reply and decodes native and SI values when the row defines them.
 func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegister {
 	entry := RetainedRegister{
 		Selector: read.Selector, Name: read.Name, Level: read.Level,
@@ -108,6 +116,8 @@ func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegist
 	return entry
 }
 
+// RegisterSweep returns selector-ordered reads for the device and its discovered instances,
+// skipping selectors already scheduled by the caller.
 func RegisterSweep(class nativepoints.DeviceClass, family string, instances map[RegisterGroup][]byte, scheduled map[RegisterSelector]bool) []RegisterRead {
 	var reads []RegisterRead
 	knownController := family == "controller-700" || family == "controller-720"
@@ -180,6 +190,8 @@ func selectorLess(a, b RegisterSelector) bool {
 	return slices.Compare(left[:], right[:]) < 0
 }
 
+// SelectRetainedRegisters filters by group, instance and name and returns stable selector order.
+// Nil group and instance filters and an empty name match any value.
 func SelectRetainedRegisters(entries []RetainedRegister, group, instance *byte, name string) []RetainedRegister {
 	var selected []RetainedRegister
 	for _, entry := range entries {

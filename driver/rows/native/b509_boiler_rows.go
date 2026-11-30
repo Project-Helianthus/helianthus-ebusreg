@@ -2,7 +2,7 @@ package native
 
 import "github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 
-var b509_boilerRows = []registerRow{
+var b509BoilerRows = []registerRow{
 	{point: nativepoints.Point{DeviceClass: "boiler", Name: "air_control_ok", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "boolean", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "03 00", InstanceRule: "single", ScaleDivisor: 1}}, Withheld: "not_numeric"}},
 	{point: nativepoints.Point{DeviceClass: "boiler", Name: "boiler_state_code", NameStatus: "provisional", Primary: 0xb5, Secondary: 0x09, ValueClass: "code", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "AB 00", InstanceRule: "single", CodecDeclaration: "UCH", ScaleDivisor: 1}}, Withheld: "name_not_final"}},
 	{point: nativepoints.Point{DeviceClass: "boiler", Name: "central_heating_operating_time", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "numeric", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "28 00", InstanceRule: "single", ScaleDivisor: 1, NativeUnit: "h"}}, Withheld: "codec_unknown"}},

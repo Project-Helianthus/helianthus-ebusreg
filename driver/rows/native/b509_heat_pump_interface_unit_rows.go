@@ -2,7 +2,7 @@ package native
 
 import "github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 
-var b509_heat_pump_interface_unitRows = []registerRow{
+var b509HeatPumpInterfaceUnitRows = []registerRow{
 	{point: nativepoints.Point{DeviceClass: "heat_pump_interface_unit", Name: "air_inlet_temperature", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "numeric", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x54, Selector: "54 02 00 DE 08", InstanceRule: "single", ScaleDivisor: 1, NativeUnit: "°C"}}, Withheld: "codec_unknown"}},
 	{point: nativepoints.Point{DeviceClass: "heat_pump_interface_unit", Name: "building_pump_operating_time", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "numeric", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x54, Selector: "54 02 00 C4 0B", InstanceRule: "single", ScaleDivisor: 1, NativeUnit: "h"}}, Withheld: "codec_unknown"}},
 	{point: nativepoints.Point{DeviceClass: "heat_pump_interface_unit", Name: "building_pump_output_level", NameStatus: "provisional", Primary: 0xb5, Secondary: 0x09, ValueClass: "numeric", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x54, Selector: "54 02 00 C5 09", InstanceRule: "single", ScaleDivisor: 1}}, Withheld: "name_not_final"}},

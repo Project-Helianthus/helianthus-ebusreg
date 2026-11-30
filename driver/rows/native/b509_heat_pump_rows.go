@@ -2,7 +2,7 @@ package native
 
 import "github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 
-var b509_heat_pumpRows = []registerRow{
+var b509HeatPumpRows = []registerRow{
 	{point: nativepoints.Point{DeviceClass: "heat_pump", Name: "bivalent_mode", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "enumeration", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "E3 01", InstanceRule: "single", CodecDeclaration: "UCH enum", ScaleDivisor: 1}}, Withheld: "not_numeric"}},
 	{point: nativepoints.Point{DeviceClass: "heat_pump", Name: "compressor_control_state", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "enumeration", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "E9 00", InstanceRule: "single", CodecDeclaration: "UCH enum", ScaleDivisor: 1}}, Withheld: "not_numeric"}},
 	{point: nativepoints.Point{DeviceClass: "heat_pump", Name: "compressor_dhw_start_count", NameStatus: "final", Primary: 0xb5, Secondary: 0x09, ValueClass: "numeric", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "A8 00", InstanceRule: "single", CodecDeclaration: "counter", ScaleDivisor: 1, NativeUnit: "count"}}, Withheld: "codec_unknown"}},

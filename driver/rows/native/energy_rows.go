@@ -7,6 +7,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
+// EnergyDirections projects B516 statistics directions and unresolved directional types.
 func EnergyDirections() ([]output.EnergyDirection, error) {
 	entries, err := catalogvaillant.B516StatisticsDirectionEntries()
 	if err != nil {
@@ -56,6 +57,7 @@ func EnergyDirections() ([]output.EnergyDirection, error) {
 	return directions, nil
 }
 
+// EnergyCandidates projects B507 residual fields and records where no register is documented.
 func EnergyCandidates() ([]output.EnergyResidual, error) {
 	entries, err := catalogvaillant.B507EnergyCandidateEntries()
 	if err != nil {

@@ -1,0 +1,220 @@
+package native
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+)
+
+func findRead(t *testing.T, reads []RegisterRead, key RegisterSelector) RegisterRead {
+	t.Helper()
+	for _, read := range reads {
+		if read.Selector == key {
+			return read
+		}
+	}
+	t.Fatalf("missing read %+v", key)
+	return RegisterRead{}
+}
+
+func TestVaillantRegisterSweep(t *testing.T) {
+	instances := map[RegisterGroup][]byte{
+		{0x02, 0x02}: {2},
+		{0x02, 0x03}: {3},
+		{0x02, 0x09}: {4},
+		{0x06, 0x09}: {6},
+	}
+	covered := RegisterSelector{0xb5, 0x24, 0x02, 0x01, 0, 4}
+	scheduled := map[RegisterSelector]bool{covered: true}
+	reads := RegisterSweep(nativepoints.DeviceClassController, "controller-700", instances, scheduled)
+	for _, read := range reads {
+		key := read.Selector
+		if key == covered || (key.Opcode == 2 && key.Group == 2 && key.Instance != 2) ||
+			(key.Opcode == 2 && key.Group == 3 && key.Instance != 3) {
+			t.Errorf("unexpected read %+v", key)
+		}
+		if frame := read.Request(0x31, 0x15); frame.Data[1] != 0 {
+			t.Errorf("expected read operation, got %x", frame.Data)
+		}
+	}
+	for _, reg := range []uint16{0x0016, 0x0042, 0x0043, 0x00a4} {
+		key := RegisterSelector{0xb5, 0x24, 0x02, 0, 4, reg}
+		read := findRead(t, reads, key)
+		frame := read.Request(0x31, 0x15)
+		if frame.Source != 0x31 || frame.Target != 0x15 || frame.Primary != 0xb5 || frame.Secondary != 0x24 ||
+			!bytes.Equal(frame.Data, []byte{0x02, 0x00, 0x00, 0x04, byte(reg), 0x00}) {
+			t.Errorf("VRC700 request = %+v", frame)
+		}
+		if entry := read.Retain(nil, time.Time{}); entry.Selector != key {
+			t.Errorf("retained VRC700 selector = %+v", entry.Selector)
+		}
+	}
+	reads720 := RegisterSweep(nativepoints.DeviceClassController, "controller-720", instances, scheduled)
+	local := findRead(t, reads720, RegisterSelector{0xb5, 0x24, 2, 9, 4, 2})
+	remote := findRead(t, reads720, RegisterSelector{0xb5, 0x24, 6, 9, 6, 2})
+	if !bytes.Equal(local.Request(0x31, 0x15).Data, []byte{2, 0, 9, 4, 2, 0}) ||
+		!bytes.Equal(remote.Request(0x31, 0x15).Data, []byte{6, 0, 9, 6, 2, 0}) {
+		t.Fatal("local ventilation and remote device requests lost their opcode or instance")
+	}
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	temperature := findRead(t, reads, RegisterSelector{0xb5, 0x24, 2, 1, 0, 5})
+	payload := []byte{0, 0, 0x48, 0x42}
+	good := temperature.Retain(payload, now)
+	payload[0] = 0xff
+	short := temperature.Retain([]byte{0x42}, now)
+	if good.Selector != temperature.Selector || good.ReceivedAt != now || good.Age(now.Add(time.Second)) != time.Second ||
+		!bytes.Equal(good.Raw, []byte{0, 0, 0x48, 0x42}) || good.Native == nil ||
+		good.Native.Native != "50" || good.Native.NativeUnit != "°C" ||
+		good.SI == nil || good.SI.SI != "323.15" || good.SI.SIUnit != "K" {
+		t.Fatalf("retained temperature = %+v", good)
+	}
+	if short.Native != nil || short.SI != nil || short.DecodeError == nil ||
+		short.DecodeError.Failure != nativepoints.DecodeShortReply || !bytes.Equal(short.Raw, []byte{0x42}) {
+		t.Fatalf("retained short reply = %+v", short)
+	}
+	group, instance := byte(1), byte(0)
+	other := good
+	other.Selector.Instance++
+	wrongName := good
+	wrongName.Name = "another_register"
+	wrongGroup := good
+	wrongGroup.Selector.Group++
+	entries := []RetainedRegister{remote.Retain(nil, now), local.Retain(nil, now), wrongName, other, wrongGroup, good}
+	selected := SelectRetainedRegisters(entries, &group, &instance, "dhw_temperature")
+	if len(selected) != 1 || selected[0].Selector != good.Selector {
+		t.Fatalf("selected = %+v", selected)
+	}
+	ordered := SelectRetainedRegisters(entries, nil, nil, "")
+	wantOrder := []RetainedRegister{wrongName, good, other, wrongGroup, local.Retain(nil, now), remote.Retain(nil, now)}
+	for i, want := range wantOrder {
+		if ordered[i].Selector != want.Selector || ordered[i].Name != want.Name {
+			t.Fatalf("entry %d = %+v; want %+v", i, ordered[i], want)
+		}
+	}
+
+	boiler := RegisterSweep(nativepoints.DeviceClassBoiler, "", nil, nil)
+	flow := findRead(t, boiler, RegisterSelector{0xb5, 0x09, 0x0d, 0, 0, 0x1800})
+	if payload := flow.Request(0x31, 0x08).Data; !bytes.Equal(payload, []byte{0x0d, 0x18, 0}) {
+		t.Fatalf("B509 read payload = %x", payload)
+	}
+}
+
+func TestVaillantControllerWidthCandidates(t *testing.T) {
+	for _, family := range []string{"controller-700", "controller-720"} {
+		t.Run(family, func(t *testing.T) {
+			reads := RegisterSweep(nativepoints.DeviceClassController, family, map[RegisterGroup][]byte{{2, 3}: {1}}, nil)
+			zone := findRead(t, reads, RegisterSelector{0xb5, 0x24, 2, 3, 1, 0x001b})
+			if zone.point.Codec != nativepoints.CodecUint16LE {
+				t.Fatalf("catalogue codec = %s", zone.point.Codec)
+			}
+			for _, tc := range []struct {
+				code        byte
+				want, label string
+			}{{2, "2", ""}, {7, "7", "Holiday"}, {9, "9", ""}} {
+				for _, raw := range [][]byte{{tc.code}, {tc.code, 0}} {
+					got := zone.Retain(raw, time.Time{})
+					if got.Native == nil || got.Native.ValueClass != nativepoints.ValueEnumeration ||
+						got.Native.Native != tc.want || got.Native.Label != tc.label || got.DecodeError != nil ||
+						got.Candidate == nil || got.Candidate.Width != 1 || got.Candidate.Level != "Unknown" ||
+						!bytes.Equal(got.Raw, raw) || got.SI != nil {
+						t.Fatalf("width candidate %x = %+v", raw, got)
+					}
+				}
+			}
+			keys := []RegisterSelector{{0xb5, 0x24, 2, 0, 0, 0x000a}, {0xb5, 0x24, 2, 3, 1, 0x0011}}
+			if family == "controller-720" {
+				keys = append(keys, RegisterSelector{0xb5, 0x24, 2, 3, 1, 0x0027}, RegisterSelector{0xb5, 0x24, 2, 3, 1, 0x002c})
+			}
+			for _, key := range keys {
+				read := findRead(t, reads, key)
+				if read.point.Codec != nativepoints.CodecUint16LE {
+					t.Errorf("boolean codec of %+v = %s", key, read.point.Codec)
+				}
+				for _, raw := range [][]byte{{0}, {1}, {2}, {0, 0}, {1, 0}, {2, 0}} {
+					got := read.Retain(raw, time.Time{})
+					if raw[0] > 1 {
+						if got.Native != nil || got.DecodeError == nil || got.DecodeError.Failure != nativepoints.DecodeOutOfRange {
+							t.Errorf("%+v boolean %x = %+v", key, raw, got)
+						}
+						continue
+					}
+					want := []string{"false", "true"}[raw[0]]
+					if got.Native == nil || got.Native.ValueClass != nativepoints.ValueBoolean || got.Native.Native != want ||
+						got.Candidate == nil || got.Candidate.Width != 1 || got.Candidate.Level != "Unknown" ||
+						!bytes.Equal(got.Raw, raw) || got.SI != nil {
+						t.Errorf("%+v boolean %x = %+v", key, raw, got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRegisterSweepUsesFullScheduledSelector(t *testing.T) {
+	key := RegisterSelector{0xb5, 0x24, 0x02, 0x03, 3, 0x001b}
+	instances := map[RegisterGroup][]byte{{0x02, 0x03}: {3}}
+	for _, test := range []struct {
+		name string
+		vary func(*RegisterSelector)
+	}{
+		{"primary", func(key *RegisterSelector) { key.Primary++ }},
+		{"secondary", func(key *RegisterSelector) { key.Secondary++ }},
+		{"opcode", func(key *RegisterSelector) { key.Opcode = 0x06 }},
+		{"group", func(key *RegisterSelector) { key.Group-- }},
+		{"instance", func(key *RegisterSelector) { key.Instance++ }},
+		{"register", func(key *RegisterSelector) { key.Register++ }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			other := key
+			test.vary(&other)
+			reads := RegisterSweep(nativepoints.DeviceClassController, "controller-720", instances, map[RegisterSelector]bool{other: true})
+			findRead(t, reads, key)
+		})
+	}
+	reads := RegisterSweep(nativepoints.DeviceClassController, "controller-720", instances, map[RegisterSelector]bool{key: true})
+	for _, read := range reads {
+		if read.Selector == key {
+			t.Fatalf("scheduled selector was issued again: %+v", read.Selector)
+		}
+	}
+}
+
+func TestRegisterSweepDistinguishesHeatPumpInterfaceTypes(t *testing.T) {
+	reads := RegisterSweep(nativepoints.DeviceClassHeatPumpInterfaceUnit, "", nil, nil)
+	for _, tt := range []struct {
+		reg  uint16
+		name string
+	}{
+		{0xc509, "building_pump_output_level"},
+		{0xc50b, "building_pump_start_count"},
+	} {
+		key := RegisterSelector{0xb5, 0x09, 0x54, 0x02, 0, tt.reg}
+		read := findRead(t, reads, key)
+		frame := read.Request(0x31, 0x08)
+		if read.Name != tt.name || !bytes.Equal(frame.Data, []byte{0x54, 0x02, 0x00, 0xc5, byte(tt.reg)}) {
+			t.Fatalf("interface read %+v sent %x", read.Selector, frame.Data)
+		}
+	}
+}
+
+func TestRegisterSweepRetainsUnnamedAndUnknownFamilyReplies(t *testing.T) {
+	for _, tt := range []struct {
+		family string
+		reg    uint16
+		name   string
+	}{
+		{"controller-720", 0x0075, ""},
+		{"", 0x0002, "continuous_heating_outdoor_temperature_limit"},
+	} {
+		reads := RegisterSweep(nativepoints.DeviceClassController, tt.family, nil, nil)
+		read := findRead(t, reads, RegisterSelector{0xb5, 0x24, 2, 0, 0, tt.reg})
+		raw := []byte{0, 0, 0x48, 0x42}
+		got := read.Retain(raw, time.Time{})
+		if got.Name != tt.name || got.Level != "Unknown" || !bytes.Equal(raw, got.Raw) ||
+			got.Native != nil || got.SI != nil || got.DecodeError != nil {
+			t.Fatalf("retained raw reply = %+v", got)
+		}
+	}
+}

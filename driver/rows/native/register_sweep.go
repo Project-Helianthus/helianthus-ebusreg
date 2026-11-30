@@ -1,0 +1,193 @@
+package native
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+)
+
+type registerRow struct {
+	point            nativepoints.Point
+	oneByteCandidate bool
+}
+
+var registerTables = [][]registerRow{
+	b509_boilerRows, b509_heat_pumpRows, b509_heat_pump_interface_unitRows,
+	b524_02_00Rows, b524_02_01Rows, b524_02_02Rows, b524_02_03Rows, b524_02_04Rows, b524_02_05Rows, b524_02_08Rows, b524_02_09Rows, b524_02_0aRows,
+	b524_06_01Rows, b524_06_02Rows, b524_06_03Rows, b524_06_04Rows, b524_06_05Rows, b524_06_06Rows, b524_06_07Rows, b524_06_08Rows,
+	b524_06_09Rows, b524_06_0aRows, b524_06_0bRows, b524_06_0cRows, b524_06_0dRows, b524_06_0eRows, b524_06_0fRows,
+}
+
+type RegisterSelector struct {
+	Primary, Secondary byte
+	Opcode, Group      byte
+	Instance           byte
+	Register           uint16
+}
+
+type RegisterGroup struct {
+	Opcode, Group byte
+}
+
+type RegisterRead struct {
+	Selector RegisterSelector
+	Name     string
+	Level    string
+
+	point            nativepoints.Point
+	oneByteCandidate bool
+}
+
+func (read RegisterRead) Request(source, target byte) protocol.Frame {
+	key := read.Selector
+	frame := protocol.Frame{Source: source, Target: target, Primary: key.Primary, Secondary: key.Secondary}
+	if key.Secondary == 0x09 && key.Opcode == 0x54 {
+		frame.Data = binary.BigEndian.AppendUint16([]byte{key.Opcode, key.Group, key.Instance}, key.Register)
+	} else if key.Secondary == 0x09 {
+		frame.Data = binary.BigEndian.AppendUint16([]byte{key.Opcode}, key.Register)
+	} else {
+		frame.Data = binary.LittleEndian.AppendUint16([]byte{key.Opcode, 0, key.Group, key.Instance}, key.Register)
+	}
+	return frame
+}
+
+type RetainedRegister struct {
+	Selector    RegisterSelector
+	Name        string
+	Level       string
+	ReceivedAt  time.Time
+	Raw         []byte
+	Native      *nativepoints.NativeValue
+	SI          *nativepoints.Value
+	DecodeError *nativepoints.DecodeError
+	Candidate   *RegisterWidthCandidate
+}
+
+type RegisterWidthCandidate struct {
+	Width int
+	Level string
+}
+
+func (entry RetainedRegister) Age(now time.Time) time.Duration {
+	return now.Sub(entry.ReceivedAt)
+}
+
+func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegister {
+	entry := RetainedRegister{
+		Selector: read.Selector, Name: read.Name, Level: read.Level,
+		Raw: bytes.Clone(raw), ReceivedAt: receivedAt,
+	}
+	point := read.point
+	if point.Codec == nativepoints.CodecUnknown {
+		return entry
+	}
+	if read.oneByteCandidate {
+		entry.Candidate = &RegisterWidthCandidate{Width: 1, Level: "Unknown"}
+		if len(raw) == 1 {
+			point.Codec = nativepoints.CodecUint8
+		}
+	}
+	value, err := nativepoints.DecodeNative(point, raw)
+	if err != nil {
+		entry.DecodeError, _ = err.(*nativepoints.DecodeError)
+		return entry
+	}
+	entry.Native = &value
+	if point.Exportable {
+		if si, err := nativepoints.Decode(point, raw); err == nil {
+			entry.SI = &si
+		}
+	}
+	return entry
+}
+
+func RegisterSweep(class nativepoints.DeviceClass, family string, instances map[RegisterGroup][]byte, scheduled map[RegisterSelector]bool) []RegisterRead {
+	var reads []RegisterRead
+	knownController := family == "controller-700" || family == "controller-720"
+	seen := make(map[RegisterSelector]bool)
+	for _, table := range registerTables {
+		for _, row := range table {
+			point := row.point
+			if point.DeviceClass != class {
+				continue
+			}
+			location := point.Locations[0]
+			if knownController && len(location.ControllerFamilies) != 0 && !slices.Contains(location.ControllerFamilies, family) {
+				continue
+			}
+			key := RegisterSelector{Primary: point.Primary, Secondary: point.Secondary, Opcode: location.Opcode, Group: location.Group, Register: location.Register}
+			if location.Selector != "" {
+				selector, _ := hex.DecodeString(strings.ReplaceAll(location.Selector, " ", ""))
+				key.Register = binary.BigEndian.Uint16(selector[len(selector)-2:])
+				if len(selector) == 5 {
+					key.Group, key.Instance = selector[1], selector[2]
+				}
+			}
+			point, _ = point.ForLocation(0)
+			level := "Hypothesis"
+			if point.Name == "" || (class == nativepoints.DeviceClassController && !knownController) {
+				point.Codec = nativepoints.CodecUnknown
+				level = "Unknown"
+			}
+			for _, instance := range registerInstances(location, family, instances) {
+				if key.Opcode != 0x54 {
+					key.Instance = instance
+				}
+				if scheduled[key] || seen[key] {
+					continue
+				}
+				seen[key] = true
+				reads = append(reads, RegisterRead{Selector: key, Name: point.Name, Level: level, point: point, oneByteCandidate: row.oneByteCandidate})
+			}
+		}
+	}
+	sort.Slice(reads, func(i, j int) bool { return selectorLess(reads[i].Selector, reads[j].Selector) })
+	return reads
+}
+
+func registerInstances(location nativepoints.Location, family string, instances map[RegisterGroup][]byte) []byte {
+	group := RegisterGroup{Opcode: location.Opcode, Group: location.Group}
+	if location.Opcode == 0x02 {
+		switch location.Group {
+		case 0x00:
+			if family == "controller-700" {
+				switch location.Register {
+				case 0x0016, 0x0042, 0x0043, 0x00a4:
+					return instances[RegisterGroup{Opcode: 0x02, Group: 0x09}]
+				}
+			}
+			return []byte{0}
+		case 0x01:
+			return []byte{0}
+		}
+	}
+	if location.InstanceRule == nativepoints.InstanceSingle {
+		return []byte{0}
+	}
+	return instances[group]
+}
+
+func selectorLess(a, b RegisterSelector) bool {
+	left := [...]uint16{uint16(a.Primary), uint16(a.Secondary), uint16(a.Opcode), uint16(a.Group), uint16(a.Instance), a.Register}
+	right := [...]uint16{uint16(b.Primary), uint16(b.Secondary), uint16(b.Opcode), uint16(b.Group), uint16(b.Instance), b.Register}
+	return slices.Compare(left[:], right[:]) < 0
+}
+
+func SelectRetainedRegisters(entries []RetainedRegister, group, instance *byte, name string) []RetainedRegister {
+	var selected []RetainedRegister
+	for _, entry := range entries {
+		if (group == nil || entry.Selector.Group == *group) &&
+			(instance == nil || entry.Selector.Instance == *instance) && (name == "" || entry.Name == name) {
+			selected = append(selected, entry)
+		}
+	}
+	sort.SliceStable(selected, func(i, j int) bool { return selectorLess(selected[i].Selector, selected[j].Selector) })
+	return selected
+}

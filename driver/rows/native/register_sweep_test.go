@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestVaillantRegisterSweep(t *testing.T) {
 		t.Fatalf("retained temperature = %+v", good)
 	}
 	if short.Native != nil || short.SI != nil || short.DecodeError == nil ||
-		short.DecodeError.Failure != nativepoints.DecodeShortReply || !bytes.Equal(short.Raw, []byte{0x42}) {
+		!hasDecodeFailure(short.DecodeError, nativepoints.DecodeShortReply) || !bytes.Equal(short.Raw, []byte{0x42}) {
 		t.Fatalf("retained short reply = %+v", short)
 	}
 	group, instance := byte(1), byte(0)
@@ -135,7 +136,7 @@ func TestVaillantControllerWidthCandidates(t *testing.T) {
 				for _, raw := range [][]byte{{0}, {1}, {2}, {0, 0}, {1, 0}, {2, 0}} {
 					got := read.Retain(raw, time.Time{})
 					if raw[0] > 1 {
-						if got.Native != nil || got.DecodeError == nil || got.DecodeError.Failure != nativepoints.DecodeOutOfRange {
+						if got.Native != nil || got.DecodeError == nil || !hasDecodeFailure(got.DecodeError, nativepoints.DecodeOutOfRange) {
 							t.Errorf("%+v boolean %x = %+v", key, raw, got)
 						}
 						continue
@@ -216,5 +217,62 @@ func TestRegisterSweepRetainsUnnamedAndUnknownFamilyReplies(t *testing.T) {
 			got.Native != nil || got.SI != nil || got.DecodeError != nil {
 			t.Fatalf("retained raw reply = %+v", got)
 		}
+	}
+}
+
+func hasDecodeFailure(err error, failure nativepoints.DecodeFailure) bool {
+	var decoded *nativepoints.DecodeError
+	return errors.As(err, &decoded) && decoded.Failure == failure
+}
+
+func TestRegisterReadRetainsUnexpectedDecodeError(t *testing.T) {
+	read := findRead(t, RegisterSweep(nativepoints.DeviceClassController, "controller-700", nil, nil),
+		RegisterSelector{0xb5, 0x24, 2, 1, 0, 5})
+	cause := errors.New("decoder failed")
+	now := time.Unix(123, 0)
+	got := read.retain([]byte{0x42}, now, func(nativepoints.Point, []byte) (nativepoints.NativeValue, error) {
+		return nativepoints.NativeValue{}, cause
+	})
+	if !errors.Is(got.DecodeError, cause) || got.Native != nil || got.SI != nil ||
+		got.ReceivedAt != now || !bytes.Equal(got.Raw, []byte{0x42}) {
+		t.Fatalf("retained reply = %+v", got)
+	}
+}
+
+func TestRegisterSweepSkipsMalformedSelectors(t *testing.T) {
+	for _, malformed := range []string{"GG HH", "18", "180000", "1800 Z"} {
+		t.Run(malformed, func(t *testing.T) {
+			table := []registerRow{
+				{point: nativepoints.Point{DeviceClass: nativepoints.DeviceClassBoiler, Primary: 0xb5, Secondary: 9,
+					Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: malformed, InstanceRule: nativepoints.InstanceSingle}}}},
+				{point: nativepoints.Point{DeviceClass: nativepoints.DeviceClassBoiler, Primary: 0xb5, Secondary: 9,
+					Locations: []nativepoints.Location{{Opcode: 0x0d, Selector: "18 00", InstanceRule: nativepoints.InstanceSingle}}}},
+			}
+			reads := registerSweep([][]registerRow{table}, nativepoints.DeviceClassBoiler, "", nil, nil)
+			if len(reads) != 1 || reads[0].Selector.Register != 0x1800 {
+				t.Fatalf("reads = %+v", reads)
+			}
+		})
+	}
+}
+
+func TestVaillantRegisterSweepSkipsAbsentZonesAndCircuits(t *testing.T) {
+	for _, family := range []string{"controller-700", "controller-720"} {
+		t.Run(family, func(t *testing.T) {
+			reads := RegisterSweep(nativepoints.DeviceClassController, family, nil, nil)
+			findRead(t, reads, RegisterSelector{0xb5, 0x24, 2, 1, 0, 5})
+			for _, read := range reads {
+				key := read.Selector
+				if key.Opcode == 2 && (key.Group == 2 || key.Group == 3 || key.Group == 9) {
+					t.Errorf("read for absent instance: %+v", key)
+				}
+				if family == "controller-700" && key.Opcode == 2 && key.Group == 0 {
+					switch key.Register {
+					case 0x16, 0x42, 0x43, 0xa4:
+						t.Errorf("ventilation read for absent instance: %+v", key)
+					}
+				}
+			}
+		})
 	}
 }

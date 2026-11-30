@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
 func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
@@ -619,4 +621,70 @@ func cloneCandidateKey(key catalogvaillant.B507EnergyCandidateKey) catalogvailla
 		key.B507EnergyCandidateCommandRole = &value
 	}
 	return key
+}
+
+func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
+	bus := &energyCatalogueBus{}
+	poller, provider := prepareEnergyPoller(bus)
+	poller.reg = registry.NewDeviceRegistry(nil)
+	poller.reg.Register(registry.DeviceInfo{Address: poller.controller, Manufacturer: "Vaillant", DeviceID: "controller-700"})
+	passive := newVaillantSemanticAcquisition(
+		observeFirstStateShadowRuntimeConfig(engine.ObserveFirstExternalWritePolicyRecordOnly), Substrate{}, nil,
+	)
+	poller.shadow = passive.shadow
+
+	now := time.Now()
+	for _, reply := range []struct {
+		register uint16
+		data     []byte
+	}{
+		{0x003d, []byte{42, 0, 0, 0}},
+		{0x003e, []byte{7}},
+	} {
+		key := engine.NewB524WatchKey(poller.controller, 2, 0, 0, reply.register)
+		passive.handleAdjudicatedPassiveEvent(engine.AdjudicatedPassiveEvent{
+			Event: engine.PassiveClassifiedEvent{
+				HasRequest: true, HasResponse: true,
+				Request: protocol.Frame{
+					Target: poller.controller, Primary: 0xb5, Secondary: 0x24,
+					Data: buildB524ReadSelector(2, 0, 0, reply.register),
+				},
+				Response: protocol.Frame{
+					Data: append([]byte{2, 0, 0, byte(reply.register), 0}, reply.data...),
+				},
+			},
+			Fingerprint: engine.PassiveTransactionFingerprint{
+				SharedWatchKey: key, ObservedAt: now, ResponseClass: engine.DedupResponseValueBearing,
+				FamilyPolicy: engine.ObserveFirstFamilyPolicy{
+					RequestIntent:     engine.ObserveFirstRequestIntentRead,
+					ResponseClass:     engine.DedupResponseValueBearing,
+					DirectApplyPolicy: engine.ObserveFirstDirectApplyPolicyStateDefault,
+				},
+			},
+			Disposition: engine.DedupDispositionUnmatchedThirdParty,
+		})
+		if got := poller.shadow.Lookup(key, -1); !got.Eligible || !bytes.Equal(got.Entry.Value, reply.data) {
+			t.Fatalf("retained %#04x = %+v", reply.register, got)
+		}
+	}
+
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	view, err := fillEnergyCatalogues(poller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnergyReads(t, bus.reads)
+	assertEnergyProjection(t, provider.EnergyTotals())
+	for _, totals := range []*output.EnergyTotals{&view, provider.EnergyTotals()} {
+		solar := energyDirectionNamed(totals, "solar_yield_total")
+		if solar.ValueKWh == nil || *solar.ValueKWh != 42 || solar.Period != "all" || solar.Source != "solar" ||
+			solar.Usage != "yield" || solar.Freshness == "" || solar.ObservedAt != now.UTC().Format(time.RFC3339Nano) ||
+			!bytes.Equal(solar.Raw, []byte{42, 0, 0, 0}) {
+			t.Fatalf("retained solar yield = %+v", solar)
+		}
+		environment := energyDirectionNamed(totals, "environmental_yield_total")
+		if environment.ValueKWh != nil || !bytes.Equal(environment.Raw, []byte{7}) {
+			t.Fatalf("retained environmental yield = %+v", environment)
+		}
+	}
 }

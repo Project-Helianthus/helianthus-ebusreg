@@ -71,7 +71,7 @@ type RetainedRegister struct {
 	Raw         []byte
 	Native      *nativepoints.NativeValue
 	SI          *nativepoints.Value
-	DecodeError *nativepoints.DecodeError
+	DecodeError error `json:"-"`
 	Candidate   *RegisterWidthCandidate
 }
 
@@ -88,6 +88,10 @@ func (entry RetainedRegister) Age(now time.Time) time.Duration {
 
 // Retain copies the raw reply and decodes native and SI values when the row defines them.
 func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegister {
+	return read.retain(raw, receivedAt, nativepoints.DecodeNative)
+}
+
+func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(nativepoints.Point, []byte) (nativepoints.NativeValue, error)) RetainedRegister {
 	entry := RetainedRegister{
 		Selector: read.Selector, Name: read.Name, Level: read.Level,
 		Raw: bytes.Clone(raw), ReceivedAt: receivedAt,
@@ -102,9 +106,9 @@ func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegist
 			point.Codec = nativepoints.CodecUint8
 		}
 	}
-	value, err := nativepoints.DecodeNative(point, raw)
+	value, err := decode(point, raw)
 	if err != nil {
-		entry.DecodeError, _ = err.(*nativepoints.DecodeError)
+		entry.DecodeError = err
 		return entry
 	}
 	entry.Native = &value
@@ -119,10 +123,14 @@ func (read RegisterRead) Retain(raw []byte, receivedAt time.Time) RetainedRegist
 // RegisterSweep returns selector-ordered reads for the device and its discovered instances,
 // skipping selectors already scheduled by the caller.
 func RegisterSweep(class nativepoints.DeviceClass, family string, instances map[RegisterGroup][]byte, scheduled map[RegisterSelector]bool) []RegisterRead {
+	return registerSweep(registerTables, class, family, instances, scheduled)
+}
+
+func registerSweep(tables [][]registerRow, class nativepoints.DeviceClass, family string, instances map[RegisterGroup][]byte, scheduled map[RegisterSelector]bool) []RegisterRead {
 	var reads []RegisterRead
 	knownController := family == "controller-700" || family == "controller-720"
 	seen := make(map[RegisterSelector]bool)
-	for _, table := range registerTables {
+	for _, table := range tables {
 		for _, row := range table {
 			point := row.point
 			if point.DeviceClass != class {
@@ -134,10 +142,18 @@ func RegisterSweep(class nativepoints.DeviceClass, family string, instances map[
 			}
 			key := RegisterSelector{Primary: point.Primary, Secondary: point.Secondary, Opcode: location.Opcode, Group: location.Group, Register: location.Register}
 			if location.Selector != "" {
-				selector, _ := hex.DecodeString(strings.ReplaceAll(location.Selector, " ", ""))
-				key.Register = binary.BigEndian.Uint16(selector[len(selector)-2:])
-				if len(selector) == 5 {
+				selector, err := hex.DecodeString(strings.ReplaceAll(location.Selector, " ", ""))
+				if err != nil {
+					continue
+				}
+				switch {
+				case key.Opcode == 0x0d && len(selector) == 2:
+					key.Register = binary.BigEndian.Uint16(selector)
+				case key.Opcode == 0x54 && len(selector) == 5 && selector[0] == key.Opcode:
 					key.Group, key.Instance = selector[1], selector[2]
+					key.Register = binary.BigEndian.Uint16(selector[3:])
+				default:
+					continue
 				}
 			}
 			point, _ = point.ForLocation(0)

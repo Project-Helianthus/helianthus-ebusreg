@@ -1,10 +1,15 @@
 package native
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
+	"strconv"
+	"time"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 )
 
 // EnergyDirections projects B516 statistics directions and unresolved directional types.
@@ -81,4 +86,36 @@ func EnergyCandidates() ([]output.EnergyResidual, error) {
 		candidates = append(candidates, item)
 	}
 	return candidates, nil
+}
+
+// EnergySweepReads selects the B524 lifetime yield registers from the native sweep.
+func EnergySweepReads(family string) []RegisterRead {
+	reads := RegisterSweep(nativepoints.DeviceClassController, family, nil, nil)
+	return slices.DeleteFunc(reads, func(read RegisterRead) bool {
+		key := read.Selector
+		return key.Opcode != 2 || key.Group != 0 ||
+			(key.Register != 0x003d && key.Register != 0x003e)
+	})
+}
+
+// EnergySweepDirection projects a retained lifetime yield beside the energy
+// merge. An unknown codec or a refused decode keeps only the raw observation.
+func EnergySweepDirection(entry RetainedRegister, freshness string) output.EnergyDirection {
+	direction := output.EnergyDirection{
+		Name: entry.Name, Period: "all", Usage: "yield", Freshness: freshness,
+		Level: entry.Level, Raw: bytes.Clone(entry.Raw),
+		ObservedAt: entry.ReceivedAt.UTC().Format(time.RFC3339Nano),
+	}
+	switch entry.Selector.Register {
+	case 0x003d:
+		direction.Source = "solar"
+	case 0x003e:
+		direction.Source = "environment"
+	}
+	if entry.Native != nil && entry.Native.NativeUnit == "kWh" {
+		if kwh, err := strconv.ParseFloat(entry.Native.Native, 64); err == nil && kwh != 0xffffffff {
+			direction.ValueKWh = &kwh
+		}
+	}
+	return direction
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"strings"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
@@ -132,7 +134,7 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 			totals.Solar = published.Solar
 		}
 	}
-	totals.SetRegisterDirections(directions)
+	totals.SetRegisterDirections(append(directions, retainedEnergyDirections(p)...))
 	totals.SetCatalogueDirections(catalogue)
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
@@ -143,6 +145,35 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		ledger.publishEnergyTotals()
 	}
 	return totals, nil
+}
+
+func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirection {
+	if p.shadow == nil {
+		return nil
+	}
+	p.mu.Lock()
+	target := p.controller
+	p.mu.Unlock()
+	if target == 0 || p.reg == nil {
+		return nil
+	}
+	var directions []output.EnergyDirection
+	device, ok := p.reg.LookupEntrySnapshot(target)
+	if !ok {
+		return nil
+	}
+	family := strings.ToLower(strings.TrimSpace(device.DeviceID))
+	for _, read := range native.EnergySweepReads(family) {
+		key := read.Selector
+		watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
+		retained := p.shadow.Lookup(watch, -1)
+		if !retained.Eligible {
+			continue
+		}
+		entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
+		directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
+	}
+	return directions
 }
 
 func loadEnergyCatalogueRows(p *vaillantSemanticPoller) ([]output.EnergyDirection, []output.EnergyResidual, []output.EnergyResidual, error) {

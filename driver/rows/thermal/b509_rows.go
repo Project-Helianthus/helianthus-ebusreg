@@ -50,20 +50,23 @@ func B509Rows() []B509Row {
 	uch := layout(8, "unsigned")
 	word := layout(16, "unsigned")
 	ulg := layout(32, "unsigned")
+	unsignedLong := ulg
+	unsignedLong.Sentinels = map[uint64]string{0xffffffff: "unavailable"}
 	exp := layout(32, "float32")
 	raw := roweval.Layout{}
+	// Direct pressure sensors put the bar value first and retain the trailing status in the raw reply.
 	return []B509Row{
-		{direct("\x8d\x00"), "refrigerant_superheat", "K", "temp", "Hypothesis", "codec layout unresolved", true, raw},
-		{direct("\x8e\x00"), "refrigerant_subcooling", "K", "temp", "Hypothesis", "codec layout unresolved", true, raw},
-		{direct("\x14\x00"), "refrigerant_high_pressure", "bar", "sensor", "Hypothesis", "codec layout and absolute or gauge reference unresolved", true, raw},
-		{direct("\x15\x00"), "refrigerant_low_pressure", "bar", "sensor", "Hypothesis", "codec layout and absolute or gauge reference unresolved", true, raw},
-		{direct("\xa8\x00"), "compressor_dhw_start_count", "count", "counter", "Hypothesis", "codec layout unresolved", true, raw},
-		{direct("\xb4\x00"), "compressor_high_pressure_cutout_count", "count", "counter", "Hypothesis", "codec layout unresolved", true, raw},
+		{direct("\x8d\x00"), "refrigerant_superheat", "K", "temp", "Hypothesis", "", true, signedTemperatureLayout()},
+		{direct("\x8e\x00"), "refrigerant_subcooling", "K", "temp", "Hypothesis", "", true, signedTemperatureLayout()},
+		{direct("\x14\x00"), "refrigerant_high_pressure", "bar", "sensor", "Hypothesis", "absolute or gauge reference unresolved", true, exp},
+		{direct("\x15\x00"), "refrigerant_low_pressure", "bar", "sensor", "Hypothesis", "absolute or gauge reference unresolved", true, exp},
+		{direct("\xa8\x00"), "compressor_dhw_start_count", "count", "counter", "Hypothesis", "", true, unsignedLong},
+		{direct("\xb4\x00"), "compressor_high_pressure_cutout_count", "count", "counter", "Hypothesis", "", true, unsignedLong},
 		{direct("\xe4\x00"), "compressor_state", "", "UCH enum", "Hypothesis", "state symbols unresolved", false, uch},
 		{direct("\xe9\x00"), "compressor_control_state", "", "UCH enum", "Hypothesis", "state symbols unresolved", false, uch},
-		{direct("\xe6\x00"), "compressor_minimum_on_duration", "s", "seconds", "Hypothesis", "codec layout unresolved", false, raw},
-		{direct("\xe7\x00"), "compressor_minimum_off_duration", "s", "seconds", "Hypothesis", "codec layout unresolved", false, raw},
-		{direct("\xe8\x00"), "compressor_minimum_start_interval", "s", "seconds", "Hypothesis", "codec layout unresolved", false, raw},
+		{direct("\xe6\x00"), "compressor_minimum_on_duration", "s", "seconds", "Hypothesis", "", false, unsignedLong},
+		{direct("\xe7\x00"), "compressor_minimum_off_duration", "s", "seconds", "Hypothesis", "", false, unsignedLong},
+		{direct("\xe8\x00"), "compressor_minimum_start_interval", "s", "seconds", "Hypothesis", "", false, unsignedLong},
 		{direct("\xe9\x01"), "refrigerant_low_pressure_maximum", "", "ULG", "Hypothesis", "unit, limit or recorded maximum, and pressure side unresolved", false, ulg},
 		{direct("\x80\x00"), "compressor_energy_integral", "", "value", "Hypothesis", "codec and unit unresolved", false, raw},
 		{dataPoint("\x0d\x0a"), "compressor_speed", "", "EXP", "Hypothesis", "revolutions per minute or per second unresolved", true, exp},
@@ -99,8 +102,11 @@ func B509Table(policy semreg.PolicyID) roweval.Table[B509Selector] {
 			continue
 		}
 		native := roweval.NativeRow[B509Selector]{ID: row.Name, Unit: row.Unit, At: row.Selector, Wire: row.Layout}
-		if row.Layout.Codec == "signed" {
+		switch {
+		case row.Layout.Codec == "signed":
 			native.Decode.Numeric = &roweval.Affine{Num: 1, Den: 16}
+		case row.Codec == "seconds":
+			native.Decode.Numeric = &roweval.Affine{Num: 1, Den: 2}
 		}
 		table.Native = append(table.Native, native)
 		if row.Selector == selector {

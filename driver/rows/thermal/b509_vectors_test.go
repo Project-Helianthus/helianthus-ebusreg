@@ -31,17 +31,17 @@ func TestB509NativeVectors(t *testing.T) {
 		number                       semreg.Decimal
 		unresolved                   bool
 	}{
-		{"heat_pump", "0d8d00", "refrigerant_superheat", "K", "1000", semreg.Decimal{}, true},
-		{"heat_pump", "0d8e00", "refrigerant_subcooling", "K", "2000", semreg.Decimal{}, true},
-		{"heat_pump", "0d1400", "refrigerant_high_pressure", "bar", "3000", semreg.Decimal{}, true},
-		{"heat_pump", "0d1500", "refrigerant_low_pressure", "bar", "4000", semreg.Decimal{}, true},
-		{"heat_pump", "0da800", "compressor_dhw_start_count", "count", "5000", semreg.Decimal{}, true},
-		{"heat_pump", "0db400", "compressor_high_pressure_cutout_count", "count", "6000", semreg.Decimal{}, true},
+		{"heat_pump", "0d8d00", "refrigerant_superheat", "K", "d8ff", semreg.Decimal{Coefficient: "-25", Exponent10: -1}, false},
+		{"heat_pump", "0d8e00", "refrigerant_subcooling", "K", "2400", semreg.Decimal{Coefficient: "225", Exponent10: -2}, false},
+		{"heat_pump", "0d1400", "refrigerant_high_pressure", "bar", "0000484100", semreg.Decimal{Coefficient: "125", Exponent10: -1}, true},
+		{"heat_pump", "0d1500", "refrigerant_low_pressure", "bar", "0000644000", semreg.Decimal{Coefficient: "35625", Exponent10: -4}, true},
+		{"heat_pump", "0da800", "compressor_dhw_start_count", "count", "23010100", semreg.Decimal{Coefficient: "65827"}, false},
+		{"heat_pump", "0db400", "compressor_high_pressure_cutout_count", "count", "60000100", semreg.Decimal{Coefficient: "65632"}, false},
 		{"heat_pump", "0de400", "compressor_state", "", "02", semreg.Decimal{Coefficient: "2"}, true},
 		{"heat_pump", "0de900", "compressor_control_state", "", "03", semreg.Decimal{Coefficient: "3"}, true},
-		{"heat_pump", "0de600", "compressor_minimum_on_duration", "s", "0100", semreg.Decimal{}, true},
-		{"heat_pump", "0de700", "compressor_minimum_off_duration", "s", "0200", semreg.Decimal{}, true},
-		{"heat_pump", "0de800", "compressor_minimum_start_interval", "s", "0300", semreg.Decimal{}, true},
+		{"heat_pump", "0de600", "compressor_minimum_on_duration", "s", "01000000", semreg.Decimal{Coefficient: "5", Exponent10: -1}, false},
+		{"heat_pump", "0de700", "compressor_minimum_off_duration", "s", "02000000", semreg.Decimal{Coefficient: "1"}, false},
+		{"heat_pump", "0de800", "compressor_minimum_start_interval", "s", "03000000", semreg.Decimal{Coefficient: "15", Exponent10: -1}, false},
 		{"heat_pump", "0de901", "refrigerant_low_pressure_maximum", "", "01020000", semreg.Decimal{Coefficient: "513"}, true},
 		{"heat_pump", "0d8000", "compressor_energy_integral", "", "aa55", semreg.Decimal{}, true},
 		{"heat_pump_interface_unit", "5402000d0a", "compressor_speed", "", "00008040", semreg.Decimal{Coefficient: "4"}, true},
@@ -80,6 +80,54 @@ func TestB509NativeVectors(t *testing.T) {
 			}
 			if v.body != "540200a70e" && got.Evaluation.Candidate != nil {
 				t.Fatal("unexpected SemReg candidate")
+			}
+		})
+	}
+}
+
+func TestB509DurationNativeOnly(t *testing.T) {
+	const body = "0de600"
+	selector := B509Selector{Class: "heat_pump", Body: string(octets(t, body))}
+	a := evaporationInput(t, octets(t, "23010100"))
+	a.Selector = selector
+	policy := a.Template.FreshnessPolicy.PolicyID
+	got, err := EvaluateB509(policy, a)
+	native := got.Evaluation.Native
+	if err != nil || native == nil || native.Value == nil || native.Value.Quantity == nil ||
+		native.Value.Quantity.Number != (semreg.Decimal{Coefficient: "329135", Exponent10: -1}) || native.Value.Quantity.Unit != "s" ||
+		!reflect.DeepEqual(native.Evidence, a.Template.Evidence) || got.Evaluation.Candidate != nil {
+		t.Fatalf("duration %+v, native %+v, error %v", got, native, err)
+	}
+	for _, binding := range B509Table(policy).Bindings {
+		if binding.NativeID == got.Row.Name {
+			t.Fatalf("duration has a binding: %+v", binding)
+		}
+	}
+}
+
+func TestB509NumericUnavailableVectors(t *testing.T) {
+	vectors := []struct{ body, raw string }{
+		{"0d8d00", "0080"},
+		{"0d1400", "3000"},
+		{"0d1500", "4000"},
+		{"0da800", "5000"},
+		{"0db400", "6000"},
+		{"0de600", "0100"},
+		{"0de700", "0200"},
+		{"0de800", "0300"},
+		{"0de600", "ffffffff"},
+		{"0da800", "ffffffff"},
+	}
+	for _, v := range vectors {
+		t.Run(v.body, func(t *testing.T) {
+			a := roweval.Acquired[B509Selector]{
+				Selector: B509Selector{Class: "heat_pump", Body: string(octets(t, v.body))},
+				Payload:  octets(t, v.raw),
+			}
+			got, err := EvaluateB509("", a)
+			if err != nil || !reflect.DeepEqual(got.Raw, a.Payload) || got.Evaluation.Candidate != nil ||
+				got.Evaluation.Native == nil || got.Evaluation.Native.Value != nil {
+				t.Fatalf("unavailable reading %+v, error %v", got, err)
 			}
 		})
 	}

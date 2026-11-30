@@ -67,18 +67,18 @@ func TestB555AvailabilityChannels(t *testing.T) {
 
 func TestB555PositiveIntervalDomain(t *testing.T) {
 	selector := B555Selector{0xa5, "reply"}
-	a5 := octets(t, "00061e18002b01")
-	if got := EvaluateB555(selector, a5); got.Fields["setpoint_raw"] != 299 {
+	intervalReply := octets(t, "00061e18002b01")
+	if got := EvaluateB555(selector, intervalReply); got.Fields["setpoint_raw"] != 299 {
 		t.Fatalf("setpoint %+v", got)
 	}
-	a5[0] = 1
-	if got := EvaluateB555(selector, a5); got.Reason != roweval.ReasonNoMatch || got.Fields != nil {
+	intervalReply[0] = 1
+	if got := EvaluateB555(selector, intervalReply); got.Reason != roweval.ReasonNoMatch || got.Fields != nil {
 		t.Fatalf("nonpositive form %+v", got)
 	}
 	for i, rejected := range []byte{25, 60, 25, 60} {
-		a5 := octets(t, "00061e18002b01")
-		a5[i+1] = rejected
-		if got := EvaluateB555(selector, a5); got.Reason != roweval.ReasonOutsideDomain || got.Fields != nil {
+		intervalReply := octets(t, "00061e18002b01")
+		intervalReply[i+1] = rejected
+		if got := EvaluateB555(selector, intervalReply); got.Reason != roweval.ReasonOutsideDomain || got.Fields != nil {
 			t.Errorf("coordinate %d: %+v", i+1, got)
 		}
 	}

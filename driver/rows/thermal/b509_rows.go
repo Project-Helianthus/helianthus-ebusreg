@@ -1,3 +1,4 @@
+// Package thermal defines eBUS rows and evaluators for thermal devices.
 package thermal
 
 import (
@@ -12,9 +13,12 @@ import (
 const (
 	heatPump          = "heat_pump"
 	heatPumpInterface = "heat_pump_interface_unit"
-	RefrigerantCycle  = 60 * time.Second
+
+	// RefrigerantCycle is the interval between refrigerant poll cycles.
+	RefrigerantCycle = 60 * time.Second
 )
 
+// B509Selector identifies a read by device class and request body.
 type B509Selector struct {
 	Class string
 	Body  string
@@ -28,6 +32,7 @@ func dataPoint(address string) B509Selector {
 	return B509Selector{Class: heatPumpInterface, Body: "\x54\x02\x00" + address}
 }
 
+// B509Row describes a native reading, its wire layout, evidence and poll eligibility.
 type B509Row struct {
 	Selector                             B509Selector
 	Name, Unit, Codec, Level, Unresolved string
@@ -35,8 +40,9 @@ type B509Row struct {
 	Layout                               roweval.Layout
 }
 
+// B509Rows returns the native refrigerant and compressor rows.
 func B509Rows() []B509Row {
-	d2c := func() roweval.Layout {
+	signedTemperatureLayout := func() roweval.Layout {
 		l := layout(16, "signed")
 		l.Sentinels = map[uint64]string{0x8000: "unavailable"}
 		return l
@@ -62,17 +68,18 @@ func B509Rows() []B509Row {
 		{direct("\x80\x00"), "compressor_energy_integral", "", "value", "Hypothesis", "codec and unit unresolved", false, raw},
 		{dataPoint("\x0d\x0a"), "compressor_speed", "", "EXP", "Hypothesis", "revolutions per minute or per second unresolved", true, exp},
 		{dataPoint("\x6a\x09"), "refrigerant_high_pressure", "bar", "EXP", "Hypothesis", "absolute or gauge reference unresolved", true, exp},
-		{dataPoint("\x98\x08"), "compressor_inlet_temperature", "°C", "tempv", "Hypothesis", "", true, d2c()},
-		{dataPoint("\xa2\x08"), "compressor_outlet_temperature", "°C", "tempv", "Hypothesis", "", true, d2c()},
-		{dataPoint("\xa7\x0e"), "refrigerant_evaporation_temperature", "°C", "tempv", "Hypothesis", "", true, d2c()},
+		{dataPoint("\x98\x08"), "compressor_inlet_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
+		{dataPoint("\xa2\x08"), "compressor_outlet_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
+		{dataPoint("\xa7\x0e"), "refrigerant_evaporation_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
 		{dataPoint("\xc2\x0b"), "compressor_operating_time", "h", "word", "Hypothesis", "", true, word},
 		{dataPoint("\xc3\x0b"), "compressor_start_count", "count", "word", "Hypothesis", "", true, word},
-		{dataPoint("\xa6\x0e"), "refrigerant_condensation_temperature", "°C", "tempv", "Hypothesis", "diagnostic flow or condensation temperature unresolved", false, d2c()},
-		{dataPoint("\xac\x08"), "electronic_expansion_valve_outlet_temperature", "°C", "tempv", "Hypothesis", "expansion valve outlet or environment-circuit heat-exchanger inlet unresolved", false, d2c()},
-		{dataPoint("\xa9\x0e"), "refrigerant_superheat", "K", "tempv", "Hypothesis", "equivalence to register 8D00 unresolved", false, d2c()},
+		{dataPoint("\xa6\x0e"), "refrigerant_condensation_temperature", "°C", "tempv", "Hypothesis", "diagnostic flow or condensation temperature unresolved", false, signedTemperatureLayout()},
+		{dataPoint("\xac\x08"), "electronic_expansion_valve_outlet_temperature", "°C", "tempv", "Hypothesis", "expansion valve outlet or environment-circuit heat-exchanger inlet unresolved", false, signedTemperatureLayout()},
+		{dataPoint("\xa9\x0e"), "refrigerant_superheat", "K", "tempv", "Hypothesis", "equivalence to register 8D00 unresolved", false, signedTemperatureLayout()},
 	}
 }
 
+// RefrigerantReads returns the scheduled B509 frames for the given device class.
 func RefrigerantReads(class string, source, target byte) []protocol.Frame {
 	var reads []protocol.Frame
 	for _, row := range B509Rows() {
@@ -83,6 +90,7 @@ func RefrigerantReads(class string, source, target byte) []protocol.Frame {
 	return reads
 }
 
+// B509Table returns the decodable native rows and the evaporation temperature binding.
 func B509Table(policy semreg.PolicyID) roweval.Table[B509Selector] {
 	selector := dataPoint("\xa7\x0e")
 	table := roweval.Table[B509Selector]{}

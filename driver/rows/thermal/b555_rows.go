@@ -6,11 +6,13 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/roweval"
 )
 
+// B555Selector identifies a timer form by operation and message direction.
 type B555Selector struct {
 	Operation byte
 	Direction string
 }
 
+// B555Row describes a timer form, its payload requirements and evidence level.
 type B555Row struct {
 	Selector B555Selector
 	Name     string
@@ -19,6 +21,7 @@ type B555Row struct {
 	Level    string
 }
 
+// B555Rows returns the native rows for the additional timer forms.
 func B555Rows() []B555Row {
 	return []B555Row{
 		{B555Selector{0xa0, "request"}, "availability", 0, false, "Hypothesis"},
@@ -38,10 +41,12 @@ func B555Rows() []B555Row {
 	}
 }
 
+// B555Channel holds the program flags for one channel in an availability or visibility reply.
 type B555Channel struct {
 	ZoneHeating, ZoneCooling, ExternalDHW, ExternalFixedFlow bool
 }
 
+// B555Observation holds the matched form, raw payload, decoded fields and evaluation reason.
 type B555Observation struct {
 	Channels []B555Channel
 	Row      B555Row
@@ -50,6 +55,7 @@ type B555Observation struct {
 	Reason   roweval.Reason
 }
 
+// EvaluateB555 matches a timer form and evaluates its logical payload.
 func EvaluateB555(selector B555Selector, logical []byte) B555Observation {
 	for _, row := range B555Rows() {
 		if selector == row.Selector {

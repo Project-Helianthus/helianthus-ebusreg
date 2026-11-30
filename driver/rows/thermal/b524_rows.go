@@ -8,12 +8,14 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
+// B524QuickMode associates a special-function code with its name and optional overrun.
 type B524QuickMode struct {
 	Code    byte
 	Name    string
 	Overrun semreg.DefinitionID
 }
 
+// B524QuickModes returns the documented system special-function modes.
 func B524QuickModes() []B524QuickMode {
 	return []B524QuickMode{
 		{0x00, "dormant", ""},
@@ -24,6 +26,7 @@ func B524QuickModes() []B524QuickMode {
 	}
 }
 
+// B524SystemQuickMode resolves a documented mode code from the system special-function register.
 func B524SystemQuickMode(operation, group, instance byte, register uint16, value byte) (B524QuickMode, bool) {
 	if operation == 0x02 && group == 0 && instance == 0 && register == 0x0074 {
 		for _, mode := range B524QuickModes() {
@@ -35,10 +38,12 @@ func B524SystemQuickMode(operation, group, instance byte, register uint16, value
 	return B524QuickMode{}, false
 }
 
+// FrostLimits describes the permitted range and increment for a frost setting.
 type FrostLimits struct {
 	Min, Max, Step uint16
 }
 
+// B524FrostWriteRow describes the selector, applicability and documented limits of a frost write.
 type B524FrostWriteRow struct {
 	Name           string
 	Group          byte
@@ -47,6 +52,7 @@ type B524FrostWriteRow struct {
 	SpecLimits     FrostLimits
 }
 
+// B524FrostWrites returns the rows for the frost delay and circuit frost mode.
 func B524FrostWrites() []B524FrostWriteRow {
 	return []B524FrostWriteRow{
 		{"frost_protection_delay_time", 0x00, 0x0003, false, FrostLimits{0, 12, 1}},
@@ -54,6 +60,8 @@ func B524FrostWrites() []B524FrostWriteRow {
 	}
 }
 
+// Request encodes an applicable, device-declared write within the device limits when supplied.
+// It uses the documented limits when device limits are absent.
 func (r B524FrostWriteRow) Request(instance byte, circuitType uint16, declaredWritable bool, value uint16, deviceLimits *FrostLimits) ([]byte, bool) {
 	if !declaredWritable || r.HeatingCircuit && circuitType != 1 || !r.HeatingCircuit && instance != 0 {
 		return nil, false
@@ -69,6 +77,7 @@ func (r B524FrostWriteRow) Request(instance byte, circuitType uint16, declaredWr
 	return selector.WithValue(binary.LittleEndian.AppendUint16(nil, value)), true
 }
 
+// Readback compares the returned two-byte value with the requested setting.
 func (r B524FrostWriteRow) Readback(value uint16, payload []byte) operation.ReadbackRelation {
 	if len(payload) != 2 {
 		return operation.ReadbackInconclusive

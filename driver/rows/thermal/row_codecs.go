@@ -55,12 +55,14 @@ func decimal(text string) (semreg.Decimal, error) {
 	return out, out.Validate()
 }
 
+// B509Observation holds the matched native row, raw payload and any decoded result.
 type B509Observation struct {
 	Row        B509Row
 	Raw        []byte
 	Evaluation roweval.Evaluation
 }
 
+// EvaluateB509 matches a reading, preserves its raw payload and evaluates it when a layout is available.
 func EvaluateB509(policy semreg.PolicyID, acquired roweval.Acquired[B509Selector]) (B509Observation, error) {
 	for _, row := range B509Rows() {
 		if row.Selector != acquired.Selector {

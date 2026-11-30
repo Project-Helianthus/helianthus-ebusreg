@@ -10,12 +10,12 @@ import (
 )
 
 type vaillantWriteRow struct {
-	name      string
-	secondary byte
-	operation byte
-	width     int
-	valid     func([]byte) bool
-	feedback  bool
+	name          string
+	secondary     byte
+	operation     byte
+	width         int
+	valid         func([]byte) bool
+	feedbackWidth int
 }
 
 var heatPumpWrites = []vaillantWriteRow{
@@ -23,7 +23,7 @@ var heatPumpWrites = []vaillantWriteRow{
 		valid: func(data []byte) bool { return data[0] <= 100 }},
 	{name: "set_diverter_valve", secondary: 0x12, operation: 2, width: 1,
 		valid: func(data []byte) bool { return data[0] <= 100 || data[0] >= 0xfe }},
-	{name: "set_heating_pump", secondary: 0x12, operation: 4, width: 1, feedback: true,
+	{name: "set_heating_pump", secondary: 0x12, operation: 4, width: 1, feedbackWidth: 1,
 		valid: func(data []byte) bool { return data[0] <= 100 || data[0] == 0xff }},
 	{name: "set_accessory_relays", secondary: 0x12, operation: 5, width: 3,
 		valid: func(data []byte) bool {
@@ -33,8 +33,8 @@ var heatPumpWrites = []vaillantWriteRow{
 }
 
 var moduleWrites = map[byte]vaillantWriteRow{
-	3: {name: "set_module_outputs", secondary: 0x23, operation: 1, width: 7, feedback: true},
-	5: {name: "set_module_outputs", secondary: 0x23, operation: 5, width: 14, feedback: true},
+	3: {name: "set_module_outputs", secondary: 0x23, operation: 1, width: 7, feedbackWidth: 1},
+	5: {name: "set_module_outputs", secondary: 0x23, operation: 5, width: 14, feedbackWidth: 1},
 }
 
 // DeclareHeatPumpWrites exposes the B512 output commands on a resolved heat-pump node.
@@ -48,14 +48,25 @@ func DeclareHeatPumpWrites(registry semdriver.NativeRegistry, node semdriver.Nod
 	return nil
 }
 
-// DeclareModuleWrites exposes the B523 relay and PWM command for the resolved module family.
+// DeclareModuleWrites exposes the B523 relay, PWM and mixer commands for the resolved module family.
 func DeclareModuleWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	family, source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
 	row, ok := moduleWrites[family]
 	if !ok {
 		return fmt.Errorf("B523: unknown module family %d", family)
 	}
-	return row.declare(registry, node, scope, source, target, send)
+	if err := row.declare(registry, node, scope, source, target, send); err != nil {
+		return err
+	}
+	circuits := byte(2)
+	if family == 5 {
+		circuits = 3
+	}
+	mixer := vaillantWriteRow{
+		name: "set_module_mixer", secondary: 0x23, operation: 2, width: 3, feedbackWidth: 2,
+		valid: func(data []byte) bool { return data[0] < circuits && data[1] <= 5 },
+	}
+	return mixer.declare(registry, node, scope, source, target, send)
 }
 
 func (row vaillantWriteRow) declare(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
@@ -77,7 +88,7 @@ func (row vaillantWriteRow) declare(registry semdriver.NativeRegistry, node semd
 		if err != nil {
 			return nil, err
 		}
-		if row.feedback && (reply == nil || len(reply.Data) != 1 || reply.Data[0] != 1) {
+		if row.feedbackWidth != 0 && (reply == nil || len(reply.Data) != row.feedbackWidth || reply.Data[0] != 1) {
 			return nil, fmt.Errorf("%s: positive command feedback missing", row.name)
 		}
 		var raw []byte

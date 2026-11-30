@@ -37,3 +37,35 @@ func TestVaillantCatalogueDecodeModuleSensorAlternatives(t *testing.T) {
 		t.Fatalf("neighbour operation = %+v, err %v", neighbour, err)
 	}
 }
+
+func TestVaillantCatalogueDecodeModuleWriteReplies(t *testing.T) {
+	long := []byte{1, 0}
+	reply, err := DecodeVaillantCatalogue(0xb5, 0x23, 1, long)
+	if err != nil || reply.Found || !bytes.Equal(reply.Raw, long) || reply.Decode != nil {
+		t.Fatalf("unsupported relay feedback width: %+v, %v", reply, err)
+	}
+	for _, tc := range []struct {
+		operation           byte
+		raw                 []byte
+		field, label, state string
+	}{
+		{1, []byte{1}, "feedback", "accepted", "complete"},
+		{5, []byte{0}, "feedback", "rejected-or-unsupported", "complete"},
+		{2, []byte{1, 0xec}, "movement", "closing", "complete"},
+		{2, []byte{1}, "movement", "", "partial"},
+	} {
+		reply, err := DecodeVaillantCatalogue(0xb5, 0x23, tc.operation, tc.raw)
+		if err != nil || !reply.Found || !bytes.Equal(reply.Raw, tc.raw) {
+			t.Errorf("operation %d: %+v, %v", tc.operation, reply, err)
+			continue
+		}
+		var result struct {
+			State  string
+			Fields map[string]struct{ Grade, Label string }
+		}
+		if err := json.Unmarshal(reply.Decode, &result); err != nil || result.State != tc.state ||
+			result.Fields[tc.field].Grade != "Hypothesis" || result.Fields[tc.field].Label != tc.label {
+			t.Errorf("operation %d decoded %s, %v", tc.operation, reply.Decode, err)
+		}
+	}
+}

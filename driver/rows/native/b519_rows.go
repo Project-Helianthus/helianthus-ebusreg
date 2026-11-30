@@ -90,7 +90,13 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		result.Found = true
 		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)
 	case 0x23:
-		if operation == 3 || operation == 6 || operation == 7 {
+		switch operation {
+		case 1, 2, 5:
+			if len(logical) <= moduleFeedbackWidth(operation) {
+				result.Found = true
+				result.Decode, err = decodeModuleWriteReply(operation, logical)
+			}
+		case 3, 6, 7:
 			result.Found = true
 			result.Decode, err = decodeModuleSensors(operation, logical)
 		}

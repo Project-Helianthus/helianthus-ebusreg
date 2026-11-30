@@ -79,3 +79,50 @@ func (registry *writeRegistry) Method(_ semdriver.NodeRef, spec semdriver.Method
 	registry.methods[spec.Local] = handler
 	return nil
 }
+
+func TestVaillantModuleMixerWrite(t *testing.T) {
+	for _, family := range []byte{3, 5} {
+		registry := &writeRegistry{methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
+		circuit := byte(1)
+		if family == 5 {
+			circuit = 2
+		}
+		sends := 0
+		feedback := []byte{1, 0xec}
+		send := func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			sends++
+			if frame.Source != 1 || frame.Target != 2 || frame.Primary != 0xb5 || frame.Secondary != 0x23 ||
+				frame.FrameType != protocol.FrameTypeInitiatorTarget || !bytes.Equal(frame.Data, []byte{2, circuit, 1, 60}) {
+				t.Fatalf("mixer request = %+v", frame)
+			}
+			return &protocol.Frame{Data: feedback}, nil
+		}
+		if err := DeclareModuleWrites(registry, semdriver.NodeRef{}, "device", family, 1, 2, send); err != nil {
+			t.Fatal(err)
+		}
+		method := registry.methods["set_module_mixer"]
+		if method == nil || sends != 0 {
+			t.Fatalf("family %d mixer declaration, %d sends", family, sends)
+		}
+		for _, data := range [][]byte{{circuit + 1, 1, 60}, {circuit, 6, 60}, {circuit, 1}} {
+			input, err := json.Marshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := method(context.Background(), input); err == nil || sends != 0 {
+				t.Fatalf("invalid argument %x: %v, %d sends", data, err, sends)
+			}
+		}
+		input, err := json.Marshal([]byte{circuit, 1, 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := method(context.Background(), input); err != nil || sends != 1 {
+			t.Fatalf("mixer command: %v, %d sends", err, sends)
+		}
+		feedback = []byte{0, 0xec}
+		if _, err := method(context.Background(), input); err == nil || sends != 2 {
+			t.Fatalf("mixer rejected feedback: %v, %d sends", err, sends)
+		}
+	}
+}

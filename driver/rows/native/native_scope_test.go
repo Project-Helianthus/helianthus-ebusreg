@@ -1,6 +1,7 @@
 package native
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,9 +15,11 @@ import (
 )
 
 func TestNativeScope(t *testing.T) {
-	if len(strings.Fields(scopeController)) != 403 || len(strings.Fields(scopeBoiler)) != 13 || len(strings.Fields(scopeHeatPump)) != 56 {
-		t.Fatal("incomplete Vaillant selector inventory")
-	}
+	// Hash the sorted public selector keys extracted independently from the QQ02 scope.
+	assertScopeInventory(t, strings.Fields(scopeController), 403, "42c20fcdace4d87640fe9b20566bc04a4efea8b0a81e6bdc7140f65202ff5ef4")
+	assertScopeInventory(t, strings.Fields(scopeBoiler), 13, "0776d7036f9220b089157a183bff649730a27a852208ce22bbc7bab7da951ff5")
+	assertScopeInventory(t, strings.Fields(scopeHeatPump), 56, "cc32744be066032f40d6979e63068079c916e821f2986b1301679a3d3c523f5f")
+	assertVendorScope(t)
 	instances := make(map[RegisterGroup][]byte)
 	for _, op := range []byte{2, 6} {
 		for group := byte(0); group <= 0x0f; group++ {
@@ -58,6 +61,14 @@ func TestNativeScope(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertScopeInventory(t *testing.T, keys []string, count int, digest string) {
+	t.Helper()
+	slices.Sort(keys)
+	if actual := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(keys, "\n")))); len(keys) != count || actual != digest {
+		t.Errorf("scope inventory = %d rows, fingerprint %s; want %d rows, fingerprint %s", len(keys), actual, count, digest)
 	}
 }
 

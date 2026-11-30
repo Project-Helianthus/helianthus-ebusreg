@@ -52,8 +52,9 @@ func ZoneFeeds() []Feed {
 		{
 			ID: "zone.cooling_mode", Subject: "zone", Group: 0x03, Register: 0x0001,
 			InstanceMin: min, InstanceMax: max, NativeName: "cooling_zone_operating_mode",
-			Element: "thermal.mode.zone", Conversion: "symbol", Grade: "Hypothesis",
+			Conversion: "symbol", Grade: "Hypothesis",
 			Families: families, SourceRank: sourceRankPrimary,
+			Gap: "cooling mode is separate from the heating zone mode",
 			Codes: map[string][]FeedCode{
 				"controller-700": {
 					{Value: 0, Label: "Off", Token: "off"},
@@ -94,8 +95,9 @@ func ZoneFeeds() []Feed {
 		{
 			ID: "zone.occupied_cooling_effective", Subject: "zone", Group: 0x03, Register: 0x0015,
 			InstanceMin: min, InstanceMax: max, NativeName: "cooling_zone_room_effective_temperature_setpoint", NativeUnit: "°C",
-			Element: "thermal.setpoint.occupied_cooling", Conversion: "celsius", Grade: "Hypothesis",
+			Conversion: "celsius", Grade: "Hypothesis",
 			Families: families, SourceRank: sourceRankSecondary,
+			Gap: "computed effective cooling setpoint is distinct from the occupied manual setpoint",
 		},
 		{
 			ID: "zone.cooling_setpoint_native", Subject: "zone", Group: 0x03, Register: 0x0002,

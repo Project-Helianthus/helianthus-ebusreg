@@ -129,7 +129,11 @@ func TestThermalZoneFeed(t *testing.T) {
 			t.Fatal("zone manual became a pack token")
 		}
 		coolingOff := Apply(coolingMode, codeAt(coolingMode, 0, "zone-east", "controller-720", 1))
-		mustSymbol(t, coolingOff, "thermal.mode.zone", "off", "thermal.dimension.zone", "zone-east")
+		mustNamespace(t, coolingOff, "Off")
+		coolingTimed := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-720", 1))
+		mustProjection(t, coolingTimed, "TimeControlled")
+		coolingAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
+		mustNamespace(t, coolingAuto, "Auto")
 		swapped := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-720", 1))
 		if swapped.Status == StatusFed {
 			t.Fatal("family 720 code 1 used the other family table")
@@ -175,21 +179,32 @@ func TestThermalZoneFeedSources(t *testing.T) {
 	coolingEffective := mustFeed(t, feeds, "zone.occupied_cooling_effective")
 	valve := mustFeed(t, feeds, "zone.valve_position")
 
-	t.Run("cooling rank", func(t *testing.T) {
-		manualGot := Apply(coolingManual, textAt(coolingManual, "21", "zone-east", "controller-700", 4))
-		effectiveGot := Apply(coolingEffective, textAt(coolingEffective, "18", "zone-east", "controller-700", 4))
+	t.Run("manual and effective cooling setpoints", func(t *testing.T) {
+		manualReading := Reading{Present: true, Text: "21", Resource: "zone-east", Family: "controller-700", Instance: 4, Group: 0x03, Register: 0x0023}
+		effectiveReading := manualReading
+		effectiveReading.Text = "18"
+		effectiveReading.Register = 0x0015
+		manualGot := Apply(coolingManual, manualReading)
+		effectiveGot := Apply(coolingEffective, effectiveReading)
 		mustQuantity(t, manualGot, "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29415", -2, "unit.kelvin")
-		mustQuantity(t, effectiveGot, "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29115", -2, "unit.kelvin")
+		effectiveOnly := Select([]Outcome{effectiveGot})
+		if len(effectiveOnly) != 1 || effectiveOnly[0].Key.FactID != "" {
+			t.Fatalf("effective-only selection %+v", effectiveOnly)
+		}
+		mustNamespace(t, effectiveOnly[0], "18")
+		requireEvidence(t, effectiveOnly[0], "unit=°C", "name=cooling_zone_room_effective_temperature_setpoint")
+
 		selected := Select([]Outcome{manualGot, effectiveGot})
 		kept := fedFor(selected, "thermal.setpoint.occupied_cooling")
-		if len(kept) != 1 || kept[0].Rank != sourceRankPrimary {
-			t.Fatalf("selected %#v", kept)
+		if len(selected) != 2 || len(kept) != 1 || kept[0].Rank != sourceRankPrimary {
+			t.Fatalf("selected %+v", selected)
 		}
-		stale := manualGot
-		stale.Freshness = "stale"
-		staleReading := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
+		mustNamespace(t, selected[0], "18")
+		mustQuantity(t, kept[0], "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29415", -2, "unit.kelvin")
+
+		staleReading := manualReading
 		staleReading.Stale = true
-		stale = Apply(coolingManual, staleReading)
+		stale := Apply(coolingManual, staleReading)
 		if stale.Freshness != "stale" || stale.Status != StatusFed {
 			t.Fatalf("stale %+v", stale)
 		}
@@ -207,7 +222,7 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		if !foundStale {
 			t.Fatal("stale higher source was dropped")
 		}
-		failedReading := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
+		failedReading := manualReading
 		failedReading.Failed = true
 		failed := Apply(coolingManual, failedReading)
 		if failed.Status != StatusUnknown || failed.Value != nil || failed.Key.FactID == "" {
@@ -216,7 +231,7 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		if len(fedFor(Select([]Outcome{failed, effectiveGot}), "thermal.setpoint.occupied_cooling")) != 0 {
 			t.Fatal("lower source replaced an unknown higher source")
 		}
-		absent := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
+		absent := manualReading
 		absent.Present = false
 		unknownAbsent := Apply(coolingManual, absent)
 		if unknownAbsent.Status != StatusUnknown || unknownAbsent.Value != nil || unknownAbsent.Key.FactID == "" {
@@ -281,10 +296,35 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		}
 	})
 
+	t.Run("heating and cooling modes", func(t *testing.T) {
+		auto, off := 1, 0
+		heating := Reading{Present: true, Code: &auto, Resource: "zone-east", Family: "controller-700", Instance: 1, Group: 0x03, Register: 0x0006}
+		cooling := heating
+		cooling.Register = 0x0001
+		cooling.Code = &off
+		heatAuto := Apply(heatingMode, heating)
+		coolOff := Apply(coolingMode, cooling)
+
+		coolingOnly := Select([]Outcome{coolOff})
+		if len(coolingOnly) != 1 || coolingOnly[0].Key.FactID != "" {
+			t.Fatalf("cooling-only selection %+v", coolingOnly)
+		}
+		mustNamespace(t, coolingOnly[0], "Off")
+		requireEvidence(t, coolingOnly[0], "code=0", "unit=none", "name=cooling_zone_operating_mode")
+
+		selected := Select([]Outcome{heatAuto, coolOff})
+		kept := fedFor(selected, "thermal.mode.zone")
+		if len(selected) != 2 || len(kept) != 1 {
+			t.Fatalf("selected %+v", selected)
+		}
+		mustNamespace(t, selected[0], "Off")
+		mustSymbol(t, kept[0], "thermal.mode.zone", "auto", "thermal.dimension.zone", "zone-east")
+	})
+
 	t.Run("mode conflict and projection", func(t *testing.T) {
 		heatOff := Apply(heatingMode, codeAt(heatingMode, 0, "zone-east", "controller-700", 1))
-		coolAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
-		mixed := Select([]Outcome{heatOff, coolAuto})
+		heatAuto := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-700", 1))
+		mixed := Select([]Outcome{heatOff, heatAuto})
 		conflict := false
 		for _, outcome := range mixed {
 			if outcome.Status == StatusConflict && outcome.Value == nil && outcome.Key.FactID == "thermal.mode.zone" {
@@ -294,8 +334,7 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		if !conflict {
 			t.Fatal("equal ranks with different tokens published one mode")
 		}
-		coolOff := Apply(coolingMode, codeAt(coolingMode, 0, "zone-east", "controller-700", 1))
-		same := Select([]Outcome{heatOff, coolOff})
+		same := Select([]Outcome{heatOff, heatOff})
 		kept := fedFor(same, "thermal.mode.zone")
 		if len(kept) != 1 || kept[0].Value.Symbol.Token != "off" {
 			t.Fatal("equal tokens were not kept as one fact")

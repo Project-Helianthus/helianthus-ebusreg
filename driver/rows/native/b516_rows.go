@@ -23,7 +23,7 @@ func decodeStatisticsReply(logical []byte) (json.RawMessage, error) {
 		result.Period = &period
 		result.Source, result.Usage = &body[3], &body[4]
 		result.Residual = body[11:]
-		if body[0]&0xf4 == 0 {
+		if body[0] <= 3 {
 			value := float64(math.Float32frombits(binary.LittleEndian.Uint32(body[7:11]))) / 1000
 			if !math.IsNaN(value) && !math.IsInf(value, 0) {
 				result.Value = &value

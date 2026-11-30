@@ -33,6 +33,7 @@ func TestVaillantCatalogueDecodeHistoryAndEnergy(t *testing.T) {
 		{"opaque load neighbor", []byte{0xb5, 7, 9, 0x80}, &other, false, "", "", ""},
 		{"statistics", []byte{0xb5, 0x16, 0x10, 2, 0, 0, 3, 4, 0, 0, 0, 0x50, 0xc3, 0x47, 0xaa}, nil, true, "value_kwh", "100", ""},
 		{"refused statistics", []byte{0xb5, 0x16, 0x10, 0x12, 0, 0, 3, 4, 0, 0, 0, 0x50, 0xc3, 0x47}, nil, true, "period", "2", "value_kwh"},
+		{"statistics unqualified period", []byte{0xb5, 0x16, 0x10, 0x0a, 0, 0, 3, 4, 0, 0, 0, 0x50, 0xc3, 0x47}, nil, true, "period", "2", "value_kwh"},
 		{"statistics padding", []byte{0xb5, 0x16, 0x10, 2, 0, 0, 3, 4, 0, 0, 0, 0x50, 0xc3, 0x47, 0xaa}, nil, true, "residual", `"qg=="`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
@@ -148,9 +147,6 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 }
 
 func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirection {
-	if p.shadow == nil {
-		return nil
-	}
 	p.mu.Lock()
 	target := p.controller
 	p.mu.Unlock()
@@ -162,16 +158,23 @@ func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirectio
 	if !ok {
 		return nil
 	}
-	family := strings.ToLower(strings.TrimSpace(device.DeviceID))
+	family := controllerCodebookFamily(device)
 	for _, read := range native.EnergySweepReads(family) {
 		key := read.Selector
-		watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
-		retained := p.shadow.Lookup(watch, -1)
-		if !retained.Eligible {
-			continue
+		sample, ok := p.registerSweep.sample(sweepKey{target, key})
+		if p.shadow != nil {
+			watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
+			retained := p.shadow.Lookup(watch, -1)
+			if retained.Eligible && (!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
+				entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
+				directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
+				continue
+			}
 		}
-		entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
-		directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
+		if ok {
+			entry := read.Retain(sample.raw, sample.at)
+			directions = append(directions, native.EnergySweepDirection(entry, string(sample.freshness)))
+		}
 	}
 	return directions
 }

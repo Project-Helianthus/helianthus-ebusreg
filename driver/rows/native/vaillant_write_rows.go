@@ -30,6 +30,9 @@ var heatPumpWrites = []vaillantWriteRow{
 			return (data[0] <= 100 || data[0] == 0xff) && (data[1] <= 100 || data[1] == 0xff) &&
 				(data[2] <= 100 || data[2] == 0xff)
 		}},
+	{name: "read_power_limits", secondary: 0x12, operation: 7, width: 0},
+	{name: "set_io_expander", secondary: 0x12, operation: 0x0f, width: 2,
+		valid: func(data []byte) bool { return data[0]&^3 == 0 && data[1] <= 2 }},
 }
 
 var moduleWrites = map[byte]vaillantWriteRow{
@@ -37,7 +40,7 @@ var moduleWrites = map[byte]vaillantWriteRow{
 	5: {name: "set_module_outputs", secondary: 0x23, operation: 5, width: 14, feedbackWidth: 1},
 }
 
-// DeclareHeatPumpWrites exposes the B512 output commands on a resolved heat-pump node.
+// DeclareHeatPumpWrites exposes the B512 output commands and power-limit query on a resolved heat-pump node.
 func DeclareHeatPumpWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
 	for _, row := range heatPumpWrites {

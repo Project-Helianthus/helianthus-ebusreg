@@ -32,6 +32,8 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 		timeout = 2 * time.Second
 	}
 
+	p.registerSweep.markScheduled(SemanticReadBreakerKey(target, opcode, group, instance, addr))
+
 	for attempt := 0; attempt < 3; attempt++ {
 		p.readMu.Lock()
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)

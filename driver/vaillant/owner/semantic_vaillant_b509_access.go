@@ -261,6 +261,7 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 	}
 
 	watchKey := engine.NewB509WatchKey(target, addr)
+	p.registerSweep.markScheduled(watchKey.Canonical())
 	watchRuntime := p.prepareSemanticReadWatchRuntime(watchKey)
 	maxAge := watchRuntime.maxAge
 	if maxAgeOverride >= 0 {

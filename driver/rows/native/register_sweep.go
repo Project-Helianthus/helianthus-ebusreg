@@ -127,6 +127,26 @@ func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(na
 	return entry
 }
 
+// RegisterDiscovery returns the connected predicates for remote groups without an existing discovery schedule.
+func RegisterDiscovery(family string, scheduledGroups map[byte]bool) []RegisterRead {
+	var tables [][]registerRow
+	instances := make(map[RegisterGroup][]byte)
+	for _, table := range registerTables {
+		for _, row := range table {
+			location := row.point.Locations[0]
+			if row.point.Secondary != 0x24 || location.Opcode != 6 || location.Register != 1 || scheduledGroups[location.Group] {
+				continue
+			}
+			group := RegisterGroup{Opcode: location.Opcode, Group: location.Group}
+			for instance := int(location.InstanceMin); instance <= int(location.InstanceMax); instance++ {
+				instances[group] = append(instances[group], byte(instance))
+			}
+			tables = append(tables, []registerRow{row})
+		}
+	}
+	return registerSweep(tables, nativepoints.DeviceClassController, family, instances, nil)
+}
+
 // RegisterSweep returns selector-ordered reads for the device and its discovered instances,
 // skipping selectors already scheduled by the caller.
 func RegisterSweep(class nativepoints.DeviceClass, family string, instances map[RegisterGroup][]byte, scheduled map[RegisterSelector]bool) []RegisterRead {
@@ -199,6 +219,15 @@ func registerInstances(location nativepoints.Location, family string, instances 
 			return []byte{0}
 		case 0x01:
 			return []byte{0}
+		case 0x0a:
+			// The register map provides a selector interval with unknown physical topology.
+			if instances[group] == nil && (family == "controller-700" || family == "controller-720") {
+				var configured []byte
+				for instance := int(location.InstanceMin); instance <= int(location.InstanceMax); instance++ {
+					configured = append(configured, byte(instance))
+				}
+				return configured
+			}
 		}
 	}
 	if location.InstanceRule == nativepoints.InstanceSingle {

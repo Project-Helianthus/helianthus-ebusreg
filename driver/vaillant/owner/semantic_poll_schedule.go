@@ -30,6 +30,7 @@ type semanticPollSchedule struct {
 	initial   []semanticPollTask
 	recurring []semanticPollTask
 	adapter   func(context.Context)
+	idle      func(context.Context)
 	newTicker func(time.Duration) *semanticPollTicker
 }
 
@@ -60,6 +61,7 @@ func (s *semanticPollSchedule) startPollingLoops(ctx context.Context) {
 	for _, task := range s.initial {
 		s.enqueueTask(task.key, task.priority, task.refresh)
 	}
+	s.tasks.setIdle(s.idle)
 	for _, task := range s.recurring {
 		go s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh)
 	}
@@ -222,7 +224,7 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		return nil
 	}
 	schedule := &semanticPollSchedule{
-		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run,
+		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run, idle: p.sweepRegisters,
 		initial: []semanticPollTask{
 			{key: semanticTaskRefreshDiscovery, priority: semanticTaskPriorityHigh, refresh: p.refreshDiscovery},
 			{key: semanticTaskRefreshSchedules, priority: semanticTaskPriorityLow, refresh: p.refreshSchedules},

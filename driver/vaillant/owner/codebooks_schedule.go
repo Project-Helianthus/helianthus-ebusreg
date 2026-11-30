@@ -5,6 +5,9 @@ import (
 	"errors"
 	"log"
 	"strings"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/system"
 )
 
 // refreshPublishedCatalogues is the recurring acquisition that fills family
@@ -39,8 +42,7 @@ func (p *vaillantSemanticPoller) refreshPublishedCatalogues(ctx context.Context)
 	}
 }
 
-// codebookFamily is the registered device id when that id is the family name.
-// The codebook catalogue selects a family explicitly and does not infer one from a reply.
+// codebookFamily resolves the controller identification to its catalogue family.
 func (p *vaillantSemanticPoller) codebookFamily() string {
 	if p == nil || p.reg == nil {
 		return ""
@@ -55,7 +57,28 @@ func (p *vaillantSemanticPoller) codebookFamily() string {
 	if !ok {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(snapshot.DeviceID))
+	return controllerCodebookFamily(snapshot)
+}
+
+func controllerCodebookFamily(device registry.DeviceEntrySnapshot) string {
+	deviceID := strings.ToUpper(strings.TrimSpace(device.DeviceID))
+	// protocols/vaillant/ebus-vaillant-regulators.md and the timer device binding.
+	switch deviceID {
+	case "70000", "B7S00", "B7V00", "CONTROLLER-700":
+		return "controller-700"
+	case "72000", "BASV0", "BASV2", "BASV3", "BASS0", "BASS2", "BASS3",
+		"CTLV0", "CTLV2", "CTLV3", "CTLS0", "CTLS2", "CTLS3", "EMM00", "CONTROLLER-720":
+		return "controller-720"
+	case "CTLX0":
+		identity := system.DeclareController(registry.DeviceInfo{
+			Manufacturer: device.Manufacturer, DeviceID: deviceID,
+			SoftwareVersion: device.SoftwareVersion, HardwareVersion: device.HardwareVersion,
+		})
+		if identity.Declared && identity.ProductNumber == "0194" {
+			return "controller-720"
+		}
+	}
+	return strings.ToLower(deviceID)
 }
 
 func (p *vaillantSemanticPoller) catalogueState() *instanceCatalogues {

@@ -64,6 +64,9 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 		return
 	}
 	p.mu.Lock()
+	if p.source != source {
+		clear(p.dhwThermal.samples)
+	}
 	p.source, p.companion = source, companion
 	p.mu.Unlock()
 }
@@ -96,7 +99,8 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 // pollMu is the outermost of these locks. The publication owner's
 // boilerPublishMu, reached through boilerPublishLock, is taken before mu.
 type vaillantSemanticPoller struct {
-	registerSweep registerSweepState
+	registerSweep        registerSweepState
+	registerNativeDevice func(NativeDevice) error
 
 	scheduler *engine.SemanticReadScheduler
 	tasks     *semanticTaskScheduler
@@ -148,6 +152,7 @@ type vaillantSemanticPoller struct {
 	// solarCylinders, the installation session, context and thermal publisher
 	// after the startup barrier, and source and companion above.
 	mu                                    sync.Mutex
+	dhwThermal                            dhwThermalState
 	controller                            byte
 	boilerAddress                         byte
 	boilerThermal                         *boilerThermalPublisher

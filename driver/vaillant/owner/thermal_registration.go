@@ -57,7 +57,11 @@ func (p *vaillantSemanticPoller) publishThermalGraph() {
 	if publisher == nil || session == nil || ctx == nil {
 		return
 	}
-	_ = publisher.Publish(ctx, session, p.thermalStatement(draft))
+	statement := p.thermalStatement(draft)
+	statement.DHWReadings = p.thermalDHWReadings(draft.controller, statement)
+	if err := publisher.Publish(ctx, session, statement); err == nil {
+		p.registerNativeDevices(draft, statement)
+	}
 }
 
 func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {

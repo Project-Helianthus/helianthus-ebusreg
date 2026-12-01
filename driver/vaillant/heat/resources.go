@@ -22,6 +22,7 @@ type Statement struct {
 	GeneratorPresent  bool
 	GeneratorSerial   string
 	HotWater          bool
+	DHWReadings       []DHWReading
 	Zones             []Zone
 	Circuits          []Circuit
 	Cylinders         []Cylinder
@@ -73,6 +74,7 @@ type graphIndex struct {
 	root         semreg.ResourceID
 	rootEvidence string
 	system       semreg.ResourceID
+	hotWater     semreg.ResourceID
 	zones        map[byte]semreg.ResourceID
 	circuits     map[byte]semreg.ResourceID
 	members      []memberRef
@@ -156,6 +158,24 @@ func chooseRoot(statement Statement) rootChoice {
 		return rootChoice{role: "generator", kind: "resource.heat_generator", slot: statement.OperatorLabel, evidence: "operator-label " + statement.OperatorLabel, operator: true, ok: true}
 	}
 	return rootChoice{}
+}
+
+func DeviceResource(statement Statement, controller bool) (semreg.ResourceID, semreg.DefinitionID, bool) {
+	root := chooseRoot(statement)
+	if !root.ok || root.operator {
+		return "", "", false
+	}
+	id := resourceID(root.role, "", root.slot)
+	if controller {
+		return id, root.kind, root.role == "controller"
+	}
+	if root.role == "generator" {
+		return id, root.kind, true
+	}
+	if !statement.GeneratorPresent || !slotOK(statement.GeneratorSerial) {
+		return "", "", false
+	}
+	return resourceID("generator", string(id), statement.GeneratorSerial), "resource.heat_generator", true
 }
 
 func (stamp originStamp) native(id semreg.ResourceID, evidence semreg.EvidenceRef) semreg.OriginRef {
@@ -263,6 +283,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	if statement.HotWater {
 		slot := groupSlot(1, 0)
 		id := list.add(positioned("hot-water", "resource.domestic_hot_water", semreg.AnchorFunction, parent, slot))
+		index.hotWater = id
 		index.members = append(index.members, memberRef{id: id, role: "hot-water", slot: slot})
 	}
 	addHeatPumps(&list, &index, statement.HeatPumps, parent)

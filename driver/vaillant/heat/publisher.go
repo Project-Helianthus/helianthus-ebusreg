@@ -17,9 +17,11 @@ import (
 // Publisher owns one thermal batch sequence and the bindings whose committed
 // link is an operator link. Publish is safe for concurrent use.
 type Publisher struct {
-	mu       sync.Mutex
-	next     uint64
-	operator map[semreg.NativeBindingID]struct{}
+	publishMu sync.Mutex
+	dhw       map[semreg.CandidateID]publishedDHW
+	mu        sync.Mutex
+	next      uint64
+	operator  map[semreg.NativeBindingID]struct{}
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -40,6 +42,8 @@ func (p *Publisher) Publish(ctx context.Context, session semdriver.Session, stat
 	if p == nil {
 		return errors.New("heat: nil publisher")
 	}
+	p.publishMu.Lock()
+	defer p.publishMu.Unlock()
 	replaced, err := p.publish(ctx, session, statement)
 	if err == nil || !operatorLinkRejected(err) || !replaced {
 		return err
@@ -55,7 +59,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 {
 		return false, nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
@@ -71,6 +75,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var buildErr error
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
+	var dhw map[semreg.CandidateID]publishedDHW
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
 		if batch.Sequence == "" {
 			batch.Sequence = p.nextSequence()
@@ -79,6 +84,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
+			dhw = p.stageDHW(batch, index, "", statement.DHWReadings)
 			return
 		}
 		binding := semreg.NativeBindingID("binding.thermal." + digestParts("binding", string(index.root)))
@@ -105,11 +111,20 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
+		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
 		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, p.committedOperatorLinks())
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
+		var readings []DHWReading
+		for _, link := range carried {
+			if link.BindingID == dhwBinding && link.State != semreg.LinkWithdrawn && link.Resource != nil && *link.Resource == index.hotWater {
+				readings = statement.DHWReadings
+				break
+			}
+		}
+		dhw = p.stageDHW(batch, index, dhwBinding, readings)
 	})
 	if err != nil {
 		return false, err
@@ -134,6 +149,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		return false, err
 	}
 	p.noteOperatorLinks(pending)
+	p.dhw = dhw
 	committed = true
 	return false, nil
 }

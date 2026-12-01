@@ -33,9 +33,13 @@ var _ semdriver.Factory = (*Factory)(nil)
 
 // NewFactory returns the eBUS driver factory. Start fails closed until a transport is open.
 func NewFactory() *Factory {
+	return NewFactoryWithTransport(closedTransport)
+}
+
+func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
 		planned: map[semdriver.InstanceKey]owner.Config{},
-		open:    closedTransport,
+		open:    open,
 	}
 }
 
@@ -44,7 +48,9 @@ func closedTransport(context.Context, owner.Config) (owner.Substrate, error) {
 }
 
 // Descriptor returns the families the factory declares.
-func (f *Factory) Descriptor() semdriver.Descriptor { return semdriver.Descriptor{} }
+func (f *Factory) Descriptor() semdriver.Descriptor {
+	return semdriver.Descriptor{Kinds: []semdriver.DriverKind{Kind}}
+}
 
 // Plan plans one enabled instance. It dials nothing and does not read SecretRef.
 func (f *Factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {

@@ -1,0 +1,320 @@
+package driver
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+func TestEbusFactoryRegistersIndexed(t *testing.T) {
+	var opened int
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		opened++
+		return owner.Substrate{}, nil
+	})
+	tree := make(map[semdriver.MemberKey]semdriver.NativeReader)
+	var keys []semdriver.MemberKey
+	var addresses []string
+	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
+		bound := &indexedRegistry{
+			root:     semdriver.NodeRef{Bridge: "bridge", ID: semreg.ResourceID("installations/" + indexedSegment("site") + "/instances/" + indexedSegment("ebusreg") + "/" + indexedSegment(string(id)))},
+			instance: id, members: tree,
+		}
+		inst := constructHeld(t, factory, planInstance(t, factory, string(id), 17, time.Second))
+		if err := inst.Start(context.Background(), indexedSession{registry: bound}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { inst.Stop(context.Background()) })
+		if bound.view.Root != "query" || len(bound.view.Records) == 0 {
+			t.Fatalf("instance %s registered view %+v", id, bound.view)
+		}
+		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: id, Node: semdriver.NodeID(bound.root.ID), Local: "query.zones"}
+		for _, field := range bound.view.Records[0].Fields {
+			if field.Name == "zones" && field.Member == key && field.Type.List && field.Type.Record && field.Type.Name == "zone" {
+				keys = append(keys, key)
+				addresses = append(addresses, indexedAddress(field.Member))
+			}
+		}
+	}
+	if len(keys) != 2 || addresses[0] == addresses[1] {
+		t.Fatalf("scoped zone bindings = %+v, addresses = %v", keys, addresses)
+	}
+	if opened != len(keys) {
+		t.Fatalf("opened %d configured transports, want %d", opened, len(keys))
+	}
+	for i, key := range keys {
+		read := tree[key]
+		if read == nil {
+			t.Fatalf("missing reader %+v", key)
+		}
+		if _, err := read(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		other := keys[1-i]
+		for _, wrong := range []semdriver.MemberKey{
+			{Namespace: "other", Instance: key.Instance, Node: key.Node, Local: key.Local},
+			{Namespace: key.Namespace, Instance: other.Instance, Node: key.Node, Local: key.Local},
+			{Namespace: key.Namespace, Instance: key.Instance, Node: other.Node, Local: key.Local},
+			{Namespace: key.Namespace, Instance: key.Instance, Node: key.Node, Local: "query.other"},
+		} {
+			if tree[wrong] != nil {
+				t.Fatalf("unexpected reader for %+v", wrong)
+			}
+		}
+	}
+	if want := 2 * len(indexedReadKeys(t)); len(tree) != want {
+		t.Fatalf("registered %d readers, want %d", len(tree), want)
+	}
+	for _, spec := range indexedReadKeys(t) {
+		for _, root := range keys {
+			root.Local = spec
+			if tree[root] == nil {
+				t.Errorf("missing readable descriptor %+v", root)
+			}
+		}
+	}
+	t.Logf("%d readers across %d instances, distinct scoped addresses", len(tree), len(keys))
+	t.Run("retained records", testIndexedRetainedRecords)
+	t.Run("device methods", testIndexedDeviceMethods)
+}
+
+func testIndexedDeviceMethods(t *testing.T) {
+	bound := &indexedRegistry{
+		instance: "test-bus", root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
+		methods: make(map[semdriver.MemberKey]semdriver.NativeMethod),
+	}
+	devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	for _, id := range []semreg.ResourceID{"device-a", "device-b"} {
+		device := owner.NativeDevice{
+			Resource: id, Kind: "resource.equipment", Now: time.Now,
+			Registers: func() ([]native.RetainedRegister, error) { return nil, nil },
+		}
+		var schedule output.ScheduleSource
+		if id == "device-a" {
+			schedule = indexedScheduleWriter{t: t}
+		}
+		for range 2 {
+			if err := devices.register(device, schedule); err != nil {
+				t.Fatal(err)
+			}
+		}
+		common := []semdriver.MemberID{"retained_registers", "decode_b517_local_guard", "decode_vaillant_catalogue"}
+		for _, local := range common {
+			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes[id].ref.ID), Local: local}
+			if bound.methods[key] == nil {
+				t.Errorf("missing device method %+v", key)
+			}
+		}
+	}
+	if len(bound.methods) != 8 {
+		t.Fatalf("registered %d device methods, want 8", len(bound.methods))
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes["device-a"].ref.ID)}
+	for _, tc := range []struct {
+		local semdriver.MemberID
+		input string
+	}{
+		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`},
+		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`},
+	} {
+		key.Local = tc.local
+		method := bound.methods[key]
+		if method == nil {
+			t.Fatalf("missing schedule method %+v", key)
+		}
+		result, err := method(context.Background(), []byte(tc.input))
+		if err != nil || !strings.Contains(string(result), `"success":true`) {
+			t.Fatalf("method %s returned %s, %v", tc.local, result, err)
+		}
+		wrong := key
+		wrong.Node = semdriver.NodeID(devices.nodes["device-b"].ref.ID)
+		if bound.methods[wrong] != nil {
+			t.Errorf("schedule is exposed on the second device: %+v", wrong)
+		}
+	}
+}
+
+type indexedScheduleWriter struct{ t *testing.T }
+
+func (s indexedScheduleWriter) SetZoneTimeProgram(_ context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	if zone != 1 || weekday != 2 || len(slots) != 1 || slots[0].TemperatureC == nil || *slots[0].TemperatureC != 20 {
+		s.t.Fatal("zone method changed its arguments")
+	}
+	return &output.MCPTimeProgramWriteResult{Success: true}, nil
+}
+
+func (s indexedScheduleWriter) SetDhwTimeProgram(_ context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	if weekday != 3 || len(slots) != 1 || slots[0].TemperatureC != nil {
+		s.t.Fatal("DHW method changed its arguments")
+	}
+	return &output.MCPTimeProgramWriteResult{Success: true}, nil
+}
+
+func testIndexedRetainedRecords(t *testing.T) {
+	bound := &indexedRegistry{
+		root:     semdriver.NodeRef{Bridge: "bridge", ID: "retained"},
+		instance: "bus", members: make(map[semdriver.MemberKey]semdriver.NativeReader),
+	}
+	acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{})
+	source := &indexedViewSource{ViewSource: acquired.RetainedView(), zones: []output.Zone{{ID: "zone-a"}}}
+	if err := output.RegisterQueryView(bound, bound.instance, source); err != nil {
+		t.Fatal(err)
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: "retained", Local: "zone.id"}
+	read := bound.members[key]
+	if read == nil {
+		t.Fatalf("missing reader %+v", key)
+	}
+	value, err := read(context.Background())
+	if err != nil || string(value) != `"zone-a"` {
+		t.Fatalf("unique zone ID = %s, %v", value, err)
+	}
+	source.zones = append(source.zones, output.Zone{ID: "zone-b"})
+	if _, err := read(context.Background()); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous read = %v", err)
+	}
+	source.zones = nil
+	if _, err := read(context.Background()); err == nil || !strings.Contains(err.Error(), "no retained record") {
+		t.Fatalf("missing retained read = %v", err)
+	}
+	source.zones = []output.Zone{{ID: "zone-a"}, {ID: "zone-b"}}
+	key.Local = "query.zones"
+	value, err = bound.members[key](context.Background())
+	if err != nil || !strings.Contains(string(value), `"id":"zone-a"`) || !strings.Contains(string(value), `"id":"zone-b"`) {
+		t.Fatalf("zone list = %s, %v", value, err)
+	}
+}
+
+type indexedViewSource struct {
+	output.ViewSource
+	zones []output.Zone
+}
+
+func (s *indexedViewSource) Zones() []output.Zone { return s.zones }
+
+type indexedSession struct {
+	factoryInstallationSession
+	registry semdriver.NativeRegistry
+}
+
+func (s indexedSession) Native() semdriver.NativeRegistry { return s.registry }
+
+type indexedRegistry struct {
+	semdriver.NativeRegistry
+	root     semdriver.NodeRef
+	instance semdriver.InstanceKey
+	members  map[semdriver.MemberKey]semdriver.NativeReader
+	methods  map[semdriver.MemberKey]semdriver.NativeMethod
+	view     semdriver.ViewSpec
+}
+
+func (r *indexedRegistry) Root() semdriver.NodeRef { return r.root }
+
+func (r *indexedRegistry) Node(spec semdriver.NodeSpec) (semdriver.NodeRef, error) {
+	if err := spec.Validate(); err != nil {
+		return semdriver.NodeRef{}, err
+	}
+	parent := r.root
+	if spec.Parent != nil {
+		parent = *spec.Parent
+	}
+	return semdriver.NodeRef{Bridge: parent.Bridge, ID: parent.ID + "/" + semreg.ResourceID(spec.Local)}, nil
+}
+
+func (r *indexedRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	if spec.Scope != "ebusreg" || !strings.HasPrefix(string(node.ID), string(r.root.ID)+"/"+transportProvider+"/") {
+		return fmt.Errorf("unscoped device method: %+v %+v", node, spec)
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: r.instance, Node: semdriver.NodeID(node.ID), Local: spec.Local}
+	if r.methods[key] != nil {
+		return fmt.Errorf("duplicate method: %+v", key)
+	}
+	r.methods[key] = method
+	return nil
+}
+
+func (r *indexedRegistry) ReadMember(node semdriver.NodeRef, spec semdriver.MemberSpec, read semdriver.NativeReader) error {
+	if node != r.root {
+		return fmt.Errorf("unregistered node: %+v", node)
+	}
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: r.instance, Node: semdriver.NodeID(node.ID), Local: spec.Local}
+	if r.members[key] != nil {
+		return fmt.Errorf("duplicate member: %+v", key)
+	}
+	r.members[key] = read
+	return nil
+}
+
+func (r *indexedRegistry) View(view semdriver.ViewSpec) error {
+	for _, record := range view.Records {
+		for _, field := range record.Fields {
+			if field.Member.Instance != r.instance || r.members[field.Member] == nil || field.Type.Name == "" {
+				return fmt.Errorf("unresolved field: %+v", field)
+			}
+		}
+	}
+	r.view = view
+	return nil
+}
+
+func indexedAddress(key semdriver.MemberKey) string {
+	return fmt.Sprintf("/%s/attributes/native/%s", key.Node, indexedSegment(string(key.Namespace), string(key.Local)))
+}
+
+func indexedSegment(parts ...string) string {
+	var segment []byte
+	for _, part := range parts {
+		segment = binary.AppendUvarint(segment, uint64(len(part)))
+		segment = append(segment, part...)
+	}
+	return base64.RawURLEncoding.EncodeToString(segment)
+}
+
+func indexedReadKeys(t *testing.T) []semdriver.MemberID {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "vaillant/output/descriptors.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := file.Scope.Lookup("viewAttributes").Decl.(*ast.ValueSpec).Values[0].(*ast.CompositeLit)
+	var keys []semdriver.MemberID
+	for _, expr := range table.Elts {
+		row := expr.(*ast.CompositeLit)
+		record := row.Elts[1].(*ast.BasicLit).Value
+		if strings.HasPrefix(record, `"time_program_`) {
+			continue
+		}
+		for _, expr := range row.Elts[0].(*ast.CompositeLit).Elts {
+			field := expr.(*ast.KeyValueExpr)
+			if field.Key.(*ast.Ident).Name != "Local" {
+				continue
+			}
+			local, err := strconv.Unquote(field.Value.(*ast.BasicLit).Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys = append(keys, semdriver.MemberID(local))
+		}
+	}
+	return keys
+}

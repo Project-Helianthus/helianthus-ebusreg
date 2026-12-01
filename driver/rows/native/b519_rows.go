@@ -11,15 +11,16 @@ import (
 )
 
 type catalogueReplyInput struct {
-	Primary     byte   `json:"primary"`
-	Secondary   byte   `json:"secondary"`
-	Operation   byte   `json:"operation"`
-	Logical     []byte `json:"logical"`
-	Subselector *byte  `json:"subselector,omitempty"`
+	Primary     byte                 `json:"primary"`
+	Secondary   byte                 `json:"secondary"`
+	Operation   byte                 `json:"operation"`
+	Logical     []byte               `json:"logical"`
+	Subselector *byte                `json:"subselector,omitempty"`
+	Local       *localCatalogueInput `json:"local,omitempty"`
 }
 
-// DeclareVaillantCatalogueDecode registers the detached logical reply
-// decoder under a device node. The callback has no transport.
+// DeclareVaillantCatalogueDecode registers retained reply decoding and explicitly
+// selected local catalogue projections under a device node.
 func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID) error {
 	return registry.Method(node, semdriver.MethodSpec{
 		Local: "decode_vaillant_catalogue", Schema: "ebusreg.decode_vaillant_catalogue", Scope: scope,
@@ -27,6 +28,9 @@ func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semd
 		var reply catalogueReplyInput
 		if err := json.Unmarshal(input, &reply); err != nil {
 			return nil, err
+		}
+		if reply.Local != nil {
+			return decodeLocalCatalogue(*reply.Local, reply.Logical)
 		}
 		result, err := decodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Subselector, reply.Logical)
 		if err != nil {
@@ -36,8 +40,8 @@ func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semd
 	})
 }
 
-// VaillantCatalogueReply carries the catalogue interpretation beside the
-// retained logical reply. Found reports whether the service has a decoder.
+// VaillantCatalogueReply carries the catalogue interpretation beside the input
+// bytes. Found reports whether a catalogue projection matched.
 type VaillantCatalogueReply struct {
 	Found  bool            `json:"found"`
 	Raw    []byte          `json:"raw"`

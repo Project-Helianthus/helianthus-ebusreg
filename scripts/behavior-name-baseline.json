@@ -2,6 +2,10 @@
   "version": 1,
   "exceptions": [
     {
+      "token": "B501",
+      "reason": "Protocol vocabulary: the Vaillant legacy symbolic access service, primary 0xB5 and secondary 0x01. https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/protocols/vaillant/ebus-b501-legacy-sequence.md"
+    },
+    {
       "token": "B524",
       "reason": "Protocol vocabulary: the Vaillant extended register service, primary 0xB5 and secondary 0x24."
     },
@@ -24,6 +28,14 @@
     {
       "token": "B516",
       "reason": "Protocol vocabulary: the Vaillant service B516, primary 0xB5 and secondary 0x16."
+    },
+    {
+      "token": "B517",
+      "reason": "Protocol vocabulary: the Vaillant sub-eBUS tunnel service, primary 0xB5 and secondary 0x17. https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/protocols/vaillant/ebus-vaillant-b517.md"
+    },
+    {
+      "token": "B519",
+      "reason": "Protocol vocabulary: the Vaillant opaque data service, primary 0xB5 and secondary 0x19. https://github.com/Project-Helianthus/helianthus-docs-ebus/blob/main/protocols/vaillant/ebus-vaillant-b519.md"
     },
     {
       "token": "B523",

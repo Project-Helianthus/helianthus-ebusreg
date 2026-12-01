@@ -26,9 +26,9 @@ func TestVaillantCatalogueDecodeModuleSensorAlternatives(t *testing.T) {
 		"status-zero-valid": "valid-value", "status-zero-valid-or-low": "valid-value-or-low-level",
 	} {
 		view := views[selector]
-		s1, s2 := view.Fields["S1"], view.Fields["S2"]
-		if view.State != "Hypothesis" || s1.Label != "replacement" || s1.Number != nil ||
-			s2.Number == nil || *s2.Number != 1 || view.Fields["statusS1"].Label != want {
+		replacementSensor, numericSensor := view.Fields["S1"], view.Fields["S2"]
+		if view.State != "Hypothesis" || replacementSensor.Label != "replacement" || replacementSensor.Number != nil ||
+			numericSensor.Number == nil || *numericSensor.Number != 1 || view.Fields["statusS1"].Label != want {
 			t.Fatalf("view %s = %+v", selector, view)
 		}
 	}

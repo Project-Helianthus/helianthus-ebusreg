@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
@@ -12,6 +15,42 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
+
+func TestVaillantNativeRegistrationReportsRefusedDevice(t *testing.T) {
+	const controller, boiler = 0x15, 0x08
+	p := &vaillantSemanticPoller{
+		reg: newTestRegistry(
+			registry.DeviceInfo{Address: controller, Manufacturer: "Vaillant", DeviceID: "test-controller", SerialNumber: "test-controller"},
+			registry.DeviceInfo{Address: boiler, Manufacturer: "Vaillant", DeviceID: "test-boiler", SerialNumber: "test-boiler"},
+		),
+		controller: controller, boilerAddress: boiler,
+	}
+	var mu sync.Mutex
+	var out strings.Builder
+	previous := log.Writer()
+	log.SetOutput(fallbackLogWriter{mu: &mu, out: &out})
+	t.Cleanup(func() { log.SetOutput(previous) })
+	refused := errors.New("native registry refused the controller node")
+	boilerRegistered := false
+	p.registerNativeDevice = func(device NativeDevice) error {
+		if device.RetainedSchedule() != nil {
+			return refused
+		}
+		boilerRegistered = true
+		return nil
+	}
+	draft := p.thermalDraftLocked()
+	p.registerNativeDevices(draft, p.thermalStatement(draft))
+	if !boilerRegistered {
+		t.Fatal("controller registration failure prevented boiler registration")
+	}
+	mu.Lock()
+	logs := out.String()
+	mu.Unlock()
+	if !strings.Contains(logs, fmt.Sprintf("native device registration failed address=0x%02x: %v", controller, refused)) {
+		t.Fatalf("registration diagnostic missing the device address or refusal: %q", logs)
+	}
+}
 
 func TestVaillantRetainedDeviceUsesQualifiedSweepReply(t *testing.T) {
 	read := native.HeatPumpStatusRead()

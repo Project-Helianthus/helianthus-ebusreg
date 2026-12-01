@@ -2,6 +2,7 @@ package owner
 
 import (
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -57,7 +58,9 @@ func (p *vaillantSemanticPoller) registerNativeTarget(target byte, serial string
 	if controller {
 		device.schedule = &boundSchedule{poller: p, target: target, authority: authority}
 	}
-	_ = p.registerNativeDevice(device)
+	if err := p.registerNativeDevice(device); err != nil {
+		log.Printf("native device registration failed address=0x%02x: %v", target, err)
+	}
 }
 
 func (p *vaillantSemanticPoller) nativeDeviceWitness(target byte) registry.QualifiedIdentityWitness {

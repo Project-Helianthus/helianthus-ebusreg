@@ -31,3 +31,42 @@ func TestVaillantCatalogueDecodeHeatPumpDHW(t *testing.T) {
 		t.Fatalf("short DHW view = %s, err %v", short.Decode, err)
 	}
 }
+
+func TestVaillantCatalogueDecodeHeatPumpPowerAndStepper(t *testing.T) {
+	for _, vector := range []struct {
+		operation byte
+		body      []byte
+		state     string
+		field     string
+		expected  string
+	}{
+		{7, []byte{255, 250}, "complete", "minimum_power", `"number":125`},
+		{7, []byte{3, 251}, "complete", "minimum_power", `"candidate_domain":false`},
+		{7, []byte{3}, "partial", "minimum_power", `"state":"incomplete"`},
+		{8, []byte{0xf0, 0xff, 0}, "complete", "setpoint", `"number":-1`},
+		{8, []byte{0xf0}, "partial", "setpoint", `"raw":[240]`},
+		{9, []byte{0xff}, "complete", "release", `"raw":[255]`},
+		{0x0a, nil, "", "", ""},
+	} {
+		logical := append([]byte{0xb5, 0x12, vector.operation}, vector.body...)
+		reply, err := DecodeVaillantCatalogue(0xb5, 0x12, vector.operation, logical)
+		if err != nil || reply.Found != (vector.state != "") || !bytes.Equal(reply.Raw, logical) {
+			t.Errorf("reply for %x = %+v, %v", logical, reply, err)
+			continue
+		}
+		if !reply.Found {
+			continue
+		}
+		var result struct {
+			State    string                     `json:"state"`
+			Grade    string                     `json:"grade"`
+			Physical string                     `json:"physical"`
+			Results  map[string]json.RawMessage `json:"results"`
+		}
+		if err := json.Unmarshal(reply.Decode, &result); err != nil || result.State != vector.state ||
+			result.Grade != "Hypothesis" || result.Physical != "Unknown" ||
+			!bytes.Contains(result.Results[vector.field], []byte(vector.expected)) {
+			t.Errorf("decode for %x = %s, %v", logical, reply.Decode, err)
+		}
+	}
+}

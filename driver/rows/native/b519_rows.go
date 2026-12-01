@@ -71,6 +71,9 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		} else if operation == 0 && subselector != nil {
 			result.Found = true
 			result.Decode, err = decodeCurrentCategories(*subselector, logical)
+		} else if (operation == 6 || operation == 7) && hasLogicalPrefix(secondary, operation, logical) {
+			result.Found = true
+			result.Decode, err = decodeHistoryControlFeedback(operation, logical[3:])
 		}
 	case 0x07:
 		if operation == 9 && subselector != nil && *subselector == 0x31 {
@@ -81,6 +84,9 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		if operation == 0x06 {
 			result.Found = true
 			result.Decode, err = decodeHeatPumpDHW(logical)
+		} else if operation >= 7 && operation <= 9 && hasLogicalPrefix(secondary, operation, logical) {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpPowerAndStepper(operation, logical[3:])
 		}
 	case 0x16:
 		if operation == 0x10 {
@@ -95,6 +101,11 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)
 	case 0x23:
 		switch operation {
+		case 0, 4:
+			if hasLogicalPrefix(secondary, operation, logical) {
+				result.Found = true
+				result.Decode, err = decodeModuleConfigurationFeedback(operation, logical[3:])
+			}
 		case 1, 2, 5:
 			if len(logical) <= moduleFeedbackWidth(operation) {
 				result.Found = true
@@ -106,6 +117,10 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		}
 	}
 	return result, err
+}
+
+func hasLogicalPrefix(secondary, operation byte, logical []byte) bool {
+	return bytes.HasPrefix(logical, []byte{0xb5, secondary, operation})
 }
 
 func evaluateLogicalReply(secondary, operation byte, view string, logical []byte,

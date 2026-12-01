@@ -69,3 +69,43 @@ func TestVaillantCatalogueDecodeModuleWriteReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestVaillantCatalogueDecodeModuleConfigurationFeedback(t *testing.T) {
+	for _, vector := range []struct {
+		operation byte
+		body      []byte
+		found     bool
+		label     string
+	}{
+		{0, []byte{1}, true, "accepted"},
+		{0, []byte{0}, true, "rejected"},
+		{4, []byte{0xff, 0x11}, true, "rejected-or-unsupported"},
+		{4, nil, true, ""},
+		{8, []byte{1}, false, ""},
+	} {
+		logical := append([]byte{0xb5, 0x23, vector.operation}, vector.body...)
+		if !vector.found {
+			logical[2] = 4
+		}
+		reply, err := DecodeVaillantCatalogue(0xb5, 0x23, vector.operation, logical)
+		if err != nil || reply.Found != vector.found || !bytes.Equal(reply.Raw, logical) {
+			t.Errorf("reply for %x = %+v, %v", logical, reply, err)
+			continue
+		}
+		if !vector.found {
+			continue
+		}
+		var result struct {
+			Grade    string `json:"grade"`
+			Feedback *byte  `json:"feedback"`
+			Label    string `json:"label"`
+		}
+		if err := json.Unmarshal(reply.Decode, &result); err != nil || result.Grade != "Hypothesis" || result.Label != vector.label {
+			t.Errorf("decode for %x = %s, %v", logical, reply.Decode, err)
+			continue
+		}
+		if len(vector.body) == 0 && result.Feedback != nil || len(vector.body) != 0 && (result.Feedback == nil || *result.Feedback != vector.body[0]) {
+			t.Errorf("feedback for %x = %s", logical, reply.Decode)
+		}
+	}
+}

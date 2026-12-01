@@ -7,6 +7,29 @@ import (
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 )
 
+func decodeHistoryControlFeedback(operation byte, body []byte) (json.RawMessage, error) {
+	result := struct {
+		Grade    string `json:"grade"`
+		Feedback *byte  `json:"feedback,omitempty"`
+		Label    string `json:"label,omitempty"`
+	}{Grade: "Hypothesis"}
+	if len(body) != 0 {
+		result.Feedback = &body[0]
+		if operation == 7 {
+			result.Label = "rejected"
+			if body[0] == 1 {
+				result.Label = "accepted"
+			}
+		} else {
+			labels := [...]string{"reset-pending", "unsupported", "limit-reached", "ignored"}
+			if int(body[0]) < len(labels) {
+				result.Label = labels[body[0]]
+			}
+		}
+	}
+	return json.Marshal(result)
+}
+
 // protocols/vaillant/ebus-vaillant-b503.md
 func decodeHistoryReply(operation byte, logical []byte) (json.RawMessage, error) {
 	fields := catalogvaillant.B503HistoryBranchFields{

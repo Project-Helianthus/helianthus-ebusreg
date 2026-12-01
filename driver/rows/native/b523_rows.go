@@ -45,6 +45,26 @@ func moduleFeedbackWidth(operation byte) int {
 	return 1
 }
 
+func decodeModuleConfigurationFeedback(operation byte, body []byte) (json.RawMessage, error) {
+	result := struct {
+		Grade    string `json:"grade"`
+		Feedback *byte  `json:"feedback,omitempty"`
+		Label    string `json:"label,omitempty"`
+	}{Grade: "Hypothesis"}
+	if len(body) != 0 {
+		result.Feedback = &body[0]
+		switch {
+		case body[0] == 1:
+			result.Label = "accepted"
+		case operation == 4:
+			result.Label = "rejected-or-unsupported"
+		default:
+			result.Label = "rejected"
+		}
+	}
+	return json.Marshal(result)
+}
+
 func decodeModuleWriteReply(operation byte, logical []byte) (json.RawMessage, error) {
 	view := "relay-six"
 	switch operation {

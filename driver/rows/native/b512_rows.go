@@ -88,3 +88,32 @@ func decodeHeatPumpDHW(logical []byte) (json.RawMessage, error) {
 		catalogvaillant.B512DHWViewVariant, "positive", logical)
 	return json.Marshal(view)
 }
+
+func decodeHeatPumpPowerAndStepper(operation byte, body []byte) (json.RawMessage, error) {
+	fields := make(map[string][]int)
+	for _, field := range heatPumpPowerAndStepperFields[operation] {
+		for position := field.start; position < min(field.end, len(body)); position++ {
+			fields[field.name] = append(fields[field.name], int(body[position]))
+		}
+	}
+	input, err := json.Marshal(map[string]any{
+		"context": map[string]any{
+			"primary": 0xb5, "secondary": 0x12, "operation": operation,
+			"direction": "positive", "view": "power-stepper",
+		},
+		"fields": fields,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return catalogvaillant.B512PowerStepperFieldEvaluate(input)
+}
+
+var heatPumpPowerAndStepperFields = map[byte][]struct {
+	name       string
+	start, end int
+}{
+	7: {{"maximum_power", 0, 1}, {"minimum_power", 1, 2}},
+	8: {{"setpoint", 0, 2}, {"stepper", 2, 3}},
+	9: {{"release", 0, 1}},
+}

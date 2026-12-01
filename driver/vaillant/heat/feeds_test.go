@@ -129,7 +129,11 @@ func TestThermalZoneFeed(t *testing.T) {
 			t.Fatal("zone manual became a pack token")
 		}
 		coolingOff := Apply(coolingMode, codeAt(coolingMode, 0, "zone-east", "controller-720", 1))
-		mustSymbol(t, coolingOff, "thermal.mode.zone", "off", "thermal.dimension.zone", "zone-east")
+		mustNamespace(t, coolingOff, "Off")
+		coolingTimed := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-720", 1))
+		mustProjection(t, coolingTimed, "TimeControlled")
+		coolingAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
+		mustNamespace(t, coolingAuto, "Auto")
 		swapped := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-720", 1))
 		if swapped.Status == StatusFed {
 			t.Fatal("family 720 code 1 used the other family table")
@@ -171,75 +175,9 @@ func TestThermalZoneFeedSources(t *testing.T) {
 	heatingMode := mustFeed(t, feeds, "zone.heating_mode")
 	coolingMode := mustFeed(t, feeds, "zone.cooling_mode")
 	setback := mustFeed(t, feeds, "zone.unoccupied_heating")
-	coolingManual := mustFeed(t, feeds, "zone.occupied_cooling_manual")
-	coolingEffective := mustFeed(t, feeds, "zone.occupied_cooling_effective")
 	valve := mustFeed(t, feeds, "zone.valve_position")
 
-	t.Run("cooling rank", func(t *testing.T) {
-		manualGot := Apply(coolingManual, textAt(coolingManual, "21", "zone-east", "controller-700", 4))
-		effectiveGot := Apply(coolingEffective, textAt(coolingEffective, "18", "zone-east", "controller-700", 4))
-		mustQuantity(t, manualGot, "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29415", -2, "unit.kelvin")
-		mustQuantity(t, effectiveGot, "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29115", -2, "unit.kelvin")
-		selected := Select([]Outcome{manualGot, effectiveGot})
-		kept := fedFor(selected, "thermal.setpoint.occupied_cooling")
-		if len(kept) != 1 || kept[0].Rank != sourceRankPrimary {
-			t.Fatalf("selected %#v", kept)
-		}
-		stale := manualGot
-		stale.Freshness = "stale"
-		staleReading := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
-		staleReading.Stale = true
-		stale = Apply(coolingManual, staleReading)
-		if stale.Freshness != "stale" || stale.Status != StatusFed {
-			t.Fatalf("stale %+v", stale)
-		}
-		blocked := Select([]Outcome{stale, effectiveGot})
-		foundStale := false
-		for _, outcome := range blocked {
-			if outcome.Key.FactID != "thermal.setpoint.occupied_cooling" {
-				continue
-			}
-			if outcome.Freshness != "stale" || outcome.Value == nil || outcome.Value.Quantity.Number.Coefficient != "29415" {
-				t.Fatal("fresh lower source replaced a stale higher source")
-			}
-			foundStale = true
-		}
-		if !foundStale {
-			t.Fatal("stale higher source was dropped")
-		}
-		failedReading := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
-		failedReading.Failed = true
-		failed := Apply(coolingManual, failedReading)
-		if failed.Status != StatusUnknown || failed.Value != nil || failed.Key.FactID == "" {
-			t.Fatalf("failed %+v", failed)
-		}
-		if len(fedFor(Select([]Outcome{failed, effectiveGot}), "thermal.setpoint.occupied_cooling")) != 0 {
-			t.Fatal("lower source replaced an unknown higher source")
-		}
-		absent := textAt(coolingManual, "21", "zone-east", "controller-700", 4)
-		absent.Present = false
-		unknownAbsent := Apply(coolingManual, absent)
-		if unknownAbsent.Status != StatusUnknown || unknownAbsent.Value != nil || unknownAbsent.Key.FactID == "" {
-			t.Fatalf("absent %+v", unknownAbsent)
-		}
-		keptAbsent := Select([]Outcome{unknownAbsent, effectiveGot})
-		foundAbsent := false
-		for _, outcome := range keptAbsent {
-			if outcome.Key.FactID != "thermal.setpoint.occupied_cooling" {
-				continue
-			}
-			if outcome.Status != StatusUnknown || outcome.Value != nil || outcome.Rank != sourceRankPrimary {
-				t.Fatal("absent higher source did not keep the fact unknown")
-			}
-			foundAbsent = true
-		}
-		if !foundAbsent {
-			t.Fatal("absent higher source was dropped")
-		}
-		if len(fedFor(keptAbsent, "thermal.setpoint.occupied_cooling")) != 0 {
-			t.Fatal("lower source replaced an absent higher source")
-		}
-	})
+	t.Run("manual and effective cooling setpoints", testThermalZoneCoolingSetpointSources)
 
 	t.Run("missing zone", func(t *testing.T) {
 		gone := textAt(air, "0", "zone-east", "controller-700", 0)
@@ -281,10 +219,35 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		}
 	})
 
+	t.Run("heating and cooling modes", func(t *testing.T) {
+		auto, off := 1, 0
+		heating := Reading{Present: true, Code: &auto, Resource: "zone-east", Family: "controller-700", Instance: 1, Group: 0x03, Register: 0x0006}
+		cooling := heating
+		cooling.Register = 0x0001
+		cooling.Code = &off
+		heatAuto := Apply(heatingMode, heating)
+		coolOff := Apply(coolingMode, cooling)
+
+		coolingOnly := Select([]Outcome{coolOff})
+		if len(coolingOnly) != 1 || coolingOnly[0].Key.FactID != "" {
+			t.Fatalf("cooling-only selection %+v", coolingOnly)
+		}
+		mustNamespace(t, coolingOnly[0], "Off")
+		requireEvidence(t, coolingOnly[0], "code=0", "unit=none", "name=cooling_zone_operating_mode")
+
+		selected := Select([]Outcome{heatAuto, coolOff})
+		kept := fedFor(selected, "thermal.mode.zone")
+		if len(selected) != 2 || len(kept) != 1 {
+			t.Fatalf("selected %+v", selected)
+		}
+		mustNamespace(t, selected[0], "Off")
+		mustSymbol(t, kept[0], "thermal.mode.zone", "auto", "thermal.dimension.zone", "zone-east")
+	})
+
 	t.Run("mode conflict and projection", func(t *testing.T) {
 		heatOff := Apply(heatingMode, codeAt(heatingMode, 0, "zone-east", "controller-700", 1))
-		coolAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
-		mixed := Select([]Outcome{heatOff, coolAuto})
+		heatAuto := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-700", 1))
+		mixed := Select([]Outcome{heatOff, heatAuto})
 		conflict := false
 		for _, outcome := range mixed {
 			if outcome.Status == StatusConflict && outcome.Value == nil && outcome.Key.FactID == "thermal.mode.zone" {
@@ -294,8 +257,7 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		if !conflict {
 			t.Fatal("equal ranks with different tokens published one mode")
 		}
-		coolOff := Apply(coolingMode, codeAt(coolingMode, 0, "zone-east", "controller-700", 1))
-		same := Select([]Outcome{heatOff, coolOff})
+		same := Select([]Outcome{heatOff, heatOff})
 		kept := fedFor(same, "thermal.mode.zone")
 		if len(kept) != 1 || kept[0].Value.Symbol.Token != "off" {
 			t.Fatal("equal tokens were not kept as one fact")
@@ -342,6 +304,87 @@ func TestThermalZoneFeedSources(t *testing.T) {
 			}
 		}
 	})
+}
+
+func testThermalZoneCoolingSetpointSources(t *testing.T) {
+	feeds := ZoneFeeds()
+	coolingManual := mustFeed(t, feeds, "zone.occupied_cooling_manual")
+	coolingEffective := mustFeed(t, feeds, "zone.occupied_cooling_effective")
+
+	manualReading := Reading{Present: true, Text: "21", Resource: "zone-east", Family: "controller-700", Instance: 4, Group: 0x03, Register: 0x0023}
+	effectiveReading := manualReading
+	effectiveReading.Text = "18"
+	effectiveReading.Register = 0x0015
+	manualGot := Apply(coolingManual, manualReading)
+	effectiveGot := Apply(coolingEffective, effectiveReading)
+	mustQuantity(t, manualGot, "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29415", -2, "unit.kelvin")
+	effectiveOnly := Select([]Outcome{effectiveGot})
+	if len(effectiveOnly) != 1 || effectiveOnly[0].Key.FactID != "" {
+		t.Fatalf("effective-only selection %+v", effectiveOnly)
+	}
+	mustNamespace(t, effectiveOnly[0], "18")
+	requireEvidence(t, effectiveOnly[0], "unit=°C", "name=cooling_zone_room_effective_temperature_setpoint")
+
+	selected := Select([]Outcome{manualGot, effectiveGot})
+	kept := fedFor(selected, "thermal.setpoint.occupied_cooling")
+	if len(selected) != 2 || len(kept) != 1 || kept[0].Rank != sourceRankPrimary {
+		t.Fatalf("selected %+v", selected)
+	}
+	mustNamespace(t, selected[0], "18")
+	mustQuantity(t, kept[0], "thermal.setpoint.occupied_cooling", "thermal.dimension.zone", "zone-east", "29415", -2, "unit.kelvin")
+
+	staleReading := manualReading
+	staleReading.Stale = true
+	stale := Apply(coolingManual, staleReading)
+	if stale.Freshness != "stale" || stale.Status != StatusFed {
+		t.Fatalf("stale %+v", stale)
+	}
+	blocked := Select([]Outcome{stale, effectiveGot})
+	foundStale := false
+	for _, outcome := range blocked {
+		if outcome.Key.FactID != "thermal.setpoint.occupied_cooling" {
+			continue
+		}
+		if outcome.Freshness != "stale" || outcome.Value == nil || outcome.Value.Quantity.Number.Coefficient != "29415" {
+			t.Fatal("fresh lower source replaced a stale higher source")
+		}
+		foundStale = true
+	}
+	if !foundStale {
+		t.Fatal("stale higher source was dropped")
+	}
+	failedReading := manualReading
+	failedReading.Failed = true
+	failed := Apply(coolingManual, failedReading)
+	if failed.Status != StatusUnknown || failed.Value != nil || failed.Key.FactID == "" {
+		t.Fatalf("failed %+v", failed)
+	}
+	if len(fedFor(Select([]Outcome{failed, effectiveGot}), "thermal.setpoint.occupied_cooling")) != 0 {
+		t.Fatal("lower source replaced an unknown higher source")
+	}
+	absent := manualReading
+	absent.Present = false
+	unknownAbsent := Apply(coolingManual, absent)
+	if unknownAbsent.Status != StatusUnknown || unknownAbsent.Value != nil || unknownAbsent.Key.FactID == "" {
+		t.Fatalf("absent %+v", unknownAbsent)
+	}
+	keptAbsent := Select([]Outcome{unknownAbsent, effectiveGot})
+	foundAbsent := false
+	for _, outcome := range keptAbsent {
+		if outcome.Key.FactID != "thermal.setpoint.occupied_cooling" {
+			continue
+		}
+		if outcome.Status != StatusUnknown || outcome.Value != nil || outcome.Rank != sourceRankPrimary {
+			t.Fatal("absent higher source did not keep the fact unknown")
+		}
+		foundAbsent = true
+	}
+	if !foundAbsent {
+		t.Fatal("absent higher source was dropped")
+	}
+	if len(fedFor(keptAbsent, "thermal.setpoint.occupied_cooling")) != 0 {
+		t.Fatal("lower source replaced an absent higher source")
+	}
 }
 
 func TestThermalDhwFeed(t *testing.T) {
@@ -732,9 +775,6 @@ func TestThermalHeatPumpFeed(t *testing.T) {
 		t.Fatalf("constructor %s repeats package heat", name)
 	}
 	feeds := constructor()
-	high := mustFeed(t, feeds, "heatpump.high_pressure")
-	low := mustFeed(t, feeds, "heatpump.low_pressure")
-	interfaceHigh := mustFeed(t, feeds, "heatpump.high_pressure_interface")
 	condensing := mustFeed(t, feeds, "heatpump.condensing")
 	evaporating := mustFeed(t, feeds, "heatpump.evaporating")
 	speed := mustFeed(t, feeds, "heatpump.compressor_speed")
@@ -749,56 +789,6 @@ func TestThermalHeatPumpFeed(t *testing.T) {
 	converted, unit, ok := convertNative("bar", number)
 	if !ok || converted.Coefficient != "1" || converted.Exponent10 != 5 || unit != "unit.pascal" {
 		t.Fatalf("bar scale %+v %s %v", converted, unit, ok)
-	}
-	reading := textAt(high, "1.5", "refrigerant-east", "heat-pump", 0)
-	reading.Group = 0x09
-	reading.Register = 0x0001
-	got := Apply(high, reading)
-	mustNamespace(t, got, "1.5")
-	if got.Value != nil || got.Key.FactID != "thermal.measurement.refrigerant_high_side_pressure" {
-		t.Fatalf("high pressure %+v", got)
-	}
-	requireEvidence(t, got, "unit=bar", "native=1.5", "grade=Hypothesis")
-	lowGot := Apply(low, textAt(low, "0.4", "refrigerant-east", "heat-pump", 0))
-	mustNamespace(t, lowGot, "0.4")
-	if lowGot.Key.FactID != "thermal.measurement.refrigerant_low_side_pressure" || lowGot.Value != nil {
-		t.Fatal("low pressure published pascal")
-	}
-	second := Apply(interfaceHigh, textAt(interfaceHigh, "1.5", "refrigerant-east", "heat-pump", 0))
-	mustNamespace(t, second, "1.5")
-	if second.Rank != sourceRankSecondary || second.Value != nil {
-		t.Fatal("interface pressure published pascal")
-	}
-	selected := Select([]Outcome{got, second})
-	ranked := 0
-	for _, outcome := range selected {
-		if outcome.Key.FactID == "thermal.measurement.refrigerant_high_side_pressure" {
-			ranked++
-			if outcome.Rank != sourceRankPrimary || outcome.Value != nil {
-				t.Fatalf("selected pressure %+v", outcome)
-			}
-		}
-	}
-	if ranked != 1 {
-		t.Fatalf("pressure sources %d", ranked)
-	}
-	west := textAt(high, "1.5", "refrigerant-west", "heat-pump", 0)
-	if dimensionText(Apply(high, west).Key) == dimensionText(got.Key) {
-		t.Fatal("refrigerant resources collided")
-	}
-	if Apply(high, textAt(high, "1.5", "refrigerant-east", "heat-pump", 1)).Status != StatusUnmatched {
-		t.Fatal("selector instance 1 matched")
-	}
-	wrong := textAt(high, "1.5", "refrigerant-east", "heat-pump", 0)
-	wrong.Selector = "15 00"
-	if Apply(high, wrong).Status != StatusUnmatched {
-		t.Fatal("high pressure matched the low selector")
-	}
-	failed := textAt(high, "1.5", "refrigerant-east", "heat-pump", 0)
-	failed.Failed = true
-	failedGot := Apply(high, failed)
-	if failedGot.Status != StatusUnknown || failedGot.Value != nil {
-		t.Fatalf("failed pressure %+v", failedGot)
 	}
 	condensingGot := Apply(condensing, textAt(condensing, "40", "refrigerant-east", "heat-pump", 0))
 	mustNamespace(t, condensingGot, "40")
@@ -959,4 +949,51 @@ func gapNamed(feeds []Feed, text string) bool {
 		}
 	}
 	return false
+}
+
+func TestRefrigerantPressureFeedsAreNativeOnly(t *testing.T) {
+	feeds := PumpFeeds()
+	for _, vector := range []struct {
+		id, selector, name, value string
+		rank                      int
+	}{
+		{"heatpump.high_pressure", "14 00", "refrigerant_high_pressure", "1.5", sourceRankPrimary},
+		{"heatpump.low_pressure", "15 00", "refrigerant_low_pressure", "0.4", sourceRankPrimary},
+		{"heatpump.high_pressure_interface", "54 02 00 6A 09", "refrigerant_high_pressure", "1.7", sourceRankSecondary},
+	} {
+		t.Run(vector.id, func(t *testing.T) {
+			feed := mustFeed(t, feeds, vector.id)
+			reading := Reading{Selector: vector.selector, Resource: "refrigerant", Present: true, Text: vector.value, Group: 0x09, Register: 0x0001}
+			got := Apply(feed, reading)
+			mustNamespace(t, got, vector.value)
+			requireEvidence(t, got, "unit=bar", "native="+vector.value, "name="+vector.name, "grade=Hypothesis")
+			if feed.Element != "" || feed.Conversion != "namespace" || got.Rank != vector.rank ||
+				!strings.Contains(got.Gap, "pressure reference is not stated") {
+				t.Errorf("pressure feed %+v, outcome %+v", feed, got)
+			}
+			if !reflect.DeepEqual(got.Key, semreg.FactKey{}) || got.Value != nil {
+				t.Errorf("pressure acquired a semantic fact: %+v", got)
+			}
+			for i := 0; i < len(reading.Selector); i += 3 {
+				wrong := reading
+				wrong.Selector = reading.Selector[:i] + "FF" + reading.Selector[i+2:]
+				if got := Apply(feed, wrong); got.Status != StatusUnmatched {
+					t.Errorf("selector byte %d matched: %+v", i/3, got)
+				}
+			}
+			wrong := reading
+			wrong.Instance = 1
+			if got := Apply(feed, wrong); got.Status != StatusUnmatched {
+				t.Errorf("wrong instance matched: %+v", got)
+			}
+			for _, failed := range []bool{false, true} {
+				missing := reading
+				missing.Present, missing.Failed, missing.Text = failed, failed, ""
+				got := Apply(feed, missing)
+				if got.Status != StatusUnknown || !reflect.DeepEqual(got.Key, semreg.FactKey{}) || got.Value != nil {
+					t.Errorf("missing pressure acquired a semantic fact: %+v", got)
+				}
+			}
+		})
+	}
 }

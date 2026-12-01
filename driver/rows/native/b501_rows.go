@@ -27,8 +27,30 @@ func decodeLegacyReply(secondary byte) (json.RawMessage, error) {
 		key.B501LegacySequenceField = "data"
 		key.B501LegacySequenceAlternative = "none"
 	}
-	entry, _, err := catalogvaillant.B501LegacySequenceLookup(key)
-	return entry, err
+	entry, found, err := catalogvaillant.B501LegacySequenceLookup(key)
+	if err != nil || !found || secondary != 0x01 {
+		return entry, err
+	}
+	// The separate B502 return carries opaque data. Only the B501 catalogue
+	// supplies the candidate synchronization and post-timeout relationships.
+	key.B501LegacySequenceField = "sequencing"
+	key.B501LegacySequenceAlternative = "none"
+	sequenceRow, found, err := catalogvaillant.B501LegacySequenceLookup(key)
+	if err != nil || !found {
+		return entry, err
+	}
+	var candidate struct {
+		Sequence json.RawMessage `json:"sequence"`
+	}
+	if err := json.Unmarshal(sequenceRow, &candidate); err != nil {
+		return nil, err
+	}
+	var view map[string]json.RawMessage
+	if err := json.Unmarshal(entry, &view); err != nil {
+		return nil, err
+	}
+	view["sequence"] = candidate.Sequence
+	return json.Marshal(view)
 }
 
 // DeclareLegacySymbolicWrite exposes the B501 symbolic write envelope with caller-supplied data.

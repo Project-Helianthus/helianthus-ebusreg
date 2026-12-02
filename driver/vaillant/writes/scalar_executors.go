@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -12,10 +13,10 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
-// Transport sends one frame. Sent reports whether the frame left the caller.
-// The executor does not retry.
+// Transport sends retries for reads and a single attempt for writes.
 type Transport interface {
-	Send(ctx context.Context, frame protocol.Frame) (sent bool, response *protocol.Frame, err error)
+	Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error)
+	SendOnce(ctx context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error)
 }
 
 // Owner is the live setting owner rechecked immediately before a send.
@@ -70,8 +71,7 @@ func (s *Scalar) prepare(dispatch semdriver.Dispatch) (Row, []byte, Owner, byte,
 		return Row{}, nil, Owner{}, 0, false
 	}
 	checked := s.owner()
-	checkedInstance, ok := admittedInstance(row, dispatch, checked)
-	if !ok || checkedInstance != instance || checked.Origin != live.Origin || checked.Controller != live.Controller {
+	if !sameRoute(row, dispatch, live, checked, instance) {
 		return Row{}, nil, Owner{}, 0, false
 	}
 	return row, payload, checked, instance, true
@@ -90,6 +90,11 @@ func admittedInstance(row Row, dispatch semdriver.Dispatch, live Owner) (byte, b
 		return instance, present
 	}
 	return parseByte(row.Selector.Instance)
+}
+
+func sameRoute(row Row, dispatch semdriver.Dispatch, previous, current Owner, instance byte) bool {
+	bound, ok := admittedInstance(row, dispatch, current)
+	return ok && bound == instance && current.Origin == previous.Origin && current.Controller == previous.Controller
 }
 
 func sameFence(live Owner, dispatch semdriver.Dispatch) bool {
@@ -129,26 +134,29 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 	if !ok {
 		return noContact()
 	}
-	sent, response, err := s.transport.Send(ctx, write)
-	if err != nil && !sent {
-		return noContact()
+	start := time.Now()
+	delivery, response, _ := s.transport.SendOnce(ctx, write)
+	proof := dispatchDelivery(start, deliveryState(delivery))
+	complete := func(result semdriver.Completion) semdriver.Completion {
+		result.Dispatch = proof
+		return result
 	}
-	if !sent {
-		return noContact()
+	switch proof.Delivery {
+	case operation.DeliveryNotSent:
+		return complete(noContact())
+	case operation.DeliveryUnknown:
+		return complete(semdriver.Completion{Outcome: operation.OutcomeIndeterminate})
 	}
-	if ctx.Err() != nil {
-		return afterWrite(response, operation.ReadbackInconclusive, false)
+	if ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
+		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
 	}
 	read, ok := localFrame(live, numbers, instance, false, nil)
 	if !ok {
-		return afterWrite(response, operation.ReadbackInconclusive, false)
+		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
 	}
-	readSent, readResponse, err := s.transport.Send(ctx, read)
-	if err != nil && !readSent {
-		return afterWrite(response, operation.ReadbackInconclusive, false)
-	}
-	if !readSent || readResponse == nil {
-		return afterWrite(response, operation.ReadbackInconclusive, false)
+	readResponse, err := s.transport.Send(ctx, read)
+	if err != nil || readResponse == nil || ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
+		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
 	}
 	relation, decisive := compareRead(numbers.group, numbers.register, payload, readResponse.Data)
 	completion := afterWrite(response, relation, decisive)
@@ -160,7 +168,7 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 		SourceEpochID:    live.Epoch,
 		DriverGeneration: live.Generation,
 	}
-	return completion
+	return complete(completion)
 }
 
 func afterWrite(response *protocol.Frame, relation operation.ReadbackRelation, decisive bool) semdriver.Completion {

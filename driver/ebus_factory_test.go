@@ -64,10 +64,10 @@ func TestEbusFactoryTwoInstances(t *testing.T) {
 	if opened.Load() != 0 {
 		t.Fatal("construct opened a transport")
 	}
-	if err := instA.Start(context.Background(), nil); err != nil {
+	if err := instA.Start(context.Background(), newIndexedSession(instA.key)); err != nil {
 		t.Fatal(err)
 	}
-	if err := instB.Start(context.Background(), nil); err != nil {
+	if err := instB.Start(context.Background(), newIndexedSession(instB.key)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = instA.Stop(context.Background()) })
@@ -90,8 +90,8 @@ func TestEbusFactoryStartSuppliesInstallationSession(t *testing.T) {
 	}
 	left := constructHeld(t, factory, planInstance(t, factory, "bus-a", 17, time.Second))
 	right := constructHeld(t, factory, planInstance(t, factory, "bus-b", 34, 2*time.Second))
-	sessionA := &factoryInstallationSession{}
-	sessionB := &factoryInstallationSession{}
+	sessionA := newIndexedSession(left.key)
+	sessionB := newIndexedSession(right.key)
 	if err := left.Start(context.Background(), sessionA); err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +120,10 @@ func TestEbusFactoryStopReleasesOneCatalogueState(t *testing.T) {
 	}
 	left := constructHeld(t, factory, planInstance(t, factory, "bus-a", 17, time.Second))
 	right := constructHeld(t, factory, planInstance(t, factory, "bus-b", 34, 2*time.Second))
-	if err := left.Start(context.Background(), nil); err != nil {
+	if err := left.Start(context.Background(), newIndexedSession(left.key)); err != nil {
 		t.Fatal(err)
 	}
-	if err := right.Start(context.Background(), nil); err != nil {
+	if err := right.Start(context.Background(), newIndexedSession(right.key)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = right.Stop(context.Background()) })
@@ -309,7 +309,7 @@ func startHeld(t *testing.T, key string, scan byte) (*instance, *simulatedTransp
 		}, nil
 	}
 	inst := constructHeld(t, factory, planInstance(t, factory, key, scan, time.Second))
-	if err := inst.Start(context.Background(), nil); err != nil {
+	if err := inst.Start(context.Background(), newIndexedSession(inst.key)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = inst.Stop(context.Background()) })
@@ -356,7 +356,7 @@ func assertIndependentInstances(t *testing.T, instA, instB *instance) {
 	if !reflect.DeepEqual(beforeSchedule, instB.acquired.Schedule()) || instB.acquired.Views() != beforeView {
 		t.Fatal("survivor schedule or view changed")
 	}
-	if err := instB.Start(context.Background(), nil); err == nil {
+	if err := instB.Start(context.Background(), newIndexedSession(instB.key)); err == nil {
 		t.Fatal("second start succeeded")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
@@ -80,12 +81,23 @@ func (c *Compound) still(row Row, dispatch semdriver.Dispatch, live Owner, insta
 	return ok && got == instance && checked.Origin == live.Origin && checked.Controller == live.Controller
 }
 
-func (c *Compound) transmit(ctx context.Context, row Row, dispatch semdriver.Dispatch, live Owner, instance byte, frame protocol.Frame) (bool, *protocol.Frame, error, bool) {
+func (c *Compound) transmit(ctx context.Context, row Row, dispatch semdriver.Dispatch, live Owner, instance byte, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error, bool) {
 	if ctx.Err() != nil || !c.still(row, dispatch, live, instance) {
-		return false, nil, nil, false
+		return protocol.RequestNotSent, nil, nil, false
 	}
-	sent, response, err := c.transport.Send(ctx, frame)
-	return sent, response, err, true
+	delivery, response, err := c.transport.SendOnce(ctx, frame)
+	return delivery, response, err, true
+}
+
+func (c *Compound) readCurrent(ctx context.Context, row Row, dispatch semdriver.Dispatch, live Owner, instance byte, frame protocol.Frame) *protocol.Frame {
+	if ctx.Err() != nil || !c.still(row, dispatch, live, instance) {
+		return nil
+	}
+	response, err := c.transport.Send(ctx, frame)
+	if err != nil || ctx.Err() != nil || !c.still(row, dispatch, live, instance) {
+		return nil
+	}
+	return response
 }
 
 type decodeStatus int
@@ -158,6 +170,7 @@ func (c *Compound) sendTimer(ctx context.Context, dispatch semdriver.Dispatch, r
 		return noContact()
 	}
 	total := len(plan.slots)
+	start := time.Now()
 	steps := make([]semdriver.CompoundStep, total)
 	stop := false
 	for index := 0; index < total; index++ {
@@ -167,23 +180,22 @@ func (c *Compound) sendTimer(ctx context.Context, dispatch semdriver.Dispatch, r
 			continue
 		}
 		frame := timerWriteFrame(live, numbers, instance, plan.weekday, byte(index), byte(plan.count), plan.slots[index])
-		sent, response, err, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
+		delivery, response, err, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
 		if !attempted {
 			stop = true
 			continue
 		}
 		steps[index].Attempted = true
-		steps[index].Delivery = operation.DeliveryNotSent
-		if sent {
-			steps[index].Delivery = operation.DeliverySent
+		steps[index].Delivery = deliveryState(delivery)
+		if delivery == protocol.RequestSent {
 			steps[index].Acknowledgement = acknowledgement(response)
 		}
-		if !sent || err != nil || steps[index].Acknowledgement != operation.AckAccepted {
+		if delivery != protocol.RequestSent || err != nil || steps[index].Acknowledgement != operation.AckAccepted {
 			stop = true
 		}
 	}
 	c.readTimer(ctx, dispatch, row, live, instance, numbers, plan, steps)
-	return finishCompound(dispatch, live, steps)
+	return finishCompound(dispatch, live, start, steps)
 }
 
 func (c *Compound) readTimer(ctx context.Context, dispatch semdriver.Dispatch, row Row, live Owner, instance byte, numbers selectorNumbers, plan programPlan, steps []semdriver.CompoundStep) {
@@ -196,8 +208,8 @@ func (c *Compound) readTimer(ctx context.Context, dispatch semdriver.Dispatch, r
 			continue
 		}
 		frame := timerReadFrame(live, numbers, readOpcode, instance, plan.weekday, byte(index))
-		sent, response, err, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
-		if !attempted || !sent || err != nil || response == nil {
+		response := c.readCurrent(ctx, row, dispatch, live, instance, frame)
+		if response == nil {
 			steps[index].ReadbackRelation = operation.ReadbackInconclusive
 			continue
 		}
@@ -265,6 +277,7 @@ func (c *Compound) executePair(ctx context.Context, dispatch semdriver.Dispatch,
 	if !ok {
 		return noContact()
 	}
+	start := time.Now()
 	steps := []semdriver.CompoundStep{{Point: "first"}, {Point: "second"}}
 	payloads := [][]byte{first, second}
 	registers := []uint16{numbers.register, pair}
@@ -278,17 +291,16 @@ func (c *Compound) executePair(ctx context.Context, dispatch semdriver.Dispatch,
 		if !ok {
 			break
 		}
-		sent, response, _, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
+		delivery, response, _, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
 		if !attempted {
 			break
 		}
 		steps[index].Attempted = true
-		steps[index].Delivery = operation.DeliveryNotSent
-		if sent {
-			steps[index].Delivery = operation.DeliverySent
+		steps[index].Delivery = deliveryState(delivery)
+		if delivery == protocol.RequestSent {
 			steps[index].Acknowledgement = registerAcknowledgement(response)
 		}
-		if !sent {
+		if delivery != protocol.RequestSent {
 			break
 		}
 	}
@@ -299,7 +311,7 @@ func (c *Compound) executePair(ctx context.Context, dispatch semdriver.Dispatch,
 			steps[index].ReadbackRelation = c.readRegister(ctx, dispatch, row, live, instance, current, payloads[index])
 		}
 	}
-	return finishCompound(dispatch, live, steps)
+	return finishCompound(dispatch, live, start, steps)
 }
 
 func (c *Compound) readRegister(ctx context.Context, dispatch semdriver.Dispatch, row Row, live Owner, instance byte, numbers selectorNumbers, payload []byte) operation.ReadbackRelation {
@@ -307,8 +319,8 @@ func (c *Compound) readRegister(ctx context.Context, dispatch semdriver.Dispatch
 	if !ok {
 		return operation.ReadbackInconclusive
 	}
-	sent, response, err, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
-	if !attempted || !sent || err != nil || response == nil {
+	response := c.readCurrent(ctx, row, dispatch, live, instance, frame)
+	if response == nil {
 		return operation.ReadbackInconclusive
 	}
 	relation, decisive := compareRead(numbers.group, numbers.register, payload, response.Data)
@@ -534,9 +546,21 @@ func rejected() semdriver.Completion {
 	return semdriver.Completion{Outcome: operation.OutcomeRejected}
 }
 
-func finishCompound(dispatch semdriver.Dispatch, live Owner, steps []semdriver.CompoundStep) semdriver.Completion {
+func deliveryState(delivery protocol.RequestDelivery) operation.DeliveryState {
+	switch delivery {
+	case protocol.RequestNotSent:
+		return operation.DeliveryNotSent
+	case protocol.RequestSent:
+		return operation.DeliverySent
+	default:
+		return operation.DeliveryUnknown
+	}
+}
+
+func finishCompound(dispatch semdriver.Dispatch, live Owner, start time.Time, steps []semdriver.CompoundStep) semdriver.Completion {
 	partial := false
 	sent, accepted, rejectedWrites, confirms, contradicts, attempted := 0, 0, 0, 0, 0, 0
+	unknown := false
 	for _, step := range steps {
 		if !step.Attempted {
 			partial = true
@@ -544,6 +568,7 @@ func finishCompound(dispatch semdriver.Dispatch, live Owner, steps []semdriver.C
 		}
 		attempted++
 		if step.Delivery != operation.DeliverySent {
+			unknown = unknown || step.Delivery == operation.DeliveryUnknown
 			partial = true
 			continue
 		}
@@ -564,6 +589,7 @@ func finishCompound(dispatch semdriver.Dispatch, live Owner, steps []semdriver.C
 	outcome := operation.OutcomeIndeterminate
 	relation := operation.ReadbackInconclusive
 	switch {
+	case unknown:
 	case contradicts > 0:
 		outcome = operation.OutcomeConflict
 		relation = operation.ReadbackContradicts
@@ -583,7 +609,17 @@ func finishCompound(dispatch semdriver.Dispatch, live Owner, steps []semdriver.C
 		Outcome:           outcome,
 		CompoundExecution: &semdriver.CompoundExecution{Partial: partial, Steps: steps},
 	}
-	if relation != "" {
+	if attempted != 0 {
+		delivery := operation.DeliveryNotSent
+		switch {
+		case unknown:
+			delivery = operation.DeliveryUnknown
+		case sent != 0:
+			delivery = operation.DeliverySent
+		}
+		completion.Dispatch = dispatchDelivery(start, delivery)
+	}
+	if relation != "" && !unknown {
 		binding, _ := bindingOf(dispatch)
 		completion.Readback = &operation.Readback{
 			Relation:         relation,

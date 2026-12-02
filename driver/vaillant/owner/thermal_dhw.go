@@ -25,7 +25,7 @@ type dhwThermalState struct {
 
 func (p *vaillantSemanticPoller) dhwThermalRead(opcode, group, instance byte, register uint16) bool {
 	if opcode != localDHW.opcode || group != localDHW.group || instance != dhwInstance ||
-		(register != dhwTargetTemp && register != dhwCurrentTemp) {
+		(register != dhwOperationMode && register != dhwTargetTemp && register != dhwCurrentTemp) {
 		return false
 	}
 	p.mu.Lock()
@@ -94,13 +94,22 @@ func (p *vaillantSemanticPoller) thermalDHWReadings(target byte, statement heat.
 		return nil
 	}
 	var readings []heat.DHWReading
-	for _, register := range []uint16{dhwTargetTemp, dhwCurrentTemp} {
+	for _, register := range []uint16{dhwOperationMode, dhwTargetTemp, dhwCurrentTemp} {
 		sample, ok := p.dhwThermal.samples[register]
 		if !ok || sample.witness != witness || sample.source != p.source {
 			continue
 		}
+		reading := heat.Reading{Present: true, Text: sample.result.Value.Text, Family: family, Group: localDHW.group, Instance: dhwInstance, Register: register, Poll: sample.result.RowID}
+		if register == dhwOperationMode {
+			raw, ok := parseUint16Token(reading.Text)
+			if !ok {
+				continue
+			}
+			code := int(*raw)
+			reading.Code = &code
+		}
 		readings = append(readings, heat.DHWReading{
-			Reading: heat.Reading{Present: true, Text: sample.result.Value.Text, Family: family, Group: localDHW.group, Instance: dhwInstance, Register: register, Poll: sample.result.RowID},
+			Reading: reading,
 			Reply:   sample.result.Reply, ReceivedAt: sample.result.AcquiredAt, EvaluatedAt: now, ClockStart: p.dhwThermal.start,
 			FreshFor: sample.fresh, RetainFor: p.dhwStaleTTL,
 		})

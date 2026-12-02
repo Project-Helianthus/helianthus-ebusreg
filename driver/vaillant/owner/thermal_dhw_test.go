@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
 func TestVaillantDHWFeedUsesCurrentQualifiedRead(t *testing.T) {
@@ -73,5 +75,63 @@ func TestVaillantDHWFeedUsesCurrentQualifiedRead(t *testing.T) {
 	p.SetSourceAndCompanion(source, 0)
 	if got := p.thermalDHWReadings(target, statement); len(got) != 0 {
 		t.Fatal("reading carried across source rebind")
+	}
+}
+
+func TestVaillantDHWModeFeedsOnlyDocumentedFamilySymbols(t *testing.T) {
+	for _, tc := range []struct {
+		family string
+		code   byte
+		token  string
+	}{
+		{family: "controller-700", code: 1, token: "auto"},
+		{family: "controller-720", code: 2, token: "manual"},
+		{family: "controller-720", code: 1},
+		{family: "controller-700", code: 2},
+	} {
+		t.Run(tc.family+"/"+strconv.Itoa(int(tc.code)), func(t *testing.T) {
+			const target, source = byte(0x15), byte(0x31)
+			ctx := context.Background()
+			identity := registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: tc.family, SerialNumber: "mode-controller"}
+			p := &vaillantSemanticPoller{
+				reg: newTestRegistry(identity), controller: target, source: source,
+				dhw: &vaillantDhwSnapshot{}, installationSession: &energyCatalogueSession{},
+				installationCtx: ctx, scheduler: engine.NewSemanticReadScheduler(),
+				dhwStaleTTL: DefaultSemanticDHWStaleTTL,
+			}
+			captured := &captureThermalPublisher{}
+			p.RegisterThermalPublisher(&recordingThermalPublisher{capture: captured})
+			p.sendFrameFn = func(_ context.Context, request protocol.Frame) (*protocol.Frame, error) {
+				if request.Source != source || request.Target != target || request.Data[2] != localDHW.group ||
+					request.Data[3] != dhwInstance || binary.LittleEndian.Uint16(request.Data[4:]) != dhwOperationMode {
+					t.Fatalf("unexpected DHW mode request: %+v", request)
+				}
+				return &protocol.Frame{Data: []byte{0, localDHW.group, byte(dhwOperationMode), 0, tc.code}}, nil
+			}
+			if _, ok := p.readDhwUint16(ctx, dhwOperationMode); !ok {
+				t.Fatal("DHW mode read failed")
+			}
+			p.publishThermalGraph()
+			if len(captured.statements) != 1 || len(captured.statements[0].DHWReadings) != 1 {
+				t.Fatalf("DHW mode did not reach the thermal publisher: %+v", captured.statements)
+			}
+			reading := captured.statements[0].DHWReadings[0].Reading
+			reading.Resource = "test-dhw"
+			feed, ok := heat.FindFeed(heat.DhwFeeds(), "dhw.mode")
+			if !ok {
+				t.Fatal("missing DHW mode feed")
+			}
+			outcome := heat.Apply(feed, reading)
+			if tc.token == "" {
+				if outcome.Value != nil {
+					t.Fatalf("unmapped DHW mode produced %+v", outcome.Value)
+				}
+				return
+			}
+			if outcome.Status != heat.StatusFed || outcome.Value == nil || outcome.Value.Kind != semreg.ValueSymbol ||
+				outcome.Value.Symbol == nil || outcome.Value.Symbol.Namespace != "thermal.mode.dhw" || outcome.Value.Symbol.Token != tc.token {
+				t.Fatalf("DHW mode produced %+v, want %q", outcome, tc.token)
+			}
+		})
 	}
 }

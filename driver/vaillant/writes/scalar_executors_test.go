@@ -202,6 +202,48 @@ func TestNotAdmittedSendsNothing(t *testing.T) {
 	})
 }
 
+func TestUnknownScalarDeliveryDoesNotReadBack(t *testing.T) {
+	bus := &scriptReply{unknown: true}
+	executor := NewScalar(bus, liveOwner)
+	dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+	completion, err := executor.Execute(context.Background(), dispatch)
+	if proof := completion.Dispatch; proof == nil || proof.Delivery != operation.DeliveryUnknown || !proof.PossibleSideEffect {
+		t.Fatalf("dispatch evidence=%+v", proof)
+	}
+	if err := completion.Validate(); err != nil {
+		t.Fatalf("invalid completion evidence: %v", err)
+	}
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeIndeterminate || completion.Readback != nil {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+}
+
+func TestScalarReadbackRequiresCurrentOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		frameCount int
+	}{
+		{name: "before readback", frameCount: 1},
+		{name: "after readback", frameCount: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptedBus{group: 0x03, register: 0x0022, readValue: float32Bytes(21)}
+			executor := NewScalar(bus, func() Owner {
+				owner := liveOwner()
+				if len(bus.snapshot()) >= tc.frameCount {
+					owner.Epoch = "next-epoch"
+				}
+				return owner
+			})
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != operation.OutcomeAcknowledgedUnverified || completion.Readback != nil || len(bus.snapshot()) != tc.frameCount {
+				t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+			}
+		})
+	}
+}
+
 func TestScalarCodecFrames(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -305,7 +347,15 @@ type scriptedBus struct {
 	readValue []byte
 }
 
-func (s *scriptedBus) Send(_ context.Context, frame protocol.Frame) (bool, *protocol.Frame, error) {
+func (s *scriptedBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	delivery, response, err := s.SendOnce(ctx, frame)
+	if delivery != protocol.RequestSent {
+		return nil, err
+	}
+	return response, err
+}
+
+func (s *scriptedBus) SendOnce(_ context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	copied := frame
@@ -314,9 +364,9 @@ func (s *scriptedBus) Send(_ context.Context, frame protocol.Frame) (bool, *prot
 	if len(frame.Data) > 1 && frame.Data[1] == 0x00 {
 		payload := []byte{0x03, s.group, byte(s.register), byte(s.register >> 8)}
 		payload = append(payload, s.readValue...)
-		return true, &protocol.Frame{Data: payload}, nil
+		return protocol.RequestSent, &protocol.Frame{Data: payload}, nil
 	}
-	return true, &protocol.Frame{Data: []byte{0x00}}, nil
+	return protocol.RequestSent, &protocol.Frame{Data: []byte{0x00}}, nil
 }
 
 func (s *scriptedBus) snapshot() []protocol.Frame {

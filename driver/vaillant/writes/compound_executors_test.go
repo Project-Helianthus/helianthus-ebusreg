@@ -31,6 +31,49 @@ func TestTimeProgramExecutorSlots(t *testing.T) {
 	assertExactHundredthsTemperature(t)
 }
 
+func TestCompoundReadbackRequiresCurrentOwner(t *testing.T) {
+	owner := compoundOwner(map[semreg.NativeBindingID]byte{"hot-water": 0x01})
+	bus := &scriptReply{respond: dhwTimerReply(false)}
+	bus.onSend = func() {
+		if len(bus.snapshot()) == 2 {
+			owner.Epoch = "next-epoch"
+		}
+	}
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	dispatch := programDispatch("ebusreg.operation.dhw_time_program", "hot-water", 3, 1, []slotSpec{
+		{6, 10, 12, 20, decimalPtr("40", 0)},
+	})
+	completion, err := executor.Execute(context.Background(), dispatch)
+	if err != nil || len(bus.snapshot()) != 2 || completion.Outcome != operation.OutcomeAcknowledgedUnverified ||
+		completion.CompoundExecution == nil || len(completion.CompoundExecution.Steps) != 1 {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+	if step := completion.CompoundExecution.Steps[0]; step.ReadbackRelation != operation.ReadbackInconclusive {
+		t.Fatalf("stale readback was promoted: %+v", step)
+	}
+}
+
+func TestUnknownCompoundDeliveryStopsTheWrite(t *testing.T) {
+	bus := &scriptReply{unknown: true}
+	owner := compoundOwner(nil)
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	completion, err := executor.Execute(context.Background(), textDispatch("ebusreg.operation.installer_name", "Helianthus"))
+	if proof := completion.Dispatch; proof == nil || proof.Delivery != operation.DeliveryUnknown || !proof.PossibleSideEffect {
+		t.Fatalf("dispatch evidence=%+v", proof)
+	}
+	if err := completion.Validate(); err != nil {
+		t.Fatalf("invalid completion evidence: %v", err)
+	}
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeIndeterminate ||
+		completion.CompoundExecution == nil || !completion.CompoundExecution.Partial {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+	steps := completion.CompoundExecution.Steps
+	if len(steps) != 2 || !steps[0].Attempted || steps[0].Delivery != operation.DeliveryUnknown || steps[1].Attempted {
+		t.Fatalf("steps=%+v", steps)
+	}
+}
+
 func TestCStringPairExecutor(t *testing.T) {
 	assertNamePair(t, false)
 	assertNamePair(t, true)
@@ -497,11 +540,20 @@ type scriptReply struct {
 	frames  []protocol.Frame
 	respond func(protocol.Frame) (bool, *protocol.Frame, error)
 	onSend  func()
+	unknown bool
 }
 
-func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (bool, *protocol.Frame, error) {
+func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	delivery, response, err := s.SendOnce(ctx, frame)
+	if delivery != protocol.RequestSent {
+		return nil, err
+	}
+	return response, err
+}
+
+func (s *scriptReply) SendOnce(ctx context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error) {
 	if ctx.Err() != nil {
-		return false, nil, ctx.Err()
+		return protocol.RequestNotSent, nil, ctx.Err()
 	}
 	s.mu.Lock()
 	s.frames = append(s.frames, frame)
@@ -511,10 +563,17 @@ func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (bool, *pr
 	if hook != nil {
 		hook()
 	}
-	if respond == nil {
-		return true, &protocol.Frame{Data: []byte{0x00}}, nil
+	if s.unknown {
+		return protocol.RequestDeliveryUnknown, nil, context.DeadlineExceeded
 	}
-	return respond(frame)
+	if respond == nil {
+		return protocol.RequestSent, &protocol.Frame{Data: []byte{0x00}}, nil
+	}
+	sent, reply, err := respond(frame)
+	if sent {
+		return protocol.RequestSent, reply, err
+	}
+	return protocol.RequestNotSent, reply, err
 }
 
 func (s *scriptReply) snapshot() []protocol.Frame {

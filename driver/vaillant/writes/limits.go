@@ -221,11 +221,11 @@ func (l *Limits) sendQuery(ctx context.Context, live Owner, frame protocol.Frame
 	if ctx.Err() != nil || !ownerSnapshotEqual(live, l.owner()) {
 		return nil, fateStop
 	}
-	sent, response, err := l.transport.Send(ctx, frame)
+	response, err := l.transport.Send(ctx, frame)
 	if ctx.Err() != nil {
 		return nil, fateStop
 	}
-	if err != nil || !sent || response == nil {
+	if err != nil || response == nil {
 		return nil, fateContinue
 	}
 	return append([]byte(nil), response.Data...), fateContinue

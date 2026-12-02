@@ -14,14 +14,7 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-func registerFactoryIndex(session semdriver.Session, instance semdriver.InstanceKey, acquired *owner.Acquisition) error {
-	if session == nil {
-		return nil
-	}
-	registry := session.Native()
-	if registry == nil {
-		return nil
-	}
+func registerFactoryIndex(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, acquired *owner.Acquisition) error {
 	for _, register := range ebusFactoryViewRegistrations {
 		if err := register(registry, instance, acquired.RetainedView()); err != nil {
 			return err

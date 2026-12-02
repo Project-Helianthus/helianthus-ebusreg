@@ -93,6 +93,49 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 	t.Run("device methods", testIndexedDeviceMethods)
 }
 
+func TestEbusFactoryRejectsMissingNativeRegistry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session semdriver.Session
+		want    string
+	}{
+		{name: "missing session", want: "ebus factory requires a session"},
+		{name: "missing native registry", session: indexedSession{}, want: "ebus factory requires a native registry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := newSimulatedTransport()
+			var opened int
+			factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+				opened++
+				return owner.Substrate{Transport: transport}, nil
+			})
+			inst := constructHeld(t, factory, planInstance(t, factory, "test-bus", 17, time.Second))
+			t.Cleanup(func() { inst.Stop(context.Background()) })
+			t.Cleanup(func() { _ = transport.Close() })
+			err := inst.Start(context.Background(), tc.session)
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("start error = %v, want %q", err, tc.want)
+			}
+			if inst.running() {
+				t.Error("instance started without a native registry")
+			}
+			if opened != 0 {
+				t.Fatalf("start acquired the transport %d times without a native registry", opened)
+			}
+			bound := &indexedRegistry{
+				instance: inst.key, root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
+				members: make(map[semdriver.MemberKey]semdriver.NativeReader),
+			}
+			if err := inst.Start(context.Background(), indexedSession{registry: bound}); err != nil {
+				t.Fatal(err)
+			}
+			if opened != 1 || !inst.running() || bound.view.Root != "query" {
+				t.Fatalf("start with native registry: opens %d, running %t, view root %q", opened, inst.running(), bound.view.Root)
+			}
+		})
+	}
+}
+
 func testIndexedDeviceMethods(t *testing.T) {
 	bound := &indexedRegistry{
 		instance: "test-bus", root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
@@ -281,6 +324,14 @@ func (s *indexedViewSource) Zones() []output.Zone { return s.zones }
 type indexedSession struct {
 	factoryInstallationSession
 	registry semdriver.NativeRegistry
+}
+
+func newIndexedSession(instance semdriver.InstanceKey) *indexedSession {
+	return &indexedSession{registry: &indexedRegistry{
+		instance: instance,
+		root:     semdriver.NodeRef{Bridge: "test-bridge", ID: semreg.ResourceID("test-root-" + string(instance))},
+		members:  make(map[semdriver.MemberKey]semdriver.NativeReader),
+	}}
 }
 
 func (s indexedSession) Native() semdriver.NativeRegistry { return s.registry }

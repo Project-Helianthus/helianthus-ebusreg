@@ -6,6 +6,7 @@ package heat
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 	"sync"
@@ -21,7 +22,7 @@ type Publisher struct {
 	dhw       map[semreg.CandidateID]publishedDHW
 	mu        sync.Mutex
 	next      uint64
-	operator  map[semreg.NativeBindingID]struct{}
+	operator  map[semreg.NativeBindingID]semreg.ResourceID
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -114,15 +115,13 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
-		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, p.committedOperatorLinks())
+		committedLinks := p.committedOperatorLinks()
+		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, committedLinks)
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
 		var readings []DHWReading
-		for _, link := range carried {
-			if link.BindingID == dhwBinding && link.State != semreg.LinkWithdrawn && link.Resource != nil && *link.Resource == index.hotWater {
-				readings = statement.DHWReadings
-				break
-			}
+		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
+			readings = statement.DHWReadings
 		}
 		dhw = p.stageDHW(batch, index, dhwBinding, readings)
 	})
@@ -185,7 +184,7 @@ func carryOperatorLinks(built, pending []semreg.IdentityLink) []semreg.IdentityL
 // omitCommittedOperatorLinks drops a built link whose binding already has a
 // committed operator link. A pending link for that binding, including a
 // withdrawal, stays. An empty committed set returns links unchanged.
-func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed map[semreg.NativeBindingID]struct{}) []semreg.IdentityLink {
+func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) []semreg.IdentityLink {
 	if len(committed) == 0 {
 		return links
 	}
@@ -203,17 +202,26 @@ func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed 
 	return out
 }
 
-func (p *Publisher) committedOperatorLinks() map[semreg.NativeBindingID]struct{} {
+func effectiveResource(binding semreg.NativeBindingID, carried []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) semreg.ResourceID {
+	for _, link := range carried {
+		if link.BindingID == binding {
+			return linkedResource(link)
+		}
+	}
+	return committed[binding]
+}
+
+func linkedResource(link semreg.IdentityLink) semreg.ResourceID {
+	if link.State == semreg.LinkWithdrawn || link.Resource == nil {
+		return ""
+	}
+	return *link.Resource
+}
+
+func (p *Publisher) committedOperatorLinks() map[semreg.NativeBindingID]semreg.ResourceID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.operator) == 0 {
-		return nil
-	}
-	out := make(map[semreg.NativeBindingID]struct{}, len(p.operator))
-	for id := range p.operator {
-		out[id] = struct{}{}
-	}
-	return out
+	return maps.Clone(p.operator)
 }
 
 func (p *Publisher) noteOperatorLinks(pending []semreg.IdentityLink) {
@@ -223,14 +231,14 @@ func (p *Publisher) noteOperatorLinks(pending []semreg.IdentityLink) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.operator == nil {
-		p.operator = map[semreg.NativeBindingID]struct{}{}
+		p.operator = make(map[semreg.NativeBindingID]semreg.ResourceID)
 	}
 	for _, link := range pending {
 		if link.State == semreg.LinkWithdrawn {
 			delete(p.operator, link.BindingID)
 			continue
 		}
-		p.operator[link.BindingID] = struct{}{}
+		p.operator[link.BindingID] = linkedResource(link)
 	}
 }
 
@@ -242,14 +250,15 @@ func (p *Publisher) noteReplacements(upserts, pending []semreg.IdentityLink) boo
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.operator == nil {
-		p.operator = map[semreg.NativeBindingID]struct{}{}
+		p.operator = make(map[semreg.NativeBindingID]semreg.ResourceID)
 	}
 	noted := false
 	for _, link := range upserts {
 		if pendingID[link.BindingID] {
 			continue
 		}
-		p.operator[link.BindingID] = struct{}{}
+		// The refusal protects an existing link but does not identify its target.
+		p.operator[link.BindingID] = ""
 		noted = true
 	}
 	return noted

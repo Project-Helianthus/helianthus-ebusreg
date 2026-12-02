@@ -89,7 +89,7 @@ vaillant/heat/feeds_heatpump.go gSoLD3MrLTByA92Jj7iFjFvRxSuLQHHkXQVwPPjkPCg Pump
 vaillant/heat/feeds_overrun.go RkvGJruaYA6HCTNrr3Yt8+4rigFWdq2eagX1ji6xUvw OverrunFeeds
 vaillant/heat/feeds_system.go B8pMa4QeubMkqGmMc+EUJo8rAPodcp8Zk4O1J8JpQ+I SystemFeeds DeriveSystem DeriveFault
 vaillant/heat/feeds_zone.go bAv+nun+Z6iyfkvhhvzL7wt6B4TkfJFltLOXirLma3w ZoneFeeds
-vaillant/heat/publisher.go WfccmrsmVGUTfyYHvgynEkPq6wQ0ukAK/XRlgmpM5vY
+vaillant/heat/publisher.go MupYEhmmwSbo3DjeAS+IkSTrY4MILOecnUkdii4ykGw
 vaillant/heat/relations.go b5OTLsAGLMP+7a8ejRfCbYfXTAms4Rx8VyAAkrtFJGg
 vaillant/heat/resources.go 8qzLEMQlmCgYQ0acHUb4PMlDcTyoGsW6seWeY/sTRck DeviceResource
 vaillant/input/boiler_register_rows.go ZghIVrZE6gqgNxCQzCA/sn6Yw/G7tvyaEvcov3aikdo BoilerRegisterRows BoilerWriteRows ParseBoilerReadPayload ParseBoilerWriteAck

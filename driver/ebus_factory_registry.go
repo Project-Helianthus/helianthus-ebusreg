@@ -1,8 +1,13 @@
 package driver
 
 import (
+	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -38,9 +43,39 @@ type factoryDevices struct {
 
 type factoryDeviceNode struct {
 	ref       semdriver.NodeRef
+	route     atomic.Pointer[factoryDeviceRoute]
 	snapshots int
 	decoders  int
 	schedules int
+}
+
+type factoryDeviceRoute struct {
+	device   owner.NativeDevice
+	schedule output.ScheduleSource
+}
+
+func (n *factoryDeviceNode) registers() ([]native.RetainedRegister, error) {
+	return n.route.Load().device.Registers()
+}
+
+func (n *factoryDeviceNode) now() time.Time {
+	return n.route.Load().device.Now()
+}
+
+func (n *factoryDeviceNode) SetZoneTimeProgram(ctx context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	schedule := n.route.Load().schedule
+	if schedule == nil {
+		return nil, errors.New("time program device route is no longer admitted")
+	}
+	return schedule.SetZoneTimeProgram(ctx, zone, weekday, slots)
+}
+
+func (n *factoryDeviceNode) SetDhwTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	schedule := n.route.Load().schedule
+	if schedule == nil {
+		return nil, errors.New("time program device route is no longer admitted")
+	}
+	return schedule.SetDhwTimeProgram(ctx, weekday, slots)
 }
 
 func (d *factoryDevices) register(device owner.NativeDevice, schedule output.ScheduleSource) error {
@@ -66,9 +101,10 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 		node = &factoryDeviceNode{ref: ref}
 		d.nodes[device.Resource] = node
 	}
+	node.route.Store(&factoryDeviceRoute{device: device, schedule: schedule})
 	const scope = semdriver.ScopeID(Kind)
 	for _, register := range ebusFactoryDeviceSnapshots[node.snapshots:] {
-		if err := register(d.registry, node.ref, scope, device.Registers, device.Now); err != nil {
+		if err := register(d.registry, node.ref, scope, node.registers, node.now); err != nil {
 			return err
 		}
 		node.snapshots++
@@ -81,7 +117,7 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 	}
 	if schedule != nil {
 		for _, register := range ebusFactoryScheduleRegistrations[node.schedules:] {
-			if err := register(d.registry, node.ref, scope, schedule); err != nil {
+			if err := register(d.registry, node.ref, scope, node); err != nil {
 				return err
 			}
 			node.schedules++

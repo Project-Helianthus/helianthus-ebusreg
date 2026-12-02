@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -148,18 +149,89 @@ func testIndexedDeviceMethods(t *testing.T) {
 	}
 }
 
-type indexedScheduleWriter struct{ t *testing.T }
+func TestEbusFactoryRefreshesDeviceCallbacks(t *testing.T) {
+	bound := &indexedRegistry{
+		instance: "test-bus", root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
+		methods: make(map[semdriver.MemberKey]semdriver.NativeMethod),
+	}
+	devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	current := "original"
+	register := func(authority string) {
+		t.Helper()
+		admitted := func() error {
+			if authority != current {
+				return errors.New("stale device authority")
+			}
+			return nil
+		}
+		device := owner.NativeDevice{
+			Resource: "same-device", Kind: "resource.equipment", Now: time.Now,
+			Registers: func() ([]native.RetainedRegister, error) { return nil, admitted() },
+		}
+		schedule := indexedScheduleWriter{t: t, admitted: admitted}
+		if err := devices.register(device, schedule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(current)
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes["same-device"].ref.ID)}
+	methods := []struct {
+		local semdriver.MemberID
+		input string
+		want  string
+	}{
+		{"retained_registers", "{}", "[]"},
+		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`, `"success":true`},
+	}
+	callbacks := make([]semdriver.NativeMethod, 0, len(methods))
+	for _, tc := range methods {
+		key.Local = tc.local
+		method := bound.methods[key]
+		if method == nil {
+			t.Fatalf("missing method %s", tc.local)
+		}
+		callbacks = append(callbacks, method)
+	}
+	current = "corrected"
+	for i, tc := range methods {
+		if _, err := callbacks[i](context.Background(), []byte(tc.input)); err == nil {
+			t.Errorf("%s still admitted the stale authority", tc.local)
+		}
+	}
+	register(current)
+	for i, tc := range methods {
+		value, err := callbacks[i](context.Background(), []byte(tc.input))
+		if err != nil || !strings.Contains(string(value), tc.want) {
+			t.Errorf("%s after authority correction = %s, %v", tc.local, value, err)
+		}
+	}
+}
+
+type indexedScheduleWriter struct {
+	t        *testing.T
+	admitted func() error
+}
 
 func (s indexedScheduleWriter) SetZoneTimeProgram(_ context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
 	if zone != 1 || weekday != 2 || len(slots) != 1 || slots[0].TemperatureC == nil || *slots[0].TemperatureC != 20 {
 		s.t.Fatal("zone method changed its arguments")
 	}
-	return &output.MCPTimeProgramWriteResult{Success: true}, nil
+	return s.result()
 }
 
 func (s indexedScheduleWriter) SetDhwTimeProgram(_ context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
 	if weekday != 3 || len(slots) != 1 || slots[0].TemperatureC != nil {
 		s.t.Fatal("DHW method changed its arguments")
+	}
+	return s.result()
+}
+
+func (s indexedScheduleWriter) result() (*output.MCPTimeProgramWriteResult, error) {
+	if s.admitted != nil {
+		if err := s.admitted(); err != nil {
+			return nil, err
+		}
 	}
 	return &output.MCPTimeProgramWriteResult{Success: true}, nil
 }

@@ -113,6 +113,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
+		appendZoneBindings(batch, &links, index, statement.ZoneBindings)
+		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
+			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
+		})
 		sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
 		committedLinks := p.committedOperatorLinks()

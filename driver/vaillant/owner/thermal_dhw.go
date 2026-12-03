@@ -42,7 +42,7 @@ func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, regist
 		Request:  request.Data, Reply: bytes.Clone(reply), Replied: true,
 		Source: request.Source, Target: request.Target, Clock: p.now(),
 	}
-	result := decodeThermalDHW(record)
+	result := decodeThermalRegister(record)
 	if result.Outcome != input.OutcomeValue {
 		return
 	}
@@ -59,7 +59,7 @@ func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, regist
 	state.samples[register] = dhwThermalSample{witness: witness, source: request.Source, result: result, fresh: fresh}
 }
 
-func decodeThermalDHW(record input.Record) input.Result {
+func decodeThermalRegister(record input.Record) input.Result {
 	selector := record.Selector.(input.B524Selector)
 	for _, row := range input.ExtendedRows() {
 		if !row.Matches(selector) {

@@ -86,7 +86,7 @@ rows/thermal/b524_rows.go pnZc9Zk0LPMj6fSPSdjZoVMHiwjNUwBtao25lN42CEM B524QuickM
 rows/thermal/b524_status.go T2LOemd72VdeTw6TPjE/SRS9mqtV1pA3ewMbVxn96dA B524CircuitRawStatus EvaluateB524CircuitRawStatus
 rows/thermal/b555_rows.go uUl+FWS9U6V5jKLy2hJ4wM+DSNC5ztzPl8WKd/MPZG0 B555Rows EvaluateB555
 rows/thermal/row_codecs.go AMndi/wdBXEhNNGaXh+U3jn2h/P37pTTQlvgixtgZg4 EvaluateB509
-vaillant/heat/dhw_publication.go 7pfkIV0Ag9BCO71BoilxJZKRIyhFZ+F0e7QWg9bBB2Q
+vaillant/heat/dhw_publication.go aN3MRhytUuTB2F+TGiSSeDlWxWACCUTUVP47Vbeq2+s
 vaillant/heat/error_history.go ToexbF5Et0rt5KFtSAu6asR/3wUS3TuQaiqANPe/JfA ErrorHistoryNamespace HistoryEntryFromPayload ServiceHistoryEntryFromPayload HistoryFaultEvents FaultFromCurrentError
 vaillant/heat/feeds.go O5YRd4DK16QxvRYViR1akqoR9aVf74UsvR+CA6POKyc ReadingOf CodeReading Apply subjectDimensions Select Gaps FindFeed
 vaillant/heat/feeds_circuit.go CsU5BGeJSkfSj8jwFM8HhxY4/WUxxaenzMYshKQ8Iug CircuitFeeds DeriveCircuitAction
@@ -95,9 +95,9 @@ vaillant/heat/feeds_heatpump.go gSoLD3MrLTByA92Jj7iFjFvRxSuLQHHkXQVwPPjkPCg Pump
 vaillant/heat/feeds_overrun.go RkvGJruaYA6HCTNrr3Yt8+4rigFWdq2eagX1ji6xUvw OverrunFeeds
 vaillant/heat/feeds_system.go B8pMa4QeubMkqGmMc+EUJo8rAPodcp8Zk4O1J8JpQ+I SystemFeeds DeriveSystem DeriveFault
 vaillant/heat/feeds_zone.go bAv+nun+Z6iyfkvhhvzL7wt6B4TkfJFltLOXirLma3w ZoneFeeds
-vaillant/heat/publisher.go MupYEhmmwSbo3DjeAS+IkSTrY4MILOecnUkdii4ykGw
+vaillant/heat/publisher.go YxKVn2Clayx+SW6qti9B2o4IlJn7QyYOCl3Y4B1dUNM
 vaillant/heat/relations.go b5OTLsAGLMP+7a8ejRfCbYfXTAms4Rx8VyAAkrtFJGg
-vaillant/heat/resources.go gJzZtygO6//fHG5QjIOFi//ZyBIKUB3Gux97+A8/iCQ DeviceResource
+vaillant/heat/resources.go yn+HQGXWslFcdsX+lrDeVzG/HnCVPUIBMokCyac5rHE DeviceResource
 vaillant/input/boiler_register_rows.go ZghIVrZE6gqgNxCQzCA/sn6Yw/G7tvyaEvcov3aikdo BoilerRegisterRows BoilerWriteRows ParseBoilerReadPayload ParseBoilerWriteAck
 vaillant/input/diagnostics.go IFN8tjlT/B6B0AU57tne4UlaSHYikVWGWZnOWDp9Y/A BoilerReadNilResponse BoilerReadFailed ExtendedReadNilResponse ExtendedReadFailed ExtendedInstanceMismatch ExtendedHeaderMismatch FailureAnchors
 vaillant/input/doc.go TcxV9pw1prv3uj4gfzxkbgtEFV4RDmP1qNmgTOrr35A

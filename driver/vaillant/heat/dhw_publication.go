@@ -30,15 +30,25 @@ func appendDHWBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLi
 	if index.hotWater == "" || len(readings) == 0 {
 		return ""
 	}
-	resource := index.hotWater
+	return appendPositionedBinding(batch, links, index.hotWater, index.rootEvidence, groupSlot(1, 0))
+}
+
+func appendZoneBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, instances []byte) {
+	ordered := slices.Clone(instances)
+	slices.Sort(ordered)
+	for _, instance := range slices.Compact(ordered) {
+		if resource := index.zones[instance]; resource != "" {
+			appendPositionedBinding(batch, links, resource, index.rootEvidence, groupSlot(3, instance))
+		}
+	}
+}
+
+func appendPositionedBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, resource semreg.ResourceID, rootEvidence, slot string) semreg.NativeBindingID {
 	binding := semreg.NativeBindingID("binding." + string(resource))
-	basis := evidenceRef(index.rootEvidence + " native-position " + groupSlot(1, 0))
+	basis := evidenceRef(rootEvidence + " native-position " + slot)
 	batch.BindingUpserts = append(batch.BindingUpserts, semreg.NativeBinding{
 		BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID, SourceEpochID: batch.SourceEpochID,
 		DriverGeneration: batch.DriverGeneration, NativeResource: basis, State: semreg.BindingCurrent, Revision: "1",
-	})
-	slices.SortFunc(batch.BindingUpserts, func(a, b semreg.NativeBinding) int {
-		return strings.Compare(string(a.BindingID), string(b.BindingID))
 	})
 	*links = append(*links, semreg.IdentityLink{
 		BindingID: binding, AssetID: batch.AssetID, State: semreg.LinkCandidate,

@@ -23,6 +23,7 @@ type Statement struct {
 	GeneratorSerial   string
 	HotWater          bool
 	DHWReadings       []DHWReading
+	ZoneBindings      []byte
 	Zones             []Zone
 	Circuits          []Circuit
 	Cylinders         []Cylinder

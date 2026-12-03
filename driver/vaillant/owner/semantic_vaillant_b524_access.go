@@ -230,6 +230,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 	p.registerSweep.markScheduled(watchKey.Canonical())
 	watchRuntime := p.prepareSemanticReadWatchRuntime(watchKey)
 	retainDHW := p.dhwThermalRead(opcode, group, instance, addr)
+	bindZone := opcode == localZones.opcode && group == localZones.group && addr == zoneTargetTemp
 	maxAge := watchRuntime.maxAge
 	if maxAgeOverride >= 0 {
 		maxAge = maxAgeOverride
@@ -249,7 +250,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 				Data:      buildB524ReadSelector(opcode, group, instance, addr),
 			}
 			var witness registry.QualifiedIdentityWitness
-			if retainDHW {
+			if retainDHW || bindZone {
 				witness = p.nativeDeviceWitness(target)
 			}
 			response, err := p.sendSemanticFrame(reqCtx, request)
@@ -265,6 +266,9 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 				if ok {
 					if retainDHW {
 						p.retainThermalDHW(request, addr, witness, response.Data, watchRuntime.maxAge)
+					}
+					if bindZone {
+						p.recordThermalZoneBinding(request, instance, witness, response.Data)
 					}
 					return payload, nil
 				}

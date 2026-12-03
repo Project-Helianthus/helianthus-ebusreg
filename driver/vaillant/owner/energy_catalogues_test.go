@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"os"
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -710,6 +715,8 @@ func catalogueDirectionNamed(directions []output.EnergyDirection, name string) o
 	return output.EnergyDirection{}
 }
 
+// QQ06ROW {"id":"b516-op10-matched","signature":{"family":"ebus","inverse":"none","selector_fields":["command","operation","direction","request_usage"]}}
+// QQ06ROW {"id":"b516-op10-selector-mismatch","signature":{"family":"ebus","inverse":"none","selector_fields":["command","operation","direction","request_usage"]}}
 func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
 	bus := &energyCatalogueBus{}
 	p, _ := prepareEnergyPoller(bus)
@@ -718,7 +725,7 @@ func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 8, 0, 0, 0, time.UTC)
 	p.nowFn = func() time.Time { return now }
 	b524 := p.sendFrameFn
-	seen := make(map[[3]byte]bool)
+	exchanges := make(map[[3]byte]energyStatisticsExchange)
 	p.sendFrameFn = func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 		if frame.Secondary == 0x24 {
 			return b524(ctx, frame)
@@ -734,20 +741,20 @@ func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
 			t.Fatalf("period %d date word = %04x, want %04x", data[1], date, want[data[1]])
 		}
 		key := [3]byte{data[1], data[4], data[5]}
-		if seen[key] {
+		if _, exists := exchanges[key]; exists {
 			t.Fatalf("duplicate statistics request %x", data)
 		}
-		seen[key] = true
 		reply := []byte{data[1], 0, 0, data[4], data[5], data[6], data[7], 0, 0x50, 0xc3, 0x47, 0xaa}
 		if key == [3]byte{2, 4, 4} {
 			reply[4] = 3 // The selector belongs to another usage.
 		}
+		exchanges[key] = energyStatisticsExchange{request: bytes.Clone(data), reply: bytes.Clone(reply)}
 		return &protocol.Frame{Data: reply}, nil
 	}
 	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
 	totals, err := refreshEnergyCatalogues(p, context.Background(), session)
-	if err != nil || len(seen) != 24 {
-		t.Fatalf("statistics directions = %d, want 24; error %v", len(seen), err)
+	if err != nil || len(exchanges) != 24 {
+		t.Fatalf("statistics directions = %d, want 24; error %v", len(exchanges), err)
 	}
 	var matched, mismatch bool
 	for _, entry := range totals.CatalogueDirections {
@@ -769,5 +776,65 @@ func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
 	entries := p.registerSweep.snapshot(0x15)
 	if len(entries) != 24 {
 		t.Fatalf("retained statistics reads = %d, want 24", len(entries))
+	}
+	if caseID := os.Getenv("MANIFEST_CASE"); caseID != "" {
+		reportB516Direction(t, caseID, now, totals.CatalogueDirections, exchanges)
+	}
+}
+
+type energyStatisticsExchange struct {
+	request, reply []byte
+}
+
+func reportB516Direction(t *testing.T, caseID string, clock time.Time, directions []output.EnergyDirection, exchanges map[[3]byte]energyStatisticsExchange) {
+	t.Helper()
+	var usage byte
+	var name string
+	switch caseID {
+	case "b516-op10-matched":
+		usage, name = 3, "statistics_month_gas_climate"
+	case "b516-op10-selector-mismatch":
+		usage, name = 4, "statistics_month_gas_hot_water"
+	default:
+		t.Fatalf("unknown statistics case %q", caseID)
+	}
+	entry := catalogueDirectionNamed(directions, name)
+	exchange := exchanges[[3]byte{2, 4, usage}]
+	request := exchange.request
+	if len(request) != 8 || len(entry.Raw) != 12 {
+		t.Fatalf("statistics case %s: request %x, retained reply %x", caseID, request, entry.Raw)
+	}
+	var pins map[string]string
+	if err := json.Unmarshal([]byte(os.Getenv("MANIFEST_PINNED_FIELDS")), &pins); err != nil {
+		t.Fatal(err)
+	}
+	value := "None"
+	if entry.ValueKWh != nil {
+		value = strconv.FormatFloat(*entry.ValueKWh, 'f', -1, 64)
+	}
+	raw := hex.EncodeToString(entry.Raw)
+	wire := hex.EncodeToString(request)
+	fields := map[string]string{
+		"request": wire, "date_word": fmt.Sprint(binary.LittleEndian.Uint16(entry.Raw[5:7])),
+		"period": entry.Period, "source": entry.Source, "request_usage": fmt.Sprint(request[5]),
+		"reply_usage": fmt.Sprint(entry.Raw[4]), "raw_reply": raw, "value_kwh": value,
+	}
+	t.Logf("MANIFEST_RESULT case=%s row=%s assertion=%s", caseID, os.Getenv("MANIFEST_ROW"), os.Getenv("MANIFEST_ASSERTION"))
+	t.Logf("MANIFEST_INPUT raw=%x qualifiers=request=%s clock=%s state=", exchange.reply, wire, clock.UTC().Format(time.RFC3339))
+	if len(pins) != len(fields) {
+		t.Errorf("case has %d pinned fields, compared %d", len(pins), len(fields))
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, field := range names {
+		expected, pinned := pins[field]
+		observed := fields[field]
+		t.Logf("MANIFEST_FIELD field=%s expected=%s observed=%s", field, expected, observed)
+		if !pinned || expected != observed {
+			t.Errorf("%s = %q, want pinned %q", field, observed, expected)
+		}
 	}
 }

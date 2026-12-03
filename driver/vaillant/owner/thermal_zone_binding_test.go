@@ -28,20 +28,37 @@ func TestThermalZoneBindingNeedsCurrentExactSetpointReply(t *testing.T) {
 		}
 		return &protocol.Frame{Data: binary.LittleEndian.AppendUint32(reply, math.Float32bits(20.5))}, nil
 	}
-	zones := []heat.Zone{{Instance: 0}, {Instance: 1}}
+	statement := heat.Statement{ControllerSerial: identity.SerialNumber, Zones: []heat.Zone{{Instance: 0}, {Instance: 1}}}
 	ctx := context.Background()
 	p.readB524ValueWithMaxAge(ctx, localZones.opcode, localZones.group, 0, zoneFallbackManualTemp, 0)
-	if got := p.thermalBoundZones(target, zones); len(got) != 0 {
+	if got := p.thermalBoundZones(target, statement); len(got) != 0 {
 		t.Fatalf("neighbouring selector bound zones %v", got)
 	}
-	for _, zone := range zones {
+	for _, zone := range statement.Zones {
 		p.readB524ValueWithMaxAge(ctx, localZones.opcode, localZones.group, zone.Instance, zoneTargetTemp, 0)
 	}
-	if got := p.thermalBoundZones(target, zones); len(got) != 1 || got[0] != 0 {
+	if got := p.thermalBoundZones(target, statement); len(got) != 1 || got[0] != 0 {
 		t.Fatalf("exact setpoint reply bound zones %v", got)
 	}
+	mismatched := statement
+	mismatched.ControllerSerial = "different-controller"
+	if got := p.thermalBoundZones(target, mismatched); len(got) != 0 {
+		t.Fatalf("mismatched controller statement retained zone bindings %v", got)
+	}
+	firstWitness := p.nativeDeviceWitness(target)
+	p.reg = newTestRegistry(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "separate-boiler"}, identity)
+	if current := p.nativeDeviceWitness(target); current == firstWitness {
+		t.Fatal("fixture did not advance the exact witness")
+	}
+	if got := p.thermalBoundZones(target, statement); len(got) != 0 {
+		t.Fatalf("replacement witness retained zone bindings %v", got)
+	}
+	p.readB524ValueWithMaxAge(ctx, localZones.opcode, localZones.group, 0, zoneTargetTemp, 0)
+	if got := p.thermalBoundZones(target, statement); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("replacement witness did not acquire its own binding: %v", got)
+	}
 	p.SetSourceAndCompanion(source+1, 0)
-	if got := p.thermalBoundZones(target, zones); len(got) != 0 {
+	if got := p.thermalBoundZones(target, statement); len(got) != 0 {
 		t.Fatalf("prior source retained zone bindings %v", got)
 	}
 }

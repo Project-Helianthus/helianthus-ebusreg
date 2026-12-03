@@ -1,6 +1,8 @@
 package owner
 
 import (
+	"strings"
+
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
@@ -30,21 +32,24 @@ func (p *vaillantSemanticPoller) recordThermalZoneBinding(request protocol.Frame
 	p.zoneBindingWitnesses[instance] = witness
 }
 
-func (p *vaillantSemanticPoller) thermalBoundZones(target byte, zones []heat.Zone) []byte {
+func (p *vaillantSemanticPoller) thermalBoundZones(target byte, statement heat.Statement) []byte {
 	witness := p.nativeDeviceWitness(target)
-	if !witness.Current {
+	if !witness.Current || witness.IdentityAuthority.Manufacturer != "VAILLANT" ||
+		witness.IdentityAuthority.SerialNumber != strings.ToUpper(strings.TrimSpace(statement.ControllerSerial)) {
 		return nil
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.controller != target {
-		return nil
-	}
 	var bound []byte
-	for _, zone := range zones {
-		if p.zoneBindingWitnesses[zone.Instance] == witness {
-			bound = append(bound, zone.Instance)
+	if p.controller == target {
+		for _, zone := range statement.Zones {
+			if p.zoneBindingWitnesses[zone.Instance] == witness {
+				bound = append(bound, zone.Instance)
+			}
 		}
+	}
+	p.mu.Unlock()
+	if len(bound) != 0 && p.nativeDeviceWitness(target) != witness {
+		return nil
 	}
 	return bound
 }

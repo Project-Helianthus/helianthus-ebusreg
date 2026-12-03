@@ -323,7 +323,7 @@ func (c *Compound) readRegister(ctx context.Context, dispatch semdriver.Dispatch
 	if response == nil {
 		return operation.ReadbackInconclusive
 	}
-	relation, decisive := compareRead(numbers.group, numbers.register, payload, response.Data)
+	relation, decisive := compareRead(numbers, instance, payload, response.Data)
 	if !decisive {
 		return operation.ReadbackInconclusive
 	}

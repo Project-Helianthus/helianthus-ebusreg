@@ -130,6 +130,27 @@ func TestMaintenanceDateUsesLegacyEncoding(t *testing.T) {
 	}
 }
 
+func TestScalarReadbackRequiresMatchingAddressedReply(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		instance byte
+		want     operation.Outcome
+	}{
+		{"matching instance", 0x17, operation.OutcomeApplied},
+		{"different instance", 0x18, operation.OutcomeAcknowledgedUnverified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptedBus{group: 3, register: 0x0022, readValue: float32Bytes(21), readInstance: &tc.instance}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != tc.want || len(bus.snapshot()) != 2 {
+				t.Fatalf("completion = %+v, frames %d, error %v", completion, len(bus.snapshot()), err)
+			}
+		})
+	}
+}
+
 func TestReadbackContradiction(t *testing.T) {
 	bus := &scriptedBus{group: 0x03, register: 0x0022, readValue: float32Bytes(float32(21))}
 	executor := NewScalar(bus, func() Owner { return liveOwner() })
@@ -402,11 +423,12 @@ func TestScalarCodecFrames(t *testing.T) {
 }
 
 type scriptedBus struct {
-	mu        sync.Mutex
-	frames    []protocol.Frame
-	group     byte
-	register  uint16
-	readValue []byte
+	mu           sync.Mutex
+	frames       []protocol.Frame
+	group        byte
+	register     uint16
+	readValue    []byte
+	readInstance *byte
 }
 
 func (s *scriptedBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
@@ -424,7 +446,11 @@ func (s *scriptedBus) SendOnce(_ context.Context, frame protocol.Frame) (protoco
 	copied.Data = append([]byte(nil), frame.Data...)
 	s.frames = append(s.frames, copied)
 	if len(frame.Data) > 1 && frame.Data[1] == 0x00 {
-		payload := []byte{0x03, s.group, byte(s.register), byte(s.register >> 8)}
+		payload := []byte{0x03}
+		if s.readInstance != nil {
+			payload = append(payload, *s.readInstance)
+		}
+		payload = append(payload, s.group, byte(s.register), byte(s.register>>8))
 		payload = append(payload, s.readValue...)
 		return protocol.RequestSent, &protocol.Frame{Data: payload}, nil
 	}

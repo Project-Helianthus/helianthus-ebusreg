@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
 func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, group, instance byte, addr uint16) ([]byte, bool) {
@@ -34,6 +36,8 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 
 	p.registerSweep.markScheduled(SemanticReadBreakerKey(target, opcode, group, instance, addr))
 
+	selector := input.B524Selector{Opcode: opcode, Group: group, Instance: instance, Register: addr, Operation: input.OperationRead}
+	bindPosition := isThermalBindingRead(selector)
 	for attempt := 0; attempt < 3; attempt++ {
 		p.readMu.Lock()
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -45,6 +49,10 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 			Secondary: vaillantExtRegisterSecondary,
 			Data:      buildB524ReadSelector(opcode, group, instance, addr),
 		}
+		var witness registry.QualifiedIdentityWitness
+		if bindPosition {
+			witness = p.nativeDeviceWitness(target)
+		}
 		response, err := p.sendSemanticFrame(reqCtx, request)
 		cancel()
 		p.readMu.Unlock()
@@ -52,6 +60,9 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 		if err == nil && response != nil {
 			payload, ok := parseB524ReadPayload(response.Data, opcode, group, instance, addr)
 			if ok {
+				if bindPosition {
+					p.recordThermalBinding(request, selector, witness, response.Data)
+				}
 				return payload, true
 			}
 		}

@@ -47,7 +47,7 @@ func TestThermalBindingNeedsCurrentExactPositionReply(t *testing.T) {
 	if got, circuits := p.thermalBoundPositions(target, statement); len(got) != 1 || got[0] != 0 || len(circuits) != 0 {
 		t.Fatalf("zone setpoint reply bound zones %v, circuits %v", got, circuits)
 	}
-	p.readB524ValueWithMaxAge(ctx, localCircuits.opcode, localCircuits.group, 0, circuitTypeRegister, 0)
+	p.readB524Uint16Startup(ctx, localCircuits.opcode, localCircuits.group, 0, circuitTypeRegister)
 	if got, circuits := p.thermalBoundPositions(target, statement); len(got) != 1 || len(circuits) != 1 || circuits[0] != 0 {
 		t.Fatalf("exact circuit reply bound zones %v, circuits %v", got, circuits)
 	}

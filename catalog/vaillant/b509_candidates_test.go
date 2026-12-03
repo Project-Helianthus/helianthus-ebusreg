@@ -116,6 +116,9 @@ func TestAb59FiniteContract(b509CandidateT *b509CandidateTesting.T) {
 func TestAb59ExactKeyAxes(b509CandidateT *b509CandidateTesting.T) {
 	for b509CandidateIndex, b509CandidateEntry := range b509CandidateCatalog(b509CandidateT).B509CandidateEntries {
 		b509CandidateControl := b509CandidateEntry.B509CandidateKey
+		if !b509CandidateReflect.DeepEqual(b509CandidateLookup(b509CandidateT, b509CandidateControl), b509CandidateEntry) {
+			b509CandidateT.Fatalf("ab59 row %d invalid positive control", b509CandidateIndex)
+		}
 		b509CandidateChanges := map[string]func(*B509CandidateKey){
 			"ab59_family":           func(b509CandidateKey *B509CandidateKey) { b509CandidateKey.B509CandidateFamily = "ab59_other" },
 			"ab59_variant":          func(b509CandidateKey *B509CandidateKey) { b509CandidateKey.B509CandidateVariant = "ab59_other" },
@@ -145,9 +148,6 @@ func TestAb59ExactKeyAxes(b509CandidateT *b509CandidateTesting.T) {
 		}
 		for b509CandidateName, b509CandidateChange := range b509CandidateChanges {
 			b509CandidateT.Run(b509CandidateFmt.Sprintf("ab59_row_%d/%s", b509CandidateIndex, b509CandidateName), func(b509CandidateT *b509CandidateTesting.T) {
-				if !b509CandidateReflect.DeepEqual(b509CandidateLookup(b509CandidateT, b509CandidateControl), b509CandidateEntry) {
-					b509CandidateT.Fatal("ab59 invalid positive control")
-				}
 				b509CandidateChanged := b509CandidateControl
 				b509CandidateChange(&b509CandidateChanged)
 				b509CandidateGot, b509CandidateFound, b509CandidateError := B509CandidateLookup(b509CandidateChanged)

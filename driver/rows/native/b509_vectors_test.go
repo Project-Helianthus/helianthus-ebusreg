@@ -60,6 +60,34 @@ func TestVaillantB509BoilerPhoneWrite(t *testing.T) {
 	}
 }
 
+func TestVaillantB509QualifiedPhoneWriteKeepsLegacyDigits(t *testing.T) {
+	registry := &recordingRegistry{}
+	payload := []byte{0x12, 0x3f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	var frames []protocol.Frame
+	resolve := func(context.Context) (BoilerConfigAccess, error) {
+		return BoilerConfigAccess{Source: 1, Target: 2, Send: func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			frames = append(frames, frame)
+			if frame.Data[0] == 0x0e {
+				return &protocol.Frame{}, nil
+			}
+			return &protocol.Frame{Data: payload}, nil
+		}}, nil
+	}
+	if err := DeclareQualifiedBoilerPhoneWrite(registry, semdriver.NodeRef{}, "device", resolve); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := registry.method(ctx, []byte(`"12345678901234567"`)); err == nil || len(frames) != 0 {
+		t.Fatalf("oversized phone accepted: %v, frames %v", err, frames)
+	}
+	result, err := registry.method(ctx, []byte(`"+12-3"`))
+	if err != nil || string(result) != `"123"` || len(frames) != 2 ||
+		!bytes.Equal(frames[0].Data, append([]byte{0x0e, 0x81, 4}, payload...)) ||
+		!bytes.Equal(frames[1].Data, []byte{0x0d, 0x81, 4}) {
+		t.Fatalf("phone route returned %q, %v, frames %v", result, err, frames)
+	}
+}
+
 func TestVaillantB509BoilerConfigWrites(t *testing.T) {
 	for _, tc := range []struct {
 		name                        semdriver.MemberID

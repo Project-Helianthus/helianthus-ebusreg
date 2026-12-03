@@ -47,6 +47,75 @@ func DeclareBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.N
 	})
 }
 
+// EncodeBoilerPhoneNumber encodes the pre-port B509 installer phone value.
+func EncodeBoilerPhoneNumber(text string) ([]byte, string, error) {
+	var digits []byte
+	for _, value := range []byte(text) {
+		if value >= '0' && value <= '9' {
+			digits = append(digits, value)
+		}
+	}
+	if len(digits) > 16 {
+		return nil, "", fmt.Errorf("phone number has %d digits (max 16)", len(digits))
+	}
+	payload := bytes.Repeat([]byte{0xff}, 8)
+	for i, digit := range digits {
+		if i%2 == 0 {
+			payload[i/2] = (digit-'0')<<4 | 0x0f
+		} else {
+			payload[i/2] = payload[i/2]&0xf0 | (digit - '0')
+		}
+	}
+	return payload, string(digits), nil
+}
+
+// DeclareQualifiedBoilerPhoneWrite preserves the pre-port text argument on a resolved boiler.
+func DeclareQualifiedBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
+	resolve func(context.Context) (BoilerConfigAccess, error)) error {
+	return registry.Method(node, semdriver.MethodSpec{
+		Local: "set_installer_phone_number", Schema: "ebusreg.boiler_phone_number", Scope: scope,
+	}, func(ctx context.Context, input []byte) ([]byte, error) {
+		var phone *string
+		if err := json.Unmarshal(input, &phone); err != nil {
+			return nil, err
+		}
+		if phone == nil {
+			return nil, fmt.Errorf("B509: installer phone number requires text")
+		}
+		payload, normalized, err := EncodeBoilerPhoneNumber(*phone)
+		if err != nil {
+			return nil, err
+		}
+		access, err := resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		frame := protocol.Frame{
+			FrameType: protocol.FrameTypeInitiatorTarget, Source: access.Source, Target: access.Target,
+			Primary: 0xb5, Secondary: 9, Data: append([]byte{0x0e, 0x81, 0x04}, payload...),
+		}
+		reply, err := access.Send(ctx, frame)
+		if err != nil {
+			return nil, err
+		}
+		if reply == nil || !boilerRegisterAck(reply.Data, 0x8104) {
+			return nil, fmt.Errorf("B509: write sent, acknowledgement invalid, outcome unverified")
+		}
+		frame.Data = []byte{0x0d, 0x81, 0x04}
+		reply, err = access.Send(ctx, frame)
+		if err != nil {
+			return nil, fmt.Errorf("B509: installer phone readback unverified: %w", err)
+		}
+		if reply == nil || boilerRegisterReply(reply.Data, 0x8104, len(payload)) == nil {
+			return nil, fmt.Errorf("B509: installer phone readback unverified")
+		}
+		if !matchesBoilerPhoneReply(reply.Data, payload) {
+			return nil, fmt.Errorf("B509: installer phone readback mismatch")
+		}
+		return json.Marshal(normalized)
+	})
+}
+
 func matchesBoilerPhoneReply(reply, expected []byte) bool {
 	switch len(reply) - len(expected) {
 	case 3:

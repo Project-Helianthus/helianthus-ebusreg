@@ -28,6 +28,7 @@ var ebusFactoryScheduleRegistrations = [...]func(semdriver.NativeRegistry, semdr
 }
 
 var ebusFactoryBoilerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, func(context.Context) (native.BoilerConfigAccess, error)) error{
+	native.DeclareQualifiedBoilerPhoneWrite,
 	native.DeclareQualifiedBoilerConfigWrites,
 }
 
@@ -38,7 +39,7 @@ rows/native/b507_rows.go nIyVymb+HkVOeBerJhD0Ewi/221ohvz3fNOy91Ldv1k HeatPumpLoa
 rows/native/b509_boiler_rows.go ha0/e4i3MyXIe254iqMnVOLFkZLy2anWSqWgqZAkg3I b509BoilerRows
 rows/native/b509_heat_pump_interface_unit_rows.go VC/WNj/wvDy5HbQQ9uqjK/jevTVSJYIeVlX9JnrmD9c b509HeatPumpInterfaceUnitRows
 rows/native/b509_heat_pump_rows.go Xi6c1JA3s8ZsPM5W5E/qENhZ2YK23nQQw0fUmG1woxk b509HeatPumpRows
-rows/native/b509_write_rows.go 97+yzfpaYJlinsjLmwUJ7mhKPqaZS+MHQ2enmFO2+cY DeclareBoilerPhoneWrite DeclareBoilerConfigWrites DeclareQualifiedBoilerConfigWrites
+rows/native/b509_write_rows.go kqvFNkWHrIf3DM9TBLPwwUiOKDFanluT7DJdq+6++2M DeclareBoilerPhoneWrite EncodeBoilerPhoneNumber DeclareQualifiedBoilerPhoneWrite DeclareBoilerConfigWrites DeclareQualifiedBoilerConfigWrites
 rows/native/b512_rows.go ITPTQ4pqRCRQvQG3xd3PtcHNsfYS0Zdjlyni7cXw0Sk HeatPumpHydraulicsRead VWZHydraulicsObservation heatPumpPowerAndStepperFields
 rows/native/b516_rows.go Cvm05qxTZzb4Yr+XtqtZzSeT10e3MWlofBM9p5kh35k statisticsPeriods statisticsSources statisticsUsages EnergyStatisticsReads EnergyStatisticsDirection
 rows/native/b517_rows.go Lrrx8q3aJUG2I50fCLuerzrO2ui+/Bp+gtynd7X6/vI DeclareB517LocalGuardDecode

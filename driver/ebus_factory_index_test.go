@@ -149,7 +149,7 @@ func (r *factoryRegistrations) add(pkg string, decl *ast.FuncDecl) {
 		r.schedules = append(r.schedules, qualified)
 	case pkg == "native" && decl.Name.Name == "DeclareScopedRetainedRegisters":
 		r.snapshots = append(r.snapshots, qualified)
-	case pkg == "native" && decl.Name.Name == "DeclareQualifiedBoilerConfigWrites":
+	case pkg == "native" && (decl.Name.Name == "DeclareQualifiedBoilerConfigWrites" || decl.Name.Name == "DeclareQualifiedBoilerPhoneWrite"):
 		r.boilers = append(r.boilers, qualified)
 	case pkg == "native" && strings.HasPrefix(decl.Name.Name, "Declare") && isDeviceDecoder(decl):
 		r.decoders = append(r.decoders, qualified)

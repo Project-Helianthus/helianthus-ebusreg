@@ -29,18 +29,34 @@ func (p *vaillantSemanticPoller) recordThermalBinding(request protocol.Frame, se
 		Request:  request.Data, Reply: reply, Replied: true,
 		Source: request.Source, Target: request.Target, Clock: p.now(),
 	}
-	if decodeThermalRegister(record).Outcome != input.OutcomeValue {
+	decoded := decodeThermalRegister(record)
+	if decoded.Outcome != input.OutcomeValue {
 		return
+	}
+	absent := false
+	if selector.Group == localCircuits.group {
+		circuitType, ok := decodeB524Uint16(decoded.Raw)
+		if !ok {
+			return
+		}
+		absent = absentCircuitType(circuitType)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.installationSession == nil || p.controller != request.Target || p.source != request.Source {
 		return
 	}
+	position := thermalBindingPosition{group: selector.Group, instance: selector.Instance}
+	if absent {
+		if p.thermalBindingWitnesses[position] == witness {
+			delete(p.thermalBindingWitnesses, position)
+		}
+		return
+	}
 	if p.thermalBindingWitnesses == nil {
 		p.thermalBindingWitnesses = make(map[thermalBindingPosition]registry.QualifiedIdentityWitness)
 	}
-	p.thermalBindingWitnesses[thermalBindingPosition{group: selector.Group, instance: selector.Instance}] = witness
+	p.thermalBindingWitnesses[position] = witness
 }
 
 func (p *vaillantSemanticPoller) thermalBoundPositions(target byte, statement heat.Statement) (zones, circuits []byte) {

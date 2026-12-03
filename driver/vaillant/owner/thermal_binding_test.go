@@ -19,6 +19,7 @@ func TestThermalBindingNeedsCurrentExactPositionReply(t *testing.T) {
 		reg: newTestRegistry(identity), controller: target, source: source,
 		installationSession: &energyCatalogueSession{}, scheduler: engine.NewSemanticReadScheduler(),
 	}
+	circuitType := uint16(4)
 	p.sendFrameFn = func(_ context.Context, request protocol.Frame) (*protocol.Frame, error) {
 		group, instance := request.Data[2], request.Data[3]
 		register := binary.LittleEndian.Uint16(request.Data[4:])
@@ -27,7 +28,7 @@ func TestThermalBindingNeedsCurrentExactPositionReply(t *testing.T) {
 			return &protocol.Frame{Data: append(reply, 0)}, nil
 		}
 		if group == localCircuits.group && register == circuitTypeRegister {
-			return &protocol.Frame{Data: append(reply, 4, 0)}, nil
+			return &protocol.Frame{Data: binary.LittleEndian.AppendUint16(reply, circuitType)}, nil
 		}
 		return &protocol.Frame{Data: binary.LittleEndian.AppendUint32(reply, math.Float32bits(20.5))}, nil
 	}
@@ -50,6 +51,18 @@ func TestThermalBindingNeedsCurrentExactPositionReply(t *testing.T) {
 	p.readB524Uint16Startup(ctx, localCircuits.opcode, localCircuits.group, 0, circuitTypeRegister)
 	if got, circuits := p.thermalBoundPositions(target, statement); len(got) != 1 || len(circuits) != 1 || circuits[0] != 0 {
 		t.Fatalf("exact circuit reply bound zones %v, circuits %v", got, circuits)
+	}
+	for _, absent := range []uint16{0, 0xff, 0xffff} {
+		circuitType = absent
+		p.readB524Uint16Startup(ctx, localCircuits.opcode, localCircuits.group, 0, circuitTypeRegister)
+		if _, circuits := p.thermalBoundPositions(target, statement); len(circuits) != 0 {
+			t.Fatalf("absent circuit type %#04x retained bindings %v", absent, circuits)
+		}
+		circuitType = 4
+		p.readB524Uint16Startup(ctx, localCircuits.opcode, localCircuits.group, 0, circuitTypeRegister)
+		if _, circuits := p.thermalBoundPositions(target, statement); len(circuits) != 1 {
+			t.Fatalf("present circuit did not reacquire its binding: %v", circuits)
+		}
 	}
 	mismatched := statement
 	mismatched.ControllerSerial = "different-controller"

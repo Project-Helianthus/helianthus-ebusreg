@@ -36,7 +36,7 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 		{"BASV2", 9, []uint16{2, 0x0d, 0x0e}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			now := time.Unix(100, 0).UTC()
 			p := &vaillantSemanticPoller{
@@ -95,23 +95,20 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 			}}}
 			schedule.recurring = nil
 			schedule.adapter = nil
-			done := make(chan struct{})
 			idle := schedule.idle
 			if idle == nil {
 				t.Fatal("owner schedule has no idle register sweep")
 			}
 			schedule.idle = func(ctx context.Context) {
 				idle(ctx)
-				if p.registerSweep.attempted == nil {
+				if p.tasks.idleAvailable(ctx) {
 					cancel()
-					close(done)
 				}
 			}
-			schedule.Start(ctx)
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("full register sweep did not complete")
+			schedule.startPollingLoops(ctx)
+			p.tasks.run(ctx)
+			if p.registerSweep.attempted != nil {
+				t.Fatal("register sweep stopped with no foreground work before completing")
 			}
 
 			if got := strings.Join(order, ","); got != "foreground read,first idle read,queued foreground,resumed idle read" {

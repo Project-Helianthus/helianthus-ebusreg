@@ -3,7 +3,12 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
@@ -11,10 +16,15 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
 func TestEbusVendorWolf(t *testing.T) {
 	p := requireVendor(t, "0x19", "wolf")
+	if caseID := os.Getenv("MANIFEST_CASE"); caseID != "" {
+		checkWolfComparison(t, p, caseID)
+		return
+	}
 	vectors := []struct {
 		command VendorCommand
 		raw     []byte
@@ -78,6 +88,165 @@ func TestEbusVendorWolf(t *testing.T) {
 		t.Fatal("read-only register accepted as writable")
 	}
 	checkVendorNamespace(t, p, append(snapshot, flow))
+}
+
+// QQ06ROW {"id":"wolf-flow-native","signature":{"family":"ebus","inverse":"none","selector_fields":["command","register","direction"]}}
+// QQ06ROW {"id":"wolf-0507-raw-only","signature":{"family":"ebus","inverse":"none","selector_fields":["command","direction"]}}
+func checkWolfComparison(t *testing.T, profile VendorProfile, caseID string) {
+	t.Helper()
+	if caseID == "wolf-0507-raw-only" {
+		checkWolfRawSetpoint(t, profile, caseID)
+		return
+	}
+	if caseID != "wolf-flow-native" && caseID != "wolf-flow-resolved-subject" && caseID != "wolf-flow-unresolved-subject" {
+		t.Fatalf("unknown Wolf case %q", caseID)
+	}
+	command := VendorCommand{0x50, 0x22}
+	register := []byte{0x28, 0x0d, 0}
+	params := map[string]any{"source": 0x31, "id": register}
+	requireVendorRequest(t, profile, command, false, params, register)
+	raw := []byte{0xf4, 1}
+	flow, err := profile.RetainReply(command, vendorFrame(command, raw), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field, ok := flow.Value.(wolfcat.Field)
+	if !ok || field.Name != "temp_vorlauf_ist" {
+		t.Fatalf("flow field = %#v", flow.Value)
+	}
+	celsius, ok := field.Value.(float64)
+	if !ok {
+		t.Fatalf("flow value = %#v", field.Value)
+	}
+	qualifiers := "register=" + hex.EncodeToString(register)
+	native := map[string]string{"value_celsius": strconv.FormatFloat(celsius, 'f', 1, 64), "raw": hex.EncodeToString(flow.Raw)}
+	if caseID == "wolf-flow-native" {
+		reportSpecificationWitness(t, caseID, raw, qualifiers, "", native)
+		return
+	}
+	checkWolfFlowBinding(t, caseID, flow, raw, qualifiers, native)
+}
+
+func checkWolfFlowBinding(t *testing.T, caseID string, flow VendorObservation, raw []byte, qualifiers string, native map[string]string) {
+	t.Helper()
+	resolved := caseID == "wolf-flow-resolved-subject"
+	calls := 0
+	err := PublishVendorBinding(flow, resolved, func(id semreg.DefinitionID, kelvin float64) error {
+		calls++
+		return recordWolfFlowBinding(native, id, kelvin)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved {
+		if calls != 1 {
+			t.Fatalf("resolved subject triggered %d bindings, want one", calls)
+		}
+		reportSpecificationWitness(t, caseID, raw, qualifiers, "subject-resolved", native)
+		return
+	}
+	reportSpecificationWitness(t, caseID, raw, qualifiers, "subject-unresolved", map[string]string{"binding_count": strconv.Itoa(calls)})
+}
+
+func recordWolfFlowBinding(fields map[string]string, id semreg.DefinitionID, kelvin float64) error {
+	for _, definition := range thermal.Metadata().Fields {
+		if definition.Ref.ID != id {
+			continue
+		}
+		// The thermal field dimension identifies the subject category.
+		kind, ok := strings.CutPrefix(string(definition.Dimension.ID), "thermal.dimension.")
+		if !ok || kind == "" {
+			return fmt.Errorf("thermal field %q has no thermal subject dimension", id)
+		}
+		fields["binding.key"] = string(id)
+		fields["binding.subject_kind"] = strings.ReplaceAll(kind, "_", "-")
+		fields["binding.value"] = strconv.FormatFloat(kelvin, 'f', -1, 64)
+		return nil
+	}
+	return fmt.Errorf("thermal field %q has no definition metadata", id)
+}
+
+func TestWolfFlowWitnessUsesPublishedDefinition(t *testing.T) {
+	for _, tc := range []struct {
+		id   semreg.DefinitionID
+		kind string
+	}{
+		{"thermal.measurement.heat_generator_flow_temperature", "heat-generator"},
+		{"thermal.measurement.circuit_flow_temperature", "circuit"},
+		{"thermal.measurement.unknown", ""},
+	} {
+		t.Run(string(tc.id), func(t *testing.T) {
+			fields := make(map[string]string)
+			err := recordWolfFlowBinding(fields, tc.id, 323.15)
+			if tc.kind == "" {
+				if err == nil || len(fields) != 0 {
+					t.Fatalf("unknown definition produced witness %v, error %v", fields, err)
+				}
+				return
+			}
+			if err != nil || fields["binding.subject_kind"] != tc.kind {
+				t.Fatalf("subject kind = %q, want %q, error %v", fields["binding.subject_kind"], tc.kind, err)
+			}
+		})
+	}
+}
+
+func checkWolfRawSetpoint(t *testing.T, profile VendorProfile, caseID string) {
+	t.Helper()
+	raw := []byte{0xaa, 42}
+	got, found, err := profile.Observe(vendorFrame(VendorCommand{0x05, 0x07}, raw))
+	if err != nil || !found {
+		t.Fatalf("raw setpoint: %v, found %t", err, found)
+	}
+	message, ok := got.Value.(wolfcat.Message)
+	if !ok || len(message.Fields) < 2 || message.Fields[1].Name != "boiler_setpoint_raw" {
+		t.Fatalf("setpoint field missing in %#v", got.Value)
+	}
+	setpoint := message.Fields[1]
+	setpointByte, ok := setpoint.Value.(byte)
+	if !ok {
+		t.Fatalf("setpoint value = %#v, want raw byte", setpoint.Value)
+	}
+	calls := 0
+	if err := PublishVendorBinding(got, true, func(semreg.DefinitionID, float64) error {
+		calls++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reportSpecificationWitness(t, caseID, raw, "", "", map[string]string{
+		"raw": hex.EncodeToString(got.Raw), "raw_setpoint": strconv.Itoa(int(setpointByte)),
+		"unit": setpoint.Unit, "binding_count": strconv.Itoa(calls),
+	})
+}
+
+func TestEbusVendorWolfFlowRequiresExactRegister(t *testing.T) {
+	profile := requireVendor(t, "0x19", "wolf")
+	command := VendorCommand{0x50, 0x22}
+	register := []byte{0x28, 0x0d, 0}
+	reply := vendorFrame(command, []byte{0xf4, 1})
+	for _, axis := range []struct {
+		name   string
+		offset int
+	}{{"id-low", 0}, {"id-high", 1}, {"parameter-index", 2}} {
+		t.Run(axis.name, func(t *testing.T) {
+			changed := bytes.Clone(register)
+			changed[axis.offset] = 0xff
+			params := map[string]any{"source": 0x31, "id": changed}
+			if _, err := profile.Request(command, false, params); err == nil {
+				t.Fatalf("sent request for unlisted register %x", changed)
+			}
+			if _, err := profile.RetainReply(command, reply, params); err == nil {
+				t.Fatalf("decoded reply for unlisted register %x", changed)
+			}
+		})
+	}
+	for _, other := range []VendorCommand{{0x51, 0x22}, {0x50, 0x23}} {
+		params := map[string]any{"source": 0x31, "id": register}
+		if _, err := profile.RetainReply(command, vendorFrame(other, reply.Data), params); err == nil {
+			t.Fatalf("decoded reply to a different command %+v", other)
+		}
+	}
 }
 
 func requireVendor(t *testing.T, manufacturer, name string) VendorProfile {

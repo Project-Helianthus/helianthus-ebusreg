@@ -151,7 +151,7 @@ func (row boilerConfigWriteRow) invoke(ctx context.Context, input []byte, source
 		return nil, err
 	}
 	if reply == nil || !boilerRegisterAck(reply.Data, addr) {
-		return nil, fmt.Errorf("%s: write acknowledgement missing", row.name)
+		return nil, fmt.Errorf("%s: write sent, acknowledgement invalid, outcome unverified", row.name)
 	}
 	reply, err = transfer(0x0d, addr, nil)
 	if err != nil {

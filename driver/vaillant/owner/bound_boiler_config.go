@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -70,6 +71,9 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 			case protocol.RequestDeliveryUnknown:
 				return nil, fmt.Errorf("B509 configuration write delivery unknown: %v", err)
 			case protocol.RequestSent:
+				if errors.Is(err, ebuserrors.ErrNACK) {
+					return nil, fmt.Errorf("B509 configuration write rejected by target: %w", err)
+				}
 				if !current() {
 					err = errBoilerConfigRoute
 				}

@@ -206,6 +206,7 @@ func TestEbusFactoryNumericBoilerMethodsFollowDeviceRoute(t *testing.T) {
 	}
 	devices := &factoryDevices{registry: registry, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
 	var frames []protocol.Frame
+	var ack []byte
 	device := owner.NativeDevice{
 		Resource: "boiler", Kind: "resource.heat_generator", Now: time.Now,
 		Registers: func() ([]native.RetainedRegister, error) { return nil, nil },
@@ -213,7 +214,7 @@ func TestEbusFactoryNumericBoilerMethodsFollowDeviceRoute(t *testing.T) {
 			return native.BoilerConfigAccess{Source: 0x31, Target: 0x08, Send: func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 				frames = append(frames, frame)
 				if frame.Data[0] == 0x0e {
-					return &protocol.Frame{}, nil
+					return &protocol.Frame{Data: ack}, nil
 				}
 				return &protocol.Frame{Data: []byte{20}}, nil
 			}}, nil
@@ -238,11 +239,16 @@ func TestEbusFactoryNumericBoilerMethodsFollowDeviceRoute(t *testing.T) {
 			t.Fatalf("frame %d = %+v", i, frame)
 		}
 	}
+	ack = []byte{0}
+	result, err = method(context.Background(), []byte("20"))
+	if err == nil || result != nil || len(frames) != 3 || !strings.Contains(err.Error(), "write sent, acknowledgement invalid, outcome unverified") {
+		t.Fatalf("invalid acknowledgement = %q, %v, frames %v", result, err, frames)
+	}
 	device.BoilerConfig = nil
 	if err := devices.register(device, nil); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := method(context.Background(), []byte("20")); err == nil || result != nil || len(frames) != 2 {
+	if result, err := method(context.Background(), []byte("20")); err == nil || result != nil || len(frames) != 3 {
 		t.Fatalf("send after withdrawing route: %q, %v, frames %v", result, err, frames)
 	}
 }

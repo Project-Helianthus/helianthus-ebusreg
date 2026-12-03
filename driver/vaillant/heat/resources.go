@@ -160,6 +160,7 @@ func chooseRoot(statement Statement) rootChoice {
 	return rootChoice{}
 }
 
+// DeviceResource selects the published resource for the controller or generator role.
 func DeviceResource(statement Statement, controller bool) (semreg.ResourceID, semreg.DefinitionID, bool) {
 	root := chooseRoot(statement)
 	if !root.ok || root.operator {

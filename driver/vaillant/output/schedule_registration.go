@@ -9,11 +9,13 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// ScheduleSource writes time programs through the qualified controller route.
 type ScheduleSource interface {
 	SetZoneTimeProgram(context.Context, int, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
 	SetDhwTimeProgram(context.Context, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
 }
 
+// DeclareScheduleMethods exposes zone and DHW time-program writes on the controller node.
 func DeclareScheduleMethods(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID, writer ScheduleSource) error {
 	for _, field := range viewMethods {
 		var zone bool

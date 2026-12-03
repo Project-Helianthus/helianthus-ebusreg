@@ -36,6 +36,7 @@ func NewFactory() *Factory {
 	return NewFactoryWithTransport(closedTransport)
 }
 
+// NewFactoryWithTransport constructs an eBUS factory with the supplied transport connector.
 func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
 		planned: map[semdriver.InstanceKey]owner.Config{},

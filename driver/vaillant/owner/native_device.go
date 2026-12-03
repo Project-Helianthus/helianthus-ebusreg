@@ -12,6 +12,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
+// NativeDevice identifies one acquired device and its retained native data.
 type NativeDevice struct {
 	Resource  semreg.ResourceID
 	Kind      semreg.DefinitionID
@@ -20,6 +21,7 @@ type NativeDevice struct {
 	schedule  *boundSchedule
 }
 
+// BindNativeDevices installs the callback for resolved Vaillant device routes.
 func (a *Acquisition) BindNativeDevices(register func(NativeDevice) error) {
 	a.poller.registerNativeDevice = register
 }

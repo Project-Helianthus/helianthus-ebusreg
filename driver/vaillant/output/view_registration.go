@@ -9,6 +9,7 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// ViewSource supplies retained installation state for the native query view.
 type ViewSource interface {
 	Zones() []Zone
 	DHW() *DhwStatus
@@ -26,6 +27,7 @@ type ViewSource interface {
 	VaillantRegulatorCapability() VaillantRegulatorCapability
 }
 
+// RegisterQueryView publishes the instance-scoped native fields declared by the query view.
 func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource) error {
 	query := map[string]viewRoot{
 		"zones":                         viewGetter(source.Zones),

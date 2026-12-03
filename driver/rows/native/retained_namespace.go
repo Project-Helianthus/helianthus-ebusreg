@@ -33,6 +33,7 @@ func DeclareRetainedRegisters(registry semdriver.NativeRegistry, node semdriver.
 	}, now)
 }
 
+// DeclareScopedRetainedRegisters exposes retained replies in the supplied device scope.
 func DeclareScopedRetainedRegisters(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	snapshot func() ([]RetainedRegister, error), now func() time.Time) error {
 	return registry.Method(node, semdriver.MethodSpec{

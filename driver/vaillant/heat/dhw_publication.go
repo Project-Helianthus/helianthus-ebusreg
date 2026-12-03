@@ -10,6 +10,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
+// DHWReading carries a cylinder observation with its native address and acquisition evidence.
 type DHWReading struct {
 	Reading
 	Reply       []byte

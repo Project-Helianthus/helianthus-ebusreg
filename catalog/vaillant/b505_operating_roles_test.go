@@ -40,18 +40,23 @@ func b505OperatingRoleRows(b505OperatingRoleT *b505OperatingRoleTesting.T) []b50
 	return b505OperatingRoleRows
 }
 
-func b505OperatingRoleFind(b505OperatingRoleT *b505OperatingRoleTesting.T, b505OperatingRoleID string) b505OperatingRoleCatalogRow {
-	b505OperatingRoleT.Helper()
-	for _, b505OperatingRoleRow := range b505OperatingRoleRows(b505OperatingRoleT) {
-		if b505OperatingRoleRow.B505OperatingRoleID == "ab16_"+b505OperatingRoleID {
-			return b505OperatingRoleRow
+func operatingRoleFinder(t *b505OperatingRoleTesting.T) func(string) b505OperatingRoleCatalogRow {
+	t.Helper()
+	rows := b505OperatingRoleRows(t)
+	return func(id string) b505OperatingRoleCatalogRow {
+		t.Helper()
+		for _, row := range rows {
+			if row.B505OperatingRoleID == "ab16_"+id {
+				return row
+			}
 		}
+		t.Fatalf("missing %s", id)
+		return b505OperatingRoleCatalogRow{}
 	}
-	b505OperatingRoleT.Fatalf("missing %s", b505OperatingRoleID)
-	return b505OperatingRoleCatalogRow{}
 }
 
 func TestAb16Associations(b505OperatingRoleT *b505OperatingRoleTesting.T) {
+	find := operatingRoleFinder(b505OperatingRoleT)
 	b505OperatingRoleExpected := []struct{ b505OperatingRoleID, b505OperatingRoleRole, b505OperatingRoleRelations string }{
 		{"5A_unchanged_setpoint", "room_day_night", `{"replacement":true,"replacement_raw":"Unknown","replacement_action":"retain_prior_token","numeric_branch":"numeric_candidate_without_scale","branch_order":"replacement_before_numeric"}`},
 		{"3D_unchanged_setpoint", "room_day_night", `{"replacement":true,"replacement_raw":"Unknown","replacement_action":"retain_prior_token","numeric_branch":"numeric_candidate_without_scale","branch_order":"replacement_before_numeric"}`},
@@ -108,7 +113,7 @@ func TestAb16Associations(b505OperatingRoleT *b505OperatingRoleTesting.T) {
 	}
 	for _, b505OperatingRoleCase := range b505OperatingRoleExpected {
 		b505OperatingRoleT.Run("ab16_"+b505OperatingRoleCase.b505OperatingRoleID, func(b505OperatingRoleT *b505OperatingRoleTesting.T) {
-			b505OperatingRoleActual := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleCase.b505OperatingRoleID)
+			b505OperatingRoleActual := find(b505OperatingRoleCase.b505OperatingRoleID)
 			var b505OperatingRoleRelations map[string]any
 			if b505OperatingRoleErr := b505OperatingRoleJSON.Unmarshal([]byte(b505OperatingRoleCase.b505OperatingRoleRelations), &b505OperatingRoleRelations); b505OperatingRoleErr != nil {
 				b505OperatingRoleT.Fatal(b505OperatingRoleErr)
@@ -281,12 +286,13 @@ func TestAb16ValidationAndCopies(b505OperatingRoleT *b505OperatingRoleTesting.T)
 }
 
 func TestAb16SyntheticCandidates(b505OperatingRoleT *b505OperatingRoleTesting.T) {
+	find := operatingRoleFinder(b505OperatingRoleT)
 	b505OperatingRoleTanks := map[string]string{"one": "ab16_alpha", "two": "ab16_beta", "three": "ab16_gamma"}
 	for _, b505OperatingRoleCase := range []struct{ b505OperatingRoleID, b505OperatingRoleExpected string }{
 		{"1B_switch_on_cutoff_difference", "ab16_alpha"}, {"1E_switch_on_cutoff_difference", "ab16_beta"}, {"38_switch_on_cutoff_difference", "ab16_gamma"},
 		{"1A_maximum_loading_temperature", "ab16_alpha"}, {"1D_maximum_loading_temperature", "ab16_beta"}, {"37_maximum_loading_temperature", "ab16_gamma"},
 	} {
-		b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleCase.b505OperatingRoleID)
+		b505OperatingRoleRow := find(b505OperatingRoleCase.b505OperatingRoleID)
 		if b505OperatingRoleTanks[b505OperatingRoleRow.B505OperatingRoleRelations["tank"].(string)] != b505OperatingRoleCase.b505OperatingRoleExpected {
 			b505OperatingRoleT.Fatal("tank token misrouted")
 		}
@@ -301,14 +307,14 @@ func TestAb16SyntheticCandidates(b505OperatingRoleT *b505OperatingRoleTesting.T)
 		b505OperatingRoleID   string
 		b505OperatingRoleWant float64
 	}{{"47_heating_night", 17}, {"47_cooling_night", 23}, {"48_heating_holiday", 13}, {"48_cooling_holiday", 29}} {
-		b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleCase.b505OperatingRoleID)
+		b505OperatingRoleRow := find(b505OperatingRoleCase.b505OperatingRoleID)
 		b505OperatingRoleField := b505OperatingRoleRow.B505OperatingRoleRelations["mode"].(string) + "_" + b505OperatingRoleRow.B505OperatingRoleRelations["period"].(string)
 		if b505OperatingRoleInputs[b505OperatingRoleField] != b505OperatingRoleCase.b505OperatingRoleWant {
 			b505OperatingRoleT.Fatal("setpoints merged")
 		}
 	}
 	for _, b505OperatingRoleID := range []string{"5A_unchanged_setpoint", "3D_unchanged_setpoint"} {
-		b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleID)
+		b505OperatingRoleRow := find(b505OperatingRoleID)
 		for _, b505OperatingRoleReplacement := range []bool{true, false} {
 			b505OperatingRoleCandidate := any(float64(21))
 			b505OperatingRoleWant := any(float64(21))
@@ -323,7 +329,7 @@ func TestAb16SyntheticCandidates(b505OperatingRoleT *b505OperatingRoleTesting.T)
 			}
 		}
 	}
-	b505OperatingRoleDHW := b505OperatingRoleFind(b505OperatingRoleT, "31_ordinary_dhw")
+	b505OperatingRoleDHW := find("31_ordinary_dhw")
 	for _, b505OperatingRoleEnabled := range []bool{false, true} {
 		b505OperatingRoleAxis := "blocked_eligibility"
 		b505OperatingRoleWant := "frost_only"
@@ -336,18 +342,18 @@ func TestAb16SyntheticCandidates(b505OperatingRoleT *b505OperatingRoleTesting.T)
 		}
 	}
 	for _, b505OperatingRoleID := range []string{"18_charging_disable", "27_charging_disable"} {
-		b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleID)
+		b505OperatingRoleRow := find(b505OperatingRoleID)
 		for _, b505OperatingRoleCase := range []struct {
 			b505OperatingRoleRole                                  string
 			b505OperatingRoleParallel, b505OperatingRoleSuppressed bool
 		}{{"mixer", false, true}, {"mixer", true, false}, {"heating", false, true}, {"heating", true, true}} {
 			b505OperatingRoleSuppressed := !b505OperatingRoleCase.b505OperatingRoleParallel || b505OperatingRoleCase.b505OperatingRoleRole != b505OperatingRoleRow.B505OperatingRoleRelations["exception_role"]
-			if b505OperatingRoleSuppressed != b505OperatingRoleCase.b505OperatingRoleSuppressed || b505OperatingRoleFind(b505OperatingRoleT, "14_parallel_charging").B505OperatingRole != "mixer" {
+			if b505OperatingRoleSuppressed != b505OperatingRoleCase.b505OperatingRoleSuppressed || find("14_parallel_charging").B505OperatingRole != "mixer" {
 				b505OperatingRoleT.Fatal("parallel exception broadened")
 			}
 		}
 	}
-	b505OperatingRoleExcess := b505OperatingRoleFind(b505OperatingRoleT, "17_flow_excess")
+	b505OperatingRoleExcess := find("17_flow_excess")
 	b505OperatingRoleCandidate := 40
 	if b505OperatingRoleExcess.B505OperatingRoleRelations["action"] == "add_to_demanded_flow" {
 		b505OperatingRoleCandidate += 5
@@ -356,20 +362,20 @@ func TestAb16SyntheticCandidates(b505OperatingRoleT *b505OperatingRoleTesting.T)
 		b505OperatingRoleT.Fatal("semantic addition changed")
 	}
 	for _, b505OperatingRoleID := range []string{"22_reset", "20_reset"} {
-		b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, b505OperatingRoleID)
+		b505OperatingRoleRow := find(b505OperatingRoleID)
 		if b505OperatingRoleRow.B505OperatingRoleRelations["accepted"] != "Unknown" || b505OperatingRoleRow.B505OperatingRoleRelations["persistent"] != "Unknown" {
 			b505OperatingRoleT.Fatal("request promoted to acceptance")
 		}
 	}
-	if b505OperatingRoleFind(b505OperatingRoleT, "0E_minimum_flow").B505OperatingRoleRelations["zero"] != "off" {
+	if find("0E_minimum_flow").B505OperatingRoleRelations["zero"] != "off" {
 		b505OperatingRoleT.Fatal("zero became positive minimum")
 	}
 	for _, b505OperatingRoleCase := range []struct{ b505OperatingRoleClass, b505OperatingRoleWant string }{{"heating", "room"}, {"fixed_value", "flow"}, {"dhw", "tank"}} {
-		if b505OperatingRoleFind(b505OperatingRoleT, "01_day_setpoint_"+b505OperatingRoleCase.b505OperatingRoleClass).B505OperatingRole != b505OperatingRoleCase.b505OperatingRoleWant {
+		if find("01_day_setpoint_"+b505OperatingRoleCase.b505OperatingRoleClass).B505OperatingRole != b505OperatingRoleCase.b505OperatingRoleWant {
 			b505OperatingRoleT.Fatal("day role changed")
 		}
 		for _, b505OperatingRoleMode := range []float64{0, 1} {
-			b505OperatingRoleRow := b505OperatingRoleFind(b505OperatingRoleT, "09_first_period_start")
+			b505OperatingRoleRow := find("09_first_period_start")
 			b505OperatingRoleResult := "ignored"
 			if b505OperatingRoleMode == b505OperatingRoleRow.B505OperatingRoleRelations["programming_mode"] {
 				b505OperatingRoleResult = "ab16_same_start"

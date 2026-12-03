@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/systemconfig"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
@@ -249,6 +250,12 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 		return encodeSystemSwitch(field)
 	case "room_control":
 		return encodeRoomControl(field)
+	case "maintenance_date":
+		if field.Value.Kind != semreg.ValueText || field.Value.Text == nil {
+			return nil, false
+		}
+		payload, _, err := systemconfig.EncodeSystemConfigValue("maintenance_date", *field.Value.Text)
+		return payload, err == nil
 	default:
 		return nil, false
 	}

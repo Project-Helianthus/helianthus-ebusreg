@@ -68,6 +68,31 @@ func TestZoneTemperatureExecutor(t *testing.T) {
 	}
 }
 
+func TestMaintenanceDateUsesLegacyEncoding(t *testing.T) {
+	bus := &scriptedBus{group: 0, register: 0x002c, readValue: []byte{14, 3, 27}}
+	executor := NewScalar(bus, liveOwner)
+	dispatch := zoneDispatch("", "4", "epoch-r", semreg.Decimal{})
+	date := "2027-03-14"
+	dispatch.Request.Operation.ID = "ebusreg.operation.maintenance_date"
+	dispatch.Request.Arguments = []semreg.TypedField{{
+		ID: dispatch.Request.Operation.ID, Value: semreg.Value{Kind: semreg.ValueText, Text: &date},
+	}}
+	completion, err := executor.Execute(context.Background(), dispatch)
+	frames := bus.snapshot()
+	if err != nil || completion.Outcome != operation.OutcomeApplied || len(frames) != 2 {
+		t.Fatalf("maintenance date completion = %+v, %v, frames = %v", completion, err, frames)
+	}
+	assertLocalFrame(t, frames[0], 0x10, 0x08, 0x01, 0, 0, 0x002c, []byte{14, 3, 27})
+	assertLocalFrame(t, frames[1], 0x10, 0x08, 0x00, 0, 0, 0x002c, nil)
+
+	bus.reset()
+	date = "2015-01-01"
+	completion, err = executor.Execute(context.Background(), dispatch)
+	if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+		t.Fatalf("sentinel date completion = %+v, %v", completion, err)
+	}
+}
+
 func TestReadbackContradiction(t *testing.T) {
 	bus := &scriptedBus{group: 0x03, register: 0x0022, readValue: float32Bytes(float32(21))}
 	executor := NewScalar(bus, func() Owner { return liveOwner() })

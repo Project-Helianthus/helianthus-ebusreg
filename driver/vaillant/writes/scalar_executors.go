@@ -139,7 +139,7 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 		return noContact()
 	}
 	start := time.Now()
-	delivery, response, err := s.transport.SendOnce(ctx, write)
+	delivery, _, err := s.transport.SendOnce(ctx, write)
 	proof := dispatchDelivery(start, deliveryState(delivery))
 	var ack operation.AckState
 	complete := func(result semdriver.Completion) semdriver.Completion {
@@ -155,25 +155,23 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 	}
 	if errors.Is(err, ebuserrors.ErrNACK) {
 		ack = operation.AckRejected
-	} else if err == nil {
-		ack = registerAcknowledgement(response)
-	}
-	if ack == operation.AckRejected {
 		return complete(semdriver.Completion{Outcome: operation.OutcomeNoEffect})
 	}
+	// The OP02 application write status values are unqualified. Only the
+	// transport NACK is definitive here, and all other sent outcomes need readback.
 	if ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
-		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(operation.ReadbackInconclusive, false))
 	}
 	read, ok := localFrame(live, numbers, instance, false, nil)
 	if !ok {
-		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(operation.ReadbackInconclusive, false))
 	}
 	readResponse, err := s.transport.Send(ctx, read)
 	if err != nil || readResponse == nil || ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
-		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(operation.ReadbackInconclusive, false))
 	}
 	relation, decisive := compareRead(numbers, instance, payload, readResponse.Data)
-	completion := afterWrite(ack, relation, decisive)
+	completion := afterWrite(relation, decisive)
 	binding, _ := bindingOf(dispatch)
 	completion.Readback = &operation.Readback{
 		Relation:         relation,
@@ -185,14 +183,12 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 	return complete(completion)
 }
 
-func afterWrite(ack operation.AckState, relation operation.ReadbackRelation, decisive bool) semdriver.Completion {
+func afterWrite(relation operation.ReadbackRelation, decisive bool) semdriver.Completion {
 	switch {
 	case decisive && relation == operation.ReadbackConfirms:
 		return semdriver.Completion{Outcome: operation.OutcomeApplied}
 	case decisive && relation == operation.ReadbackContradicts:
 		return semdriver.Completion{Outcome: operation.OutcomeConflict}
-	case ack == operation.AckAccepted:
-		return semdriver.Completion{Outcome: operation.OutcomeAcknowledgedUnverified}
 	default:
 		return semdriver.Completion{Outcome: operation.OutcomeIndeterminate}
 	}

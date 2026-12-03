@@ -138,7 +138,7 @@ func TestScalarReadbackRequiresMatchingAddressedReply(t *testing.T) {
 		want     operation.Outcome
 	}{
 		{"matching instance", 0x17, operation.OutcomeApplied},
-		{"different instance", 0x18, operation.OutcomeAcknowledgedUnverified},
+		{"different instance", 0x18, operation.OutcomeIndeterminate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := &scriptedBus{group: 3, register: 0x0022, readValue: float32Bytes(21), readInstance: &tc.instance}
@@ -296,7 +296,7 @@ func TestScalarAcknowledgementDistinguishesRejectionAndMissingStatus(t *testing.
 		frames   int
 	}{
 		{"transport rejection", nil, ebuserrors.ErrNACK, operation.OutcomeNoEffect, operation.AckRejected, 1},
-		{"native rejection", &protocol.Frame{Data: []byte{1}}, nil, operation.OutcomeNoEffect, operation.AckRejected, 1},
+		{"unqualified native status", &protocol.Frame{Data: []byte{2, 1}}, nil, operation.OutcomeIndeterminate, "", 2},
 		{"invalid status", &protocol.Frame{}, nil, operation.OutcomeIndeterminate, "", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestScalarReadbackRequiresCurrentOwner(t *testing.T) {
 			})
 			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
 			completion, err := executor.Execute(context.Background(), dispatch)
-			if err != nil || completion.Outcome != operation.OutcomeAcknowledgedUnverified || completion.Readback != nil || len(bus.snapshot()) != tc.frameCount {
+			if err != nil || completion.Outcome != operation.OutcomeIndeterminate || completion.Readback != nil || len(bus.snapshot()) != tc.frameCount {
 				t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
 			}
 		})

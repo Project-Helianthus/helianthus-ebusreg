@@ -135,7 +135,7 @@ vaillant/writes/declared_writable.go htXH7zM0t/1YfCgqpVPYdmgstrpXrUYgo27GUgoWOFE
 vaillant/writes/delivery_evidence.go YSomUyl6xP8OqVegQAbjm4CG+AGxr5Fs70Ol/do0c8k
 vaillant/writes/limits.go 2SQNk7FnoM0XdFnjG/JUuBdGW5v8zPwa/ntlLZzGkk4 NewLimits
 vaillant/writes/operations.go ZQVaNV39dLBIFxq6YEzASd7bJFlhaFFxcXO7J2i9ZoU ParseInventory Inventory Operation
-vaillant/writes/scalar_executors.go lXmI8ZPbGWeL5DeUYrewM/Nn9MLL3+g84AREKSsX7+U NewScalar
+vaillant/writes/scalar_executors.go 8EtilI7ofabucfSKXvxqnYUxd4nzx3QtKDIgs/BW98w NewScalar
 ebusreg.operation.adaptive_heating_curve_enabled
 ebusreg.operation.boiler_installer_menu
 ebusreg.operation.boiler_phone_number

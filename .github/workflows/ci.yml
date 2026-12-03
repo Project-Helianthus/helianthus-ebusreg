@@ -216,7 +216,7 @@ jobs:
         with:
           # Same golangci-lint as the readability baseline job: one version reads .golangci.yml.
           version: v2.11.4
-          args: --timeout=5m
+          args: --timeout=10m
       - name: Remove job-scoped git config
         if: always()
         run: rm -f "$RUNNER_TEMP/gitconfig"

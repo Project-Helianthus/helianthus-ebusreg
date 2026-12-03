@@ -66,7 +66,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 	p.mu.Lock()
 	if p.source != source {
 		clear(p.dhwThermal.samples)
-		clear(p.zoneBindingWitnesses)
+		clear(p.thermalBindingWitnesses)
 	}
 	p.source, p.companion = source, companion
 	p.mu.Unlock()
@@ -154,7 +154,7 @@ type vaillantSemanticPoller struct {
 	// after the startup barrier, and source and companion above.
 	mu                                    sync.Mutex
 	dhwThermal                            dhwThermalState
-	zoneBindingWitnesses                  map[byte]registry.QualifiedIdentityWitness
+	thermalBindingWitnesses               map[thermalBindingPosition]registry.QualifiedIdentityWitness
 	controller                            byte
 	boilerAddress                         byte
 	boilerThermal                         *boilerThermalPublisher

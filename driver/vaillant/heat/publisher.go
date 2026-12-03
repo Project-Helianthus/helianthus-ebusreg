@@ -113,7 +113,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
-		appendZoneBindings(batch, &links, index, statement.ZoneBindings)
+		appendThermalBindings(batch, &links, index.zones, index.rootEvidence, 3, statement.ZoneBindings)
+		appendThermalBindings(batch, &links, index.circuits, index.rootEvidence, 2, statement.CircuitBindings)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
 			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
 		})

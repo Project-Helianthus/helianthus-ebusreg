@@ -33,12 +33,12 @@ func appendDHWBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLi
 	return appendPositionedBinding(batch, links, index.hotWater, index.rootEvidence, groupSlot(1, 0))
 }
 
-func appendZoneBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, instances []byte) {
+func appendThermalBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, resources map[byte]semreg.ResourceID, rootEvidence string, group byte, instances []byte) {
 	ordered := slices.Clone(instances)
 	slices.Sort(ordered)
 	for _, instance := range slices.Compact(ordered) {
-		if resource := index.zones[instance]; resource != "" {
-			appendPositionedBinding(batch, links, resource, index.rootEvidence, groupSlot(3, instance))
+		if resource := resources[instance]; resource != "" {
+			appendPositionedBinding(batch, links, resource, rootEvidence, groupSlot(group, instance))
 		}
 	}
 }

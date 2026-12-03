@@ -59,7 +59,7 @@ func (p *vaillantSemanticPoller) publishThermalGraph() {
 	}
 	statement := p.thermalStatement(draft)
 	statement.DHWReadings = p.thermalDHWReadings(draft.controller, statement)
-	statement.ZoneBindings = p.thermalBoundZones(draft.controller, statement)
+	statement.ZoneBindings, statement.CircuitBindings = p.thermalBoundPositions(draft.controller, statement)
 	if err := publisher.Publish(ctx, session, statement); err == nil {
 		p.registerNativeDevices(draft, statement)
 	}

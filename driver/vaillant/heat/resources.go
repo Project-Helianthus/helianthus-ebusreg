@@ -24,6 +24,7 @@ type Statement struct {
 	HotWater          bool
 	DHWReadings       []DHWReading
 	ZoneBindings      []byte
+	CircuitBindings   []byte
 	Zones             []Zone
 	Circuits          []Circuit
 	Cylinders         []Cylinder

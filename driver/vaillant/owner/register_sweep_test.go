@@ -95,20 +95,21 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 			}}}
 			schedule.recurring = nil
 			schedule.adapter = nil
-			done := make(chan struct{})
 			idle := schedule.idle
 			if idle == nil {
 				t.Fatal("owner schedule has no idle register sweep")
 			}
 			schedule.idle = func(ctx context.Context) {
 				idle(ctx)
-				if p.registerSweep.attempted == nil {
+				if p.tasks.idleAvailable(ctx) {
 					cancel()
-					close(done)
 				}
 			}
-			schedule.Start(ctx)
-			scheduleWait(t, done)
+			schedule.startPollingLoops(ctx)
+			p.tasks.run(ctx)
+			if p.registerSweep.attempted != nil {
+				t.Fatal("register sweep stopped with no foreground work before completing")
+			}
 
 			if got := strings.Join(order, ","); got != "foreground read,first idle read,queued foreground,resumed idle read" {
 				t.Fatalf("task order = %q", got)

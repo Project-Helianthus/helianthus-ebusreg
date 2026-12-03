@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
@@ -14,6 +16,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
 func TestEbusVendorWolf(t *testing.T) {
@@ -130,10 +133,7 @@ func checkWolfFlowBinding(t *testing.T, caseID string, flow VendorObservation, r
 	calls := 0
 	err := PublishVendorBinding(flow, resolved, func(id semreg.DefinitionID, kelvin float64) error {
 		calls++
-		native["binding.key"] = string(id)
-		native["binding.subject_kind"] = "heat-generator"
-		native["binding.value"] = strconv.FormatFloat(kelvin, 'f', -1, 64)
-		return nil
+		return recordWolfFlowBinding(native, id, kelvin)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +146,49 @@ func checkWolfFlowBinding(t *testing.T, caseID string, flow VendorObservation, r
 		return
 	}
 	reportSpecificationWitness(t, caseID, raw, qualifiers, "subject-unresolved", map[string]string{"binding_count": strconv.Itoa(calls)})
+}
+
+func recordWolfFlowBinding(fields map[string]string, id semreg.DefinitionID, kelvin float64) error {
+	for _, definition := range thermal.Metadata().Fields {
+		if definition.Ref.ID != id {
+			continue
+		}
+		// The thermal field dimension identifies the subject category.
+		kind, ok := strings.CutPrefix(string(definition.Dimension.ID), "thermal.dimension.")
+		if !ok || kind == "" {
+			return fmt.Errorf("thermal field %q has no thermal subject dimension", id)
+		}
+		fields["binding.key"] = string(id)
+		fields["binding.subject_kind"] = strings.ReplaceAll(kind, "_", "-")
+		fields["binding.value"] = strconv.FormatFloat(kelvin, 'f', -1, 64)
+		return nil
+	}
+	return fmt.Errorf("thermal field %q has no definition metadata", id)
+}
+
+func TestWolfFlowWitnessUsesPublishedDefinition(t *testing.T) {
+	for _, tc := range []struct {
+		id   semreg.DefinitionID
+		kind string
+	}{
+		{"thermal.measurement.heat_generator_flow_temperature", "heat-generator"},
+		{"thermal.measurement.circuit_flow_temperature", "circuit"},
+		{"thermal.measurement.unknown", ""},
+	} {
+		t.Run(string(tc.id), func(t *testing.T) {
+			fields := make(map[string]string)
+			err := recordWolfFlowBinding(fields, tc.id, 323.15)
+			if tc.kind == "" {
+				if err == nil || len(fields) != 0 {
+					t.Fatalf("unknown definition produced witness %v, error %v", fields, err)
+				}
+				return
+			}
+			if err != nil || fields["binding.subject_kind"] != tc.kind {
+				t.Fatalf("subject kind = %q, want %q, error %v", fields["binding.subject_kind"], tc.kind, err)
+			}
+		})
+	}
 }
 
 func checkWolfRawSetpoint(t *testing.T, profile VendorProfile, caseID string) {

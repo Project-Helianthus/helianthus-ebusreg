@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -71,6 +72,22 @@ func TestUnknownCompoundDeliveryStopsTheWrite(t *testing.T) {
 	steps := completion.CompoundExecution.Steps
 	if len(steps) != 2 || !steps[0].Attempted || steps[0].Delivery != operation.DeliveryUnknown || steps[1].Attempted {
 		t.Fatalf("steps=%+v", steps)
+	}
+}
+
+func TestCStringPairStopsAfterTransportRejection(t *testing.T) {
+	bus := &scriptReply{respond: func(protocol.Frame) (bool, *protocol.Frame, error) {
+		return true, nil, ebuserrors.ErrNACK
+	}}
+	owner := compoundOwner(nil)
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	completion, err := executor.Execute(context.Background(), textDispatch("ebusreg.operation.installer_name", "Helianthus"))
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeNoEffect || completion.CompoundExecution == nil {
+		t.Fatalf("completion = %+v, frames %d, error %v", completion, len(bus.snapshot()), err)
+	}
+	steps := completion.CompoundExecution.Steps
+	if len(steps) != 2 || steps[0].Acknowledgement != operation.AckRejected || steps[1].Attempted {
+		t.Fatalf("steps = %+v", steps)
 	}
 }
 
@@ -342,8 +359,8 @@ func assertNamePair(t *testing.T, tweak bool) {
 		t.Fatalf("steps = %+v", completion.CompoundExecution.Steps)
 	}
 	for _, step := range completion.CompoundExecution.Steps {
-		if step.Acknowledgement != operation.AckAccepted {
-			t.Fatalf("acknowledgement = %+v", step)
+		if step.Acknowledgement != "" {
+			t.Fatalf("unqualified OP02 acknowledgement = %+v", step)
 		}
 	}
 }
@@ -366,8 +383,8 @@ func assertStatusFirstName(t *testing.T) {
 	}
 	assertCompoundOutcome(t, completion, operation.OutcomeApplied, operation.ReadbackConfirms, false, "system")
 	for _, step := range completion.CompoundExecution.Steps {
-		if step.Acknowledgement != operation.AckAccepted {
-			t.Fatalf("acknowledgement = %+v", step)
+		if step.Acknowledgement != "" {
+			t.Fatalf("unqualified OP02 acknowledgement = %+v", step)
 		}
 	}
 }
@@ -519,12 +536,10 @@ func assertLongStatusWritesSecond(t *testing.T) {
 		t.Fatalf("frames = %d", len(frames))
 	}
 	assertLocalFrame(t, frames[1], 0x31, 0x15, 0x01, 0x00, 0x00, 0x006d, payloads[0x006d])
-	if completion.Outcome == operation.OutcomeApplied || completion.CompoundExecution == nil {
-		t.Fatalf("completion = %+v", completion)
-	}
+	assertCompoundOutcome(t, completion, operation.OutcomeApplied, operation.ReadbackConfirms, false, "system")
 	steps := completion.CompoundExecution.Steps
-	if len(steps) != 2 || steps[0].Acknowledgement != operation.AckRejected || steps[1].Acknowledgement != operation.AckAccepted {
-		t.Fatalf("steps = %+v", steps)
+	if len(steps) != 2 || steps[0].Acknowledgement != "" || steps[1].Acknowledgement != "" {
+		t.Fatalf("unqualified OP02 statuses = %+v", steps)
 	}
 }
 

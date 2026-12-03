@@ -3,6 +3,7 @@ package writes
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -291,14 +293,15 @@ func (c *Compound) executePair(ctx context.Context, dispatch semdriver.Dispatch,
 		if !ok {
 			break
 		}
-		delivery, response, _, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
+		delivery, _, err, attempted := c.transmit(ctx, row, dispatch, live, instance, frame)
 		if !attempted {
 			break
 		}
 		steps[index].Attempted = true
 		steps[index].Delivery = deliveryState(delivery)
-		if delivery == protocol.RequestSent {
-			steps[index].Acknowledgement = registerAcknowledgement(response)
+		if delivery == protocol.RequestSent && errors.Is(err, ebuserrors.ErrNACK) {
+			steps[index].Acknowledgement = operation.AckRejected
+			break
 		}
 		if delivery != protocol.RequestSent {
 			break
@@ -306,6 +309,9 @@ func (c *Compound) executePair(ctx context.Context, dispatch semdriver.Dispatch,
 	}
 	if steps[0].Delivery == operation.DeliverySent && steps[1].Delivery == operation.DeliverySent {
 		for index := range steps {
+			if steps[index].Acknowledgement == operation.AckRejected {
+				continue
+			}
 			current := numbers
 			current.register = registers[index]
 			steps[index].ReadbackRelation = c.readRegister(ctx, dispatch, row, live, instance, current, payloads[index])
@@ -514,34 +520,6 @@ func acknowledgement(response *protocol.Frame) operation.AckState {
 	return operation.AckRejected
 }
 
-// registerAcknowledgement reads the status of one local register write.
-// A one-byte reply is that status. A longer reply carries the status after
-// opcode 02 or 06, and otherwise in the first byte. Status 0 accepts the write.
-func registerAcknowledgement(response *protocol.Frame) operation.AckState {
-	status, ok := registerWriteStatus(response)
-	if !ok {
-		return ""
-	}
-	if status == 0 {
-		return operation.AckAccepted
-	}
-	return operation.AckRejected
-}
-
-func registerWriteStatus(response *protocol.Frame) (byte, bool) {
-	if response == nil || len(response.Data) == 0 {
-		return 0, false
-	}
-	data := response.Data
-	if len(data) == 1 {
-		return data[0], true
-	}
-	if data[0] == 0x02 || data[0] == 0x06 {
-		return data[1], true
-	}
-	return data[0], true
-}
-
 func rejected() semdriver.Completion {
 	return semdriver.Completion{Outcome: operation.OutcomeRejected}
 }
@@ -596,7 +574,7 @@ func finishCompound(dispatch semdriver.Dispatch, live Owner, start time.Time, st
 	case sent == 0:
 		outcome = operation.OutcomeFailedNoContact
 		relation = ""
-	case !partial && accepted == len(steps) && confirms == len(steps):
+	case !partial && confirms == len(steps):
 		outcome = operation.OutcomeApplied
 		relation = operation.ReadbackConfirms
 	case accepted == 0 && rejectedWrites == sent && sent == attempted:

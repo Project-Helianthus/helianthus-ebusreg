@@ -238,6 +238,10 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 	switch row.Kind {
 	case "kelvin_celsius":
 		return encodeKelvin(field)
+	case "zone_override_temperature":
+		return encodeZoneOverrideTemperature(field)
+	case "zone_override_duration":
+		return encodeZoneOverrideDuration(field)
 	case "native_float32":
 		return encodeNativeFloat(field)
 	case "percent_uint16":
@@ -268,6 +272,22 @@ func encodeKelvin(field semreg.TypedField) ([]byte, bool) {
 	}
 	celsius := new(big.Rat).Sub(number, big.NewRat(27315, 100))
 	return putFloat32(celsius)
+}
+
+func encodeZoneOverrideTemperature(field semreg.TypedField) ([]byte, bool) {
+	number, ok := quantity(field, "unit.kelvin")
+	if !ok || number.Cmp(big.NewRat(27815, 100)) < 0 || number.Cmp(big.NewRat(30315, 100)) > 0 {
+		return nil, false
+	}
+	return putFloat32(number.Sub(number, big.NewRat(27315, 100)))
+}
+
+func encodeZoneOverrideDuration(field semreg.TypedField) ([]byte, bool) {
+	number, ok := quantity(field, "unit.second")
+	if !ok || number.Cmp(big.NewRat(1800, 1)) < 0 || number.Cmp(big.NewRat(43200, 1)) > 0 {
+		return nil, false
+	}
+	return putFloat32(number.Quo(number, big.NewRat(3600, 1)))
 }
 
 func encodeNativeFloat(field semreg.TypedField) ([]byte, bool) {

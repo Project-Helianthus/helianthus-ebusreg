@@ -68,6 +68,43 @@ func TestZoneTemperatureExecutor(t *testing.T) {
 	}
 }
 
+func TestZoneOverridePreservesLegacyEncodingAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		operationID    semreg.DefinitionID
+		register       uint16
+		unit           semreg.DefinitionID
+		value, outside string
+		exponent       int32
+		wire           float32
+	}{
+		{"ebusreg.operation.zone_quick_veto_temperature", 0x0008, "unit.kelvin", "29565", "30316", -2, 22.5},
+		{"ebusreg.operation.zone_quick_veto_duration", 0x0026, "unit.second", "12600", "1799", 0, 3.5},
+		{"ebusreg.operation.zone_holiday_setpoint", 0x0005, "unit.kelvin", "28515", "27814", -2, 12},
+	} {
+		t.Run(string(tc.operationID), func(t *testing.T) {
+			payload := float32Bytes(tc.wire)
+			bus := &scriptedBus{group: 3, register: tc.register, readValue: payload}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			dispatch.Request.Operation.ID = tc.operationID
+			dispatch.Request.Arguments[0] = semreg.TypedField{ID: tc.operationID, Value: quantityValue(tc.unit, tc.value, tc.exponent)}
+			completion, err := executor.Execute(context.Background(), dispatch)
+			frames := bus.snapshot()
+			if err != nil || completion.Outcome != operation.OutcomeApplied || len(frames) != 2 {
+				t.Fatalf("completion = %+v, frames = %d, error = %v", completion, len(frames), err)
+			}
+			assertLocalFrame(t, frames[0], 0x10, 0x08, 1, 3, 0x17, tc.register, payload)
+			assertLocalFrame(t, frames[1], 0x10, 0x08, 0, 3, 0x17, tc.register, nil)
+			bus.reset()
+			dispatch.Request.Arguments[0].Value = quantityValue(tc.unit, tc.outside, tc.exponent)
+			completion, err = executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+				t.Fatalf("outside legacy bounds: %+v, error %v", completion, err)
+			}
+		})
+	}
+}
+
 func TestMaintenanceDateUsesLegacyEncoding(t *testing.T) {
 	bus := &scriptedBus{group: 0, register: 0x002c, readValue: []byte{14, 3, 27}}
 	executor := NewScalar(bus, liveOwner)

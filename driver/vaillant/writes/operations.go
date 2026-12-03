@@ -170,7 +170,7 @@ func validateRow(row Row) error {
 
 func knownKind(kind string) bool {
 	switch kind {
-	case "kelvin_celsius", "system_switch", "room_control", "bool_byte", "native_float32", "native_uint16", "percent_uint16", "maintenance_date":
+	case "kelvin_celsius", "system_switch", "room_control", "bool_byte", "native_float32", "native_uint16", "percent_uint16", "maintenance_date", "zone_override_temperature", "zone_override_duration":
 		return true
 	default:
 		return false

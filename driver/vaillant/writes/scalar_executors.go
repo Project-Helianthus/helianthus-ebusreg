@@ -3,10 +3,12 @@ package writes
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"math/big"
 	"time"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/systemconfig"
@@ -137,10 +139,12 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 		return noContact()
 	}
 	start := time.Now()
-	delivery, response, _ := s.transport.SendOnce(ctx, write)
+	delivery, response, err := s.transport.SendOnce(ctx, write)
 	proof := dispatchDelivery(start, deliveryState(delivery))
+	var ack operation.AckState
 	complete := func(result semdriver.Completion) semdriver.Completion {
 		result.Dispatch = proof
+		result.Acknowledgement = writeAcknowledgement(proof, ack)
 		return result
 	}
 	switch proof.Delivery {
@@ -149,19 +153,27 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 	case operation.DeliveryUnknown:
 		return complete(semdriver.Completion{Outcome: operation.OutcomeIndeterminate})
 	}
+	if errors.Is(err, ebuserrors.ErrNACK) {
+		ack = operation.AckRejected
+	} else if err == nil {
+		ack = registerAcknowledgement(response)
+	}
+	if ack == operation.AckRejected {
+		return complete(semdriver.Completion{Outcome: operation.OutcomeNoEffect})
+	}
 	if ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
-		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
 	}
 	read, ok := localFrame(live, numbers, instance, false, nil)
 	if !ok {
-		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
 	}
 	readResponse, err := s.transport.Send(ctx, read)
 	if err != nil || readResponse == nil || ctx.Err() != nil || !sameRoute(row, dispatch, live, s.owner(), instance) {
-		return complete(afterWrite(response, operation.ReadbackInconclusive, false))
+		return complete(afterWrite(ack, operation.ReadbackInconclusive, false))
 	}
 	relation, decisive := compareRead(numbers, instance, payload, readResponse.Data)
-	completion := afterWrite(response, relation, decisive)
+	completion := afterWrite(ack, relation, decisive)
 	binding, _ := bindingOf(dispatch)
 	completion.Readback = &operation.Readback{
 		Relation:         relation,
@@ -173,13 +185,13 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 	return complete(completion)
 }
 
-func afterWrite(response *protocol.Frame, relation operation.ReadbackRelation, decisive bool) semdriver.Completion {
+func afterWrite(ack operation.AckState, relation operation.ReadbackRelation, decisive bool) semdriver.Completion {
 	switch {
 	case decisive && relation == operation.ReadbackConfirms:
 		return semdriver.Completion{Outcome: operation.OutcomeApplied}
 	case decisive && relation == operation.ReadbackContradicts:
 		return semdriver.Completion{Outcome: operation.OutcomeConflict}
-	case response != nil:
+	case ack == operation.AckAccepted:
 		return semdriver.Completion{Outcome: operation.OutcomeAcknowledgedUnverified}
 	default:
 		return semdriver.Completion{Outcome: operation.OutcomeIndeterminate}

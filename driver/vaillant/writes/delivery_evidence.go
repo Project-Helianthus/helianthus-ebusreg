@@ -46,3 +46,19 @@ func dispatchDelivery(start time.Time, state operation.DeliveryState) *operation
 		}},
 	}
 }
+
+func writeAcknowledgement(proof *operation.DispatchEvidence, state operation.AckState) *operation.Acknowledgement {
+	if state == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(string(proof.AttemptID) + ":" + string(state)))
+	return &operation.Acknowledgement{
+		State: state,
+		At:    proof.Completed.EvaluatedAt,
+		Evidence: []semreg.EvidenceRef{{
+			Owner: "helianthus.ebus.native", Kind: "evidence.native.acknowledgement",
+			Digest:   semreg.Digest("sha256:" + hex.EncodeToString(sum[:])),
+			Contract: semreg.ContractKernelV1, Access: semreg.EvidenceAccessPublic, Redaction: semreg.RedactionNone,
+		}},
+	}
+}

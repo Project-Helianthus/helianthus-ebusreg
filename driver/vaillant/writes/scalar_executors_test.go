@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -283,6 +284,43 @@ func TestNotAdmittedSendsNothing(t *testing.T) {
 			t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
 		}
 	})
+}
+
+func TestScalarAcknowledgementDistinguishesRejectionAndMissingStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response *protocol.Frame
+		sendErr  error
+		want     operation.Outcome
+		ack      operation.AckState
+		frames   int
+	}{
+		{"transport rejection", nil, ebuserrors.ErrNACK, operation.OutcomeNoEffect, operation.AckRejected, 1},
+		{"native rejection", &protocol.Frame{Data: []byte{1}}, nil, operation.OutcomeNoEffect, operation.AckRejected, 1},
+		{"invalid status", &protocol.Frame{}, nil, operation.OutcomeIndeterminate, "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptReply{respond: func(frame protocol.Frame) (bool, *protocol.Frame, error) {
+				if frame.Data[1] == 1 {
+					return true, tc.response, tc.sendErr
+				}
+				return true, nil, context.DeadlineExceeded
+			}}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			var state operation.AckState
+			if completion.Acknowledgement != nil {
+				state = completion.Acknowledgement.State
+			}
+			if err != nil || completion.Outcome != tc.want || state != tc.ack || len(bus.snapshot()) != tc.frames {
+				t.Fatalf("completion = %+v, ack %q, frames %d, error %v", completion, state, len(bus.snapshot()), err)
+			}
+			if err := completion.Validate(); err != nil {
+				t.Fatalf("invalid completion evidence: %v", err)
+			}
+		})
+	}
 }
 
 func TestUnknownScalarDeliveryDoesNotReadBack(t *testing.T) {

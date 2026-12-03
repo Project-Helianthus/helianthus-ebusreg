@@ -134,8 +134,8 @@ vaillant/writes/compound_executors.go BJ4RpiPXuVhlC1rFJsvtr+BW6MS6dhNhM5oVmFtrzE
 vaillant/writes/declared_writable.go htXH7zM0t/1YfCgqpVPYdmgstrpXrUYgo27GUgoWOFE
 vaillant/writes/delivery_evidence.go Jn4OIxXq1Zj3EfZHE4GulekFgWBzjvHEuGTw5VG711E
 vaillant/writes/limits.go 2SQNk7FnoM0XdFnjG/JUuBdGW5v8zPwa/ntlLZzGkk4 NewLimits
-vaillant/writes/operations.go /VJN/Lqxgw3EOd/mrb+fnwsdd8AaWP+g3sobmJ4F+zM ParseInventory Inventory Operation
-vaillant/writes/scalar_executors.go 5tQMwLUW9QfQctBL7XdWR4ZiCETCnARMphWZNNUfKzo NewScalar
+vaillant/writes/operations.go ZQVaNV39dLBIFxq6YEzASd7bJFlhaFFxcXO7J2i9ZoU ParseInventory Inventory Operation
+vaillant/writes/scalar_executors.go wCda7lV7ccm6+EzIW4QZgPb2vMsvm2eoCOef3XpAoQk NewScalar
 ebusreg.operation.adaptive_heating_curve_enabled
 ebusreg.operation.boiler_installer_menu
 ebusreg.operation.boiler_phone_number
@@ -174,5 +174,5 @@ thermal.operation.set_dhw_temperature
 thermal.operation.set_mode
 thermal.operation.set_temperature
 thermal.operation.set_zone_mode
-vaillant/writes/testdata/pre_port_writes.json lEKuQDQHrRyCosJg4heeQch3tz+2pEaBgnP64yPJBpc
+vaillant/writes/testdata/pre_port_writes.json 66ef6k0+zaMPUMKilKo8LCG8TCrl//Qd19YVlP8GyII
 `

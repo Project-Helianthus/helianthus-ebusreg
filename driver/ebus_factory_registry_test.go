@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -195,6 +196,54 @@ func testIndexedDeviceMethods(t *testing.T) {
 		if bound.methods[wrong] != nil {
 			t.Errorf("schedule is exposed on the second device: %+v", wrong)
 		}
+	}
+}
+
+func TestEbusFactoryNumericBoilerMethodsFollowDeviceRoute(t *testing.T) {
+	registry := &indexedRegistry{
+		instance: "test-bus", root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
+		methods: make(map[semdriver.MemberKey]semdriver.NativeMethod),
+	}
+	devices := &factoryDevices{registry: registry, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	var frames []protocol.Frame
+	device := owner.NativeDevice{
+		Resource: "boiler", Kind: "resource.heat_generator", Now: time.Now,
+		Registers: func() ([]native.RetainedRegister, error) { return nil, nil },
+		BoilerConfig: func(context.Context) (native.BoilerConfigAccess, error) {
+			return native.BoilerConfigAccess{Source: 0x31, Target: 0x08, Send: func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				frames = append(frames, frame)
+				if frame.Data[0] == 0x0e {
+					return &protocol.Frame{}, nil
+				}
+				return &protocol.Frame{Data: []byte{20}}, nil
+			}}, nil
+		},
+	}
+	if err := devices.register(device, nil); err != nil {
+		t.Fatal(err)
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: registry.instance,
+		Node: semdriver.NodeID(devices.nodes[device.Resource].ref.ID), Local: "heating_partial_load_power"}
+	method := registry.methods[key]
+	if method == nil {
+		t.Fatal("missing boiler write method")
+	}
+	result, err := method(context.Background(), []byte("20"))
+	if err != nil || string(result) != "20" || len(frames) != 2 {
+		t.Fatalf("boiler config = %q, %v, frames %v", result, err, frames)
+	}
+	for i, frame := range frames {
+		if frame.Source != 0x31 || frame.Target != 0x08 || frame.Primary != 0xb5 || frame.Secondary != 0x09 ||
+			binary.BigEndian.Uint16(frame.Data[1:3]) != 0x0704 || frame.Data[0] != []byte{0x0e, 0x0d}[i] {
+			t.Fatalf("frame %d = %+v", i, frame)
+		}
+	}
+	device.BoilerConfig = nil
+	if err := devices.register(device, nil); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := method(context.Background(), []byte("20")); err == nil || result != nil || len(frames) != 2 {
+		t.Fatalf("send after withdrawing route: %q, %v, frames %v", result, err, frames)
 	}
 }
 

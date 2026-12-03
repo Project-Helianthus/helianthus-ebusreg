@@ -40,6 +40,7 @@ type factoryDeviceNode struct {
 	snapshots int
 	decoders  int
 	schedules int
+	boilers   int
 }
 
 type factoryDeviceRoute struct {
@@ -49,6 +50,14 @@ type factoryDeviceRoute struct {
 
 func (n *factoryDeviceNode) registers() ([]native.RetainedRegister, error) {
 	return n.route.Load().device.Registers()
+}
+
+func (n *factoryDeviceNode) boilerConfig(ctx context.Context) (native.BoilerConfigAccess, error) {
+	resolve := n.route.Load().device.BoilerConfig
+	if resolve == nil {
+		return native.BoilerConfigAccess{}, errors.New("boiler config device route is no longer admitted")
+	}
+	return resolve(ctx)
 }
 
 func (n *factoryDeviceNode) now() time.Time {
@@ -114,6 +123,14 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 				return err
 			}
 			node.schedules++
+		}
+	}
+	if device.BoilerConfig != nil {
+		for _, register := range ebusFactoryBoilerRegistrations[node.boilers:] {
+			if err := register(d.registry, node.ref, scope, node.boilerConfig); err != nil {
+				return err
+			}
+			node.boilers++
 		}
 	}
 	return nil

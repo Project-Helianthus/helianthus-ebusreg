@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"context"
 	"errors"
 	"log"
 	"strings"
@@ -14,11 +15,12 @@ import (
 
 // NativeDevice identifies one acquired device and its retained native data.
 type NativeDevice struct {
-	Resource  semreg.ResourceID
-	Kind      semreg.DefinitionID
-	Registers func() ([]native.RetainedRegister, error)
-	Now       func() time.Time
-	schedule  *boundSchedule
+	Resource     semreg.ResourceID
+	Kind         semreg.DefinitionID
+	Registers    func() ([]native.RetainedRegister, error)
+	Now          func() time.Time
+	BoilerConfig func(context.Context) (native.BoilerConfigAccess, error)
+	schedule     *boundSchedule
 }
 
 // BindNativeDevices installs the callback for resolved Vaillant device routes.
@@ -59,6 +61,10 @@ func (p *vaillantSemanticPoller) registerNativeTarget(target byte, serial string
 	}
 	if controller {
 		device.schedule = &boundSchedule{poller: p, target: target, authority: authority}
+	} else if snap, found := p.reg.LookupEntrySnapshot(target); found &&
+		isBoilerDeviceSnapshotCandidate(snap) && witness == p.nativeDeviceWitness(target) {
+		binding := boundBoilerConfig{poller: p, target: target, authority: authority}
+		device.BoilerConfig = binding.resolve
 	}
 	if err := p.registerNativeDevice(device); err != nil {
 		log.Printf("native device registration failed address=0x%02x: %v", target, err)

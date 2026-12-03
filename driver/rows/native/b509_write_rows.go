@@ -64,6 +64,20 @@ func matchesBoilerPhoneReply(reply, expected []byte) bool {
 // The 0x4904 alias requires a resolved device contract before it can be exposed.
 func DeclareBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
+	return DeclareQualifiedBoilerConfigWrites(registry, node, scope, func(context.Context) (BoilerConfigAccess, error) {
+		return BoilerConfigAccess{Source: source, Target: target, Send: send}, nil
+	})
+}
+
+// BoilerConfigAccess is one resolved source and boiler target for a numeric setting exchange.
+type BoilerConfigAccess struct {
+	Source, Target byte
+	Send           func(context.Context, protocol.Frame) (*protocol.Frame, error)
+}
+
+// DeclareQualifiedBoilerConfigWrites resolves the qualified target for each invocation.
+func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
+	resolve func(context.Context) (BoilerConfigAccess, error)) error {
 	for _, row := range []boilerConfigWriteRow{
 		{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
 		{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
@@ -73,7 +87,11 @@ func DeclareBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver
 		if err := registry.Method(node, semdriver.MethodSpec{
 			Local: semdriver.MemberID(row.name), Schema: "ebusreg.boiler_config_write", Scope: scope,
 		}, func(ctx context.Context, input []byte) ([]byte, error) {
-			return row.invoke(ctx, input, source, target, send)
+			access, err := resolve(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return row.invoke(ctx, input, access.Source, access.Target, access.Send)
 		}); err != nil {
 			return err
 		}
@@ -137,9 +155,16 @@ func (row boilerConfigWriteRow) invoke(ctx context.Context, input []byte, source
 	}
 	reply, err = transfer(0x0d, addr, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified: %w", row.name, err)
 	}
-	if reply == nil || !bytes.Equal(boilerRegisterReply(reply.Data, addr, row.width), wire) {
+	if reply == nil {
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified", row.name)
+	}
+	readback := boilerRegisterReply(reply.Data, addr, row.width)
+	if readback == nil {
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified", row.name)
+	}
+	if !bytes.Equal(readback, wire) {
 		return nil, fmt.Errorf("%s: readback mismatch", row.name)
 	}
 	return json.Marshal(normalized)

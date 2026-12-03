@@ -26,7 +26,7 @@ var factorySourceDirs = []string{
 }
 
 type factoryRegistrations struct {
-	views, decoders, snapshots, schedules []string
+	views, decoders, snapshots, schedules, boilers []string
 }
 
 func TestEbusFactoryIndexSealed(t *testing.T) {
@@ -149,6 +149,8 @@ func (r *factoryRegistrations) add(pkg string, decl *ast.FuncDecl) {
 		r.schedules = append(r.schedules, qualified)
 	case pkg == "native" && decl.Name.Name == "DeclareScopedRetainedRegisters":
 		r.snapshots = append(r.snapshots, qualified)
+	case pkg == "native" && decl.Name.Name == "DeclareQualifiedBoilerConfigWrites":
+		r.boilers = append(r.boilers, qualified)
 	case pkg == "native" && strings.HasPrefix(decl.Name.Name, "Declare") && isDeviceDecoder(decl):
 		r.decoders = append(r.decoders, qualified)
 	}
@@ -173,6 +175,7 @@ func formatFactoryIndex(t *testing.T, index string, registrations factoryRegistr
 	source := fmt.Sprintf(`package driver
 
 import (
+	"context"
 	"time"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -197,8 +200,12 @@ var ebusFactoryScheduleRegistrations = [...]func(semdriver.NativeRegistry, semdr
 	%s
 }
 
+var ebusFactoryBoilerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, func(context.Context) (native.BoilerConfigAccess, error)) error{
+	%s
+}
+
 const ebusFactorySourceIndex = %s
-`, strings.Join(registrations.views, ""), strings.Join(registrations.decoders, ""), strings.Join(registrations.snapshots, ""), strings.Join(registrations.schedules, ""), "`"+index+"`")
+`, strings.Join(registrations.views, ""), strings.Join(registrations.decoders, ""), strings.Join(registrations.snapshots, ""), strings.Join(registrations.schedules, ""), strings.Join(registrations.boilers, ""), "`"+index+"`")
 	formatted, err := format.Source([]byte(source))
 	if err != nil {
 		t.Fatal(err)

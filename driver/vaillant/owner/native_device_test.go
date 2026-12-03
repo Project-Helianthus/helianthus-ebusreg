@@ -52,6 +52,45 @@ func TestVaillantNativeRegistrationReportsRefusedDevice(t *testing.T) {
 	}
 }
 
+func TestVaillantBoilerConfigRequiresCurrentBoilerWitness(t *testing.T) {
+	const target = 0x08
+	boiler := registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "test-boiler"}
+	raw := &acquisitionTransport{done: make(chan struct{})}
+	t.Cleanup(func() { _ = raw.Close() })
+	p := &vaillantSemanticPoller{
+		reg: newTestRegistry(boiler), boilerAddress: target, source: 0x31,
+		installationCtx: context.Background(), bus: protocol.NewBus(raw, protocol.BusConfig{}, 1),
+	}
+	var device NativeDevice
+	p.registerNativeDevice = func(current NativeDevice) error { device = current; return nil }
+	draft := p.thermalDraftLocked()
+	p.registerNativeDevices(draft, p.thermalStatement(draft))
+	if device.BoilerConfig == nil {
+		t.Fatal("current boiler has no config route")
+	}
+	access, err := device.BoilerConfig(context.Background())
+	if err != nil || access.Source != 0x31 || access.Target != target {
+		t.Fatalf("boiler config route = %+v, %v", access, err)
+	}
+	p.SetSourceAndCompanion(0x33, 0)
+	stale := protocol.Frame{Source: 0x31, Target: target, Primary: 0xb5, Secondary: 9, Data: []byte{0x0e, 0x07, 0x04, 20}}
+	if _, err := access.Send(context.Background(), stale); !errors.Is(err, errBoilerConfigRoute) {
+		t.Fatalf("stale config route refused with %v", err)
+	}
+	boiler.SerialNumber = "replacement"
+	p.reg = newTestRegistry(boiler)
+	if _, err := device.BoilerConfig(context.Background()); !errors.Is(err, errBoilerConfigRoute) {
+		t.Fatalf("replacement owner refused with %v", err)
+	}
+	boiler.DeviceID = "EHP00"
+	p.reg = newTestRegistry(boiler)
+	draft = p.thermalDraftLocked()
+	p.registerNativeDevices(draft, p.thermalStatement(draft))
+	if device.BoilerConfig != nil {
+		t.Fatal("heat pump unexpectedly received a boiler config route")
+	}
+}
+
 func TestVaillantRetainedDeviceUsesQualifiedSweepReply(t *testing.T) {
 	read := native.HeatPumpStatusRead()
 	target := byte(8)

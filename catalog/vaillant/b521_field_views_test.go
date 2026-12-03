@@ -291,15 +291,19 @@ func b521FieldViewInputWithoutArguments(b521FieldViewT *b521FieldViewTesting.T) 
 }
 
 func TestAb13Aq13SignedDomain(b521FieldViewT *b521FieldViewTesting.T) {
+	input := b521FieldViewInput(b521FieldViewT, "positive")
+	temperature0, temperature1 := [2]int{}, [2]int{}
+	// Other cases exercise mixed replies. This one varies both temperature fields exhaustively.
+	input["fields"] = map[string]*[2]int{"temperature0": &temperature0, "temperature1": &temperature1}
 	for b521FieldViewCarrier := 0; b521FieldViewCarrier < 65536; b521FieldViewCarrier++ {
-		b521FieldViewInput := b521FieldViewInput(b521FieldViewT, "positive")
-		b521FieldViewInput["fields"].(map[string]any)["temperature0"] = []any{b521FieldViewCarrier % 256, b521FieldViewCarrier / 256}
-		b521FieldViewInput["fields"].(map[string]any)["temperature1"] = []any{255 - b521FieldViewCarrier%256, 255 - b521FieldViewCarrier/256}
+		low, high := b521FieldViewCarrier%256, b521FieldViewCarrier/256
+		temperature0 = [2]int{low, high}
+		temperature1 = [2]int{255 - low, 255 - high}
 		b521FieldViewExpected := float64(b521FieldViewCarrier) / 16
 		if b521FieldViewCarrier >= 32768 {
 			b521FieldViewExpected -= 4096
 		}
-		b521FieldViewAllResults := b521FieldViewResults(b521FieldViewEvaluate(b521FieldViewT, b521FieldViewInput))
+		b521FieldViewAllResults := b521FieldViewResults(b521FieldViewEvaluate(b521FieldViewT, input))
 		b521FieldViewResult := b521FieldViewAllResults["temperature0"].(map[string]any)
 		b521FieldViewComplementExpected := float64(65535-b521FieldViewCarrier) / 16
 		if b521FieldViewCarrier < 32768 {

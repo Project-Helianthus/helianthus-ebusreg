@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run each catalog/vaillant test alone under the race detector.
 # A test that does not finish within 90 seconds is named and the script
-# exits non-zero. The 20 minute suite timeout is not changed. No test is
-# skipped and -short is not passed.
+# exits non-zero. The full suite uses its own timeout. This command runs
+# every listed test without -short.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

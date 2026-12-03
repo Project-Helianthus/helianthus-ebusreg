@@ -459,6 +459,8 @@ func TestBusEventRouter_InvokeUsesRefreshPolicyWindows(t *testing.T) {
 		StateRefreshInterval:  30 * time.Millisecond,
 		ConfigRefreshInterval: 90 * time.Millisecond,
 	})
+	now := time.Unix(1, 0)
+	eventRouter.now = func() time.Time { return now }
 
 	_, err := eventRouter.Invoke(context.Background(), plane, "read_state", map[string]any{"addr": 0x10})
 	if err != nil {
@@ -472,7 +474,7 @@ func TestBusEventRouter_InvokeUsesRefreshPolicyWindows(t *testing.T) {
 		t.Fatalf("state warm cache calls = %d; want 1", got)
 	}
 
-	time.Sleep(35 * time.Millisecond)
+	now = now.Add(35 * time.Millisecond)
 	_, err = eventRouter.Invoke(context.Background(), plane, "read_state", map[string]any{"addr": 0x10})
 	if err != nil {
 		t.Fatalf("Invoke state #3 error = %v", err)
@@ -485,7 +487,7 @@ func TestBusEventRouter_InvokeUsesRefreshPolicyWindows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Invoke config #1 error = %v", err)
 	}
-	time.Sleep(35 * time.Millisecond)
+	now = now.Add(35 * time.Millisecond)
 	_, err = eventRouter.Invoke(context.Background(), plane, "read_config", map[string]any{"addr": 0x11})
 	if err != nil {
 		t.Fatalf("Invoke config #2 error = %v", err)
@@ -493,7 +495,7 @@ func TestBusEventRouter_InvokeUsesRefreshPolicyWindows(t *testing.T) {
 	if got := bus.Calls(); got != 3 {
 		t.Fatalf("config still cached calls = %d; want 3", got)
 	}
-	time.Sleep(65 * time.Millisecond)
+	now = now.Add(65 * time.Millisecond)
 	_, err = eventRouter.Invoke(context.Background(), plane, "read_config", map[string]any{"addr": 0x11})
 	if err != nil {
 		t.Fatalf("Invoke config #3 error = %v", err)
@@ -529,13 +531,15 @@ func TestBusEventRouter_InvokeRefreshClassParamOverridesMethodHeuristic(t *testi
 		StateRefreshInterval:  25 * time.Millisecond,
 		ConfigRefreshInterval: 80 * time.Millisecond,
 	})
+	now := time.Unix(1, 0)
+	eventRouter.now = func() time.Time { return now }
 
 	params := map[string]any{"addr": 0x12, "cache_class": "config"}
 	_, err := eventRouter.Invoke(context.Background(), plane, "read_state", params)
 	if err != nil {
 		t.Fatalf("Invoke #1 error = %v", err)
 	}
-	time.Sleep(30 * time.Millisecond)
+	now = now.Add(30 * time.Millisecond)
 	_, err = eventRouter.Invoke(context.Background(), plane, "read_state", params)
 	if err != nil {
 		t.Fatalf("Invoke #2 error = %v", err)

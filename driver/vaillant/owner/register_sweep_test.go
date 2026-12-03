@@ -108,7 +108,11 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 				}
 			}
 			schedule.Start(ctx)
-			scheduleWait(t, done)
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("full register sweep did not complete")
+			}
 
 			if got := strings.Join(order, ","); got != "foreground read,first idle read,queued foreground,resumed idle read" {
 				t.Fatalf("task order = %q", got)

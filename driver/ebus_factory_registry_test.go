@@ -168,6 +168,12 @@ func testIndexedDeviceMethods(t *testing.T) {
 		t.Fatalf("registered %d device methods, want 8", len(bound.methods))
 	}
 	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes["device-a"].ref.ID)}
+	key.Local = "decode_vaillant_catalogue"
+	decoded, err := bound.methods[key](context.Background(), []byte(`{"primary":181,"secondary":85,"operation":164,"logical":"AAECAwQFBgcI"}`))
+	if err != nil || !strings.Contains(string(decoded), `"count_24_hour":8`) ||
+		!strings.Contains(string(decoded), `"raw":"AAECAwQFBgcI"`) {
+		t.Fatalf("registered B555 reply decoder = %s, %v", decoded, err)
+	}
 	for _, tc := range []struct {
 		local semdriver.MemberID
 		input string

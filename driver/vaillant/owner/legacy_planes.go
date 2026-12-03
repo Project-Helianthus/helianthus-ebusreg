@@ -32,8 +32,6 @@ type legacyAdmission struct {
 	AnswersHeating   bool
 	AnswersHotWater  bool
 	StandaloneSolar  bool
-	HardwareVersion  string
-	Manufacturer     string
 	Target           byte
 }
 
@@ -42,17 +40,25 @@ type legacyBuilder interface {
 }
 
 func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, admission legacyAdmission, energyParams map[string]any) (record output.LegacyPlaneRecord, err error) {
-	defer func() {
-		retainLegacyPlanes(poller, record)
-	}()
 	record = output.LegacyPlaneRecord{
 		ExtendedRegister: admission.ExtendedRegister,
 		Catalogues:       legacyCataloguesLoaded(),
 		Ambiguity:        legacyAmbiguity,
 	}
-	info := registry.DeviceInfo{Manufacturer: admission.Manufacturer, HardwareVersion: admission.HardwareVersion}
+	if poller == nil || poller.reg == nil {
+		return record, nil
+	}
+	device, found := poller.reg.LookupEntrySnapshot(admission.Target)
+	if !found || device.DeviceID == "" {
+		return record, nil
+	}
+	defer func() {
+		retainLegacyPlanes(poller, record)
+	}()
+	target := snapshotTargetAddressForRouting(device)
+	info := registry.DeviceInfo{Manufacturer: device.Manufacturer, HardwareVersion: device.HardwareVersion}
 	if !admission.ExtendedRegister && admission.AnswersHeating {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, heating.NewProvider().CreatePlanes(info), admission, energyParams)
+		plane, operations, readErr := readLegacyProvider(ctx, poller, heating.NewProvider().CreatePlanes(info), target, info.HardwareVersion, energyParams)
 		record.Planes = append(record.Planes, plane)
 		record.Operations = append(record.Operations, operations...)
 		if readErr != nil {
@@ -60,7 +66,7 @@ func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, admis
 		}
 	}
 	if !admission.ExtendedRegister && admission.AnswersHotWater {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, dhw.NewProvider().CreatePlanes(info), admission, energyParams)
+		plane, operations, readErr := readLegacyProvider(ctx, poller, dhw.NewProvider().CreatePlanes(info), target, info.HardwareVersion, energyParams)
 		record.Planes = append(record.Planes, plane)
 		record.Operations = append(record.Operations, operations...)
 		if readErr != nil {
@@ -68,7 +74,7 @@ func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, admis
 		}
 	}
 	if admission.StandaloneSolar {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, solar.NewProvider().CreatePlanes(info), admission, nil)
+		plane, operations, readErr := readLegacyProvider(ctx, poller, solar.NewProvider().CreatePlanes(info), target, info.HardwareVersion, nil)
 		record.Planes = append(record.Planes, plane)
 		record.Operations = append(record.Operations, operations...)
 		if readErr != nil {
@@ -78,7 +84,7 @@ func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, admis
 	return record, nil
 }
 
-func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, planes []registry.Plane, admission legacyAdmission, energyParams map[string]any) (output.LegacyPlane, []output.LegacyOperation, error) {
+func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, planes []registry.Plane, target byte, hardware string, energyParams map[string]any) (output.LegacyPlane, []output.LegacyOperation, error) {
 	plane := output.LegacyPlane{}
 	var operations []output.LegacyOperation
 	if len(planes) == 0 {
@@ -95,7 +101,7 @@ func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, pla
 			})
 			continue
 		}
-		read, err := readLegacyMethod(ctx, poller, method, admission, energyParams)
+		read, err := readLegacyMethod(ctx, poller, method, target, hardware, energyParams)
 		plane.Reads = append(plane.Reads, read)
 		if err != nil {
 			return plane, operations, err
@@ -104,7 +110,7 @@ func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, pla
 	return plane, operations, nil
 }
 
-func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, method registry.Method, admission legacyAdmission, energyParams map[string]any) (output.LegacyRead, error) {
+func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, method registry.Method, target byte, hardware string, energyParams map[string]any) (output.LegacyRead, error) {
 	read := output.LegacyRead{Method: method.Name()}
 	builder, ok := method.Template().(legacyBuilder)
 	if !ok {
@@ -134,7 +140,7 @@ func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, metho
 	response, err := poller.sendSemanticFrame(ctx, protocol.Frame{
 		FrameType: protocol.FrameTypeInitiatorTarget,
 		Source:    source,
-		Target:    admission.Target,
+		Target:    target,
 		Primary:   method.Template().Primary(),
 		Secondary: method.Template().Secondary(),
 		Data:      payload,
@@ -146,7 +152,7 @@ func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, metho
 	if response != nil {
 		read.Raw = append([]byte(nil), response.Data...)
 	}
-	fields, decErr := decodeLegacyFields(method, admission.Target, admission.HardwareVersion, read.Raw)
+	fields, decErr := decodeLegacyFields(method, target, hardware, read.Raw)
 	read.Fields = fields
 	if decErr != nil {
 		read.Unresolved = legacyUnresolvedBody

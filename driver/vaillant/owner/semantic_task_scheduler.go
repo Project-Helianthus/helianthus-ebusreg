@@ -41,6 +41,7 @@ type semanticTaskScheduler struct {
 	now          func() time.Time
 
 	stopped bool
+	idle    func(context.Context)
 }
 
 type semanticTask struct {
@@ -150,10 +151,18 @@ func (s *semanticTaskScheduler) nextTask(ctx context.Context) *semanticTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var ranIdle bool
 	for len(s.queue) == 0 && !s.stopped {
 		if ctx.Err() != nil {
 			s.stopped = true
 			return nil
+		}
+		if run := s.idle; run != nil && !ranIdle {
+			ranIdle = true
+			s.mu.Unlock()
+			run(ctx)
+			s.mu.Lock()
+			continue
 		}
 		s.cond.Wait()
 	}
@@ -172,6 +181,22 @@ func (s *semanticTaskScheduler) nextTask(ctx context.Context) *semanticTask {
 		s.runningKeys[task.key] = true
 	}
 	return task
+}
+
+func (s *semanticTaskScheduler) setIdle(run func(context.Context)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idle = run
+	s.cond.Signal()
+}
+
+func (s *semanticTaskScheduler) idleAvailable(ctx context.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped && ctx.Err() == nil && len(s.queue) == 0
 }
 
 func (s *semanticTaskScheduler) taskDone(task *semanticTask) {

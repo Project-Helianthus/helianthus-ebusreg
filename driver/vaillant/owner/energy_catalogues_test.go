@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
 func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
@@ -619,4 +621,153 @@ func cloneCandidateKey(key catalogvaillant.B507EnergyCandidateKey) catalogvailla
 		key.B507EnergyCandidateCommandRole = &value
 	}
 	return key
+}
+
+func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
+	bus := &energyCatalogueBus{}
+	poller, provider := prepareEnergyPoller(bus)
+	poller.reg = registry.NewDeviceRegistry(nil)
+	poller.reg.Register(registry.DeviceInfo{Address: poller.controller, Manufacturer: "Vaillant", DeviceID: "controller-700"})
+	passive := newVaillantSemanticAcquisition(
+		observeFirstStateShadowRuntimeConfig(engine.ObserveFirstExternalWritePolicyRecordOnly), Substrate{}, nil,
+	)
+	poller.shadow = passive.shadow
+
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	baselinePoller, baselineProvider := prepareEnergyPoller(&energyCatalogueBus{})
+	baseline, err := fillEnergyCatalogues(baselinePoller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, reply := range []struct {
+		register uint16
+		data     []byte
+	}{
+		{0x003d, []byte{42, 0, 0, 0}},
+		{0x003e, []byte{7}},
+	} {
+		key := engine.NewB524WatchKey(poller.controller, 2, 0, 0, reply.register)
+		passive.handleAdjudicatedPassiveEvent(engine.AdjudicatedPassiveEvent{
+			Event: engine.PassiveClassifiedEvent{
+				HasRequest: true, HasResponse: true,
+				Request: protocol.Frame{
+					Target: poller.controller, Primary: 0xb5, Secondary: 0x24,
+					Data: buildB524ReadSelector(2, 0, 0, reply.register),
+				},
+				Response: protocol.Frame{
+					Data: append([]byte{2, 0, 0, byte(reply.register), 0}, reply.data...),
+				},
+			},
+			Fingerprint: engine.PassiveTransactionFingerprint{
+				SharedWatchKey: key, ObservedAt: now, ResponseClass: engine.DedupResponseValueBearing,
+				FamilyPolicy: engine.ObserveFirstFamilyPolicy{
+					RequestIntent:     engine.ObserveFirstRequestIntentRead,
+					ResponseClass:     engine.DedupResponseValueBearing,
+					DirectApplyPolicy: engine.ObserveFirstDirectApplyPolicyStateDefault,
+				},
+			},
+			Disposition: engine.DedupDispositionUnmatchedThirdParty,
+		})
+		if got := poller.shadow.Lookup(key, -1); !got.Eligible || !bytes.Equal(got.Entry.Value, reply.data) {
+			t.Fatalf("retained %#04x = %+v", reply.register, got)
+		}
+	}
+
+	view, err := fillEnergyCatalogues(poller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnergyReads(t, bus.reads)
+	assertEnergyProjection(t, provider.EnergyTotals())
+	for _, pair := range [][2]*output.EnergyTotals{{&view, &baseline}, {provider.EnergyTotals(), baselineProvider.EnergyTotals()}} {
+		totals, baseline := pair[0], pair[1]
+		if !reflect.DeepEqual(totals.RegisterDirections, baseline.RegisterDirections) ||
+			!reflect.DeepEqual(totals.Gas, baseline.Gas) ||
+			!reflect.DeepEqual(totals.Electric, baseline.Electric) ||
+			!reflect.DeepEqual(totals.Solar, baseline.Solar) {
+			t.Fatalf("retained yields changed the existing energy projection: %+v", totals)
+		}
+		solar := catalogueDirectionNamed(totals.CatalogueDirections, "solar_yield_total")
+		if solar.ValueKWh == nil || *solar.ValueKWh != 42 || solar.Period != "all" || solar.Source != "solar" ||
+			solar.Usage != "yield" || solar.Freshness == "" || solar.ObservedAt != now.UTC().Format(time.RFC3339Nano) ||
+			!bytes.Equal(solar.Raw, []byte{42, 0, 0, 0}) {
+			t.Fatalf("retained solar yield = %+v", solar)
+		}
+		environment := catalogueDirectionNamed(totals.CatalogueDirections, "environmental_yield_total")
+		if environment.ValueKWh != nil || !bytes.Equal(environment.Raw, []byte{7}) {
+			t.Fatalf("retained environmental yield = %+v", environment)
+		}
+	}
+}
+
+func catalogueDirectionNamed(directions []output.EnergyDirection, name string) output.EnergyDirection {
+	for _, item := range directions {
+		if item.Name == name {
+			return item
+		}
+	}
+	return output.EnergyDirection{}
+}
+
+func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
+	bus := &energyCatalogueBus{}
+	p, _ := prepareEnergyPoller(bus)
+	p.reg = newTestRegistry(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "BASV2"})
+	p.controller, p.source = 0x15, 0x31
+	now := time.Date(2024, time.March, 15, 8, 0, 0, 0, time.UTC)
+	p.nowFn = func() time.Time { return now }
+	b524 := p.sendFrameFn
+	seen := make(map[[3]byte]bool)
+	p.sendFrameFn = func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if frame.Secondary == 0x24 {
+			return b524(ctx, frame)
+		}
+		data := frame.Data
+		if frame.Primary != 0xb5 || frame.Secondary != 0x16 || frame.Target != 0x15 || frame.Source != 0x31 ||
+			len(data) != 8 || data[0] != 0x10 || data[1] > 3 || data[2] != 0xff || data[3] != 0xff ||
+			data[4] != 1 && data[4] != 3 && data[4] != 4 || data[5] != 3 && data[5] != 4 {
+			t.Fatalf("statistics request = %+v", frame)
+		}
+		want := [4]uint16{0, 0x306f, 0x3060, 0x3000}
+		if date := binary.LittleEndian.Uint16(data[6:]); date != want[data[1]] {
+			t.Fatalf("period %d date word = %04x, want %04x", data[1], date, want[data[1]])
+		}
+		key := [3]byte{data[1], data[4], data[5]}
+		if seen[key] {
+			t.Fatalf("duplicate statistics request %x", data)
+		}
+		seen[key] = true
+		reply := []byte{data[1], 0, 0, data[4], data[5], data[6], data[7], 0, 0x50, 0xc3, 0x47, 0xaa}
+		if key == [3]byte{2, 4, 4} {
+			reply[4] = 3 // The selector belongs to another usage.
+		}
+		return &protocol.Frame{Data: reply}, nil
+	}
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	totals, err := refreshEnergyCatalogues(p, context.Background(), session)
+	if err != nil || len(seen) != 24 {
+		t.Fatalf("statistics directions = %d, want 24; error %v", len(seen), err)
+	}
+	var matched, mismatch bool
+	for _, entry := range totals.CatalogueDirections {
+		if entry.Family != "B516" || entry.Period != "month" || entry.Source != "gas" {
+			continue
+		}
+		switch entry.Usage {
+		case "climate":
+			matched = entry.ValueKWh != nil && *entry.ValueKWh == 100 && entry.Freshness != "" &&
+				entry.ScopeYear == 2024 && entry.ScopeMonth == 3 && entry.ObservedAt == now.Format(time.RFC3339Nano) &&
+				len(entry.Raw) == 12 && entry.Raw[11] == 0xaa
+		case "hot_water":
+			mismatch = entry.ValueKWh == nil && len(entry.Raw) == 12 && entry.Label != ""
+		}
+	}
+	if !matched || !mismatch {
+		t.Fatalf("statistics accepted=%t, mismatched selector retained raw=%t", matched, mismatch)
+	}
+	entries := p.registerSweep.snapshot(0x15)
+	if len(entries) != 24 {
+		t.Fatalf("retained statistics reads = %d, want 24", len(entries))
+	}
 }

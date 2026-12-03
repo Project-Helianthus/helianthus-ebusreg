@@ -361,7 +361,11 @@ func TestVaillantOwnerSemanticPollScheduleBinding(t *testing.T) {
 	if len(s.initial) != 2 || s.initial[0].key != "refresh_discovery" || s.initial[0].priority != 2 || s.initial[1].key != "refresh_schedules" || s.initial[1].priority != 0 {
 		t.Fatal("initial tasks changed")
 	}
-	expected := scheduleExpectedTasks()
+	expected := append(scheduleExpectedTasks(),
+		semanticPollTask{key: "refresh_native_heat_pump_load", interval: 5 * time.Second, priority: semanticTaskPriorityLow},
+		semanticPollTask{key: "refresh_native_heat_pump_status", interval: 60 * time.Second, priority: semanticTaskPriorityLow},
+		semanticPollTask{key: "refresh_native_heat_pump_hydraulics", interval: 19 * time.Second, priority: semanticTaskPriorityLow},
+	)
 	if len(s.recurring) != len(expected) {
 		t.Fatalf("recurring tasks %d", len(s.recurring))
 	}

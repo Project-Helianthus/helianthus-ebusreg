@@ -10,14 +10,37 @@ import (
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
+
+func TestVaillantLegacyPlanesRequiresDiscoveredTarget(t *testing.T) {
+	var frames []protocol.Frame
+	poller := legacyPoller(&frames)
+	fixture := legacyBaseAdmission()
+	poller.reg = newTestRegistry(fixture.device())
+	known, err := fillLegacyPlanes(context.Background(), poller, fixture.legacyAdmission, nil)
+	if err != nil || len(frames) != 4 {
+		t.Fatalf("identified legacy target sent %d frames, err=%v", len(frames), err)
+	}
+	frames = nil
+	fixture.Target = 0x15
+	record, err := fillLegacyPlanes(context.Background(), poller, fixture.legacyAdmission, nil)
+	if err != nil || len(frames) != 0 || len(record.Planes) != 0 {
+		t.Fatalf("undiscovered legacy target produced planes %+v and frames %+v, err=%v", record.Planes, frames, err)
+	}
+	if retained := retainedLegacyPlanes(poller); retained == nil || !reflect.DeepEqual(*retained, known) {
+		t.Fatalf("undiscovered target replaced the retained view: %+v", retained)
+	}
+}
 
 func TestVaillantLegacyPlanesHeating(t *testing.T) {
 	var frames []protocol.Frame
 	poller := legacyPoller(&frames)
+	admission := legacyBaseAdmission()
+	poller.reg = newTestRegistry(admission.device())
 	marker := map[byte]*vaillantZoneSnapshot{0x08: &vaillantZoneSnapshot{}}
 	poller.zones = marker
-	record, err := fillLegacyPlanes(context.Background(), poller, legacyBaseAdmission(), nil)
+	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +116,8 @@ func TestVaillantLegacyPlanesAdmission(t *testing.T) {
 	solarOnly.AnswersHeating = false
 	solarOnly.AnswersHotWater = false
 	solarOnly.StandaloneSolar = true
+	solarOnly.Target = 0xec
+	solarOnly.deviceID = "SOL00"
 	frames, record, err = legacyFill(solarOnly, map[string]any{"period": 1, "source": 2, "usage": 3})
 	if err != nil || len(frames) != 0 || len(record.Planes) != 1 || record.Planes[0].Name != "solar" || len(record.Planes[0].Reads) != 3 {
 		t.Fatal("StandaloneSolar mutation published no solar view; dropping StandaloneSolar would leave the station empty")
@@ -249,7 +274,9 @@ func TestVaillantLegacyPlanesIdentity(t *testing.T) {
 func TestVaillantLegacyPlanesSurfaces(t *testing.T) {
 	var frames []protocol.Frame
 	poller := legacyPoller(&frames)
-	record, err := fillLegacyPlanes(context.Background(), poller, legacyBaseAdmission(), nil)
+	admission := legacyBaseAdmission()
+	poller.reg = newTestRegistry(admission.device())
+	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,19 +294,32 @@ func TestVaillantLegacyPlanesSurfaces(t *testing.T) {
 	}
 }
 
-func legacyBaseAdmission() legacyAdmission {
-	return legacyAdmission{
-		AnswersHeating:  true,
-		AnswersHotWater: true,
+type legacyAdmissionFixture struct {
+	legacyAdmission
+	HardwareVersion string
+	Manufacturer    string
+	deviceID        string
+}
+
+func legacyBaseAdmission() legacyAdmissionFixture {
+	return legacyAdmissionFixture{
+		legacyAdmission: legacyAdmission{AnswersHeating: true, AnswersHotWater: true, Target: 0x08},
 		HardwareVersion: "7602",
 		Manufacturer:    "Vaillant",
-		Target:          0x08,
+		deviceID:        "BAI00",
 	}
 }
 
-func legacyFill(admission legacyAdmission, energyParams map[string]any) ([]protocol.Frame, output.LegacyPlaneRecord, error) {
+func (fixture legacyAdmissionFixture) device() registry.DeviceInfo {
+	return registry.DeviceInfo{Address: fixture.Target, Manufacturer: fixture.Manufacturer,
+		DeviceID: fixture.deviceID, HardwareVersion: fixture.HardwareVersion}
+}
+
+func legacyFill(admission legacyAdmissionFixture, energyParams map[string]any) ([]protocol.Frame, output.LegacyPlaneRecord, error) {
 	var frames []protocol.Frame
-	record, err := fillLegacyPlanes(context.Background(), legacyPoller(&frames), admission, energyParams)
+	poller := legacyPoller(&frames)
+	poller.reg = newTestRegistry(admission.device())
+	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, energyParams)
 	return frames, record, err
 }
 

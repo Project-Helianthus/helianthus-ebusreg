@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add Vaillant controller and heat-source native register rows and refresh
+  documented selectors in the owner's idle polling slots. Retain the
+  selector, receive time, raw reply, decoded native and SI values where
+  defined, and decode errors. Add native catalogue views and operations for
+  documented service layouts and native profiles for Wolf, Weishaupt,
+  Kromschroeder and Brink. Refs #540.
+
 - `vaillant/nativepoints` models every named controller register of the
   published B524 register map. The name annotations gain the local
   parameter group (opcode 0x02, group 0x0A) and the opcode 0x06 device

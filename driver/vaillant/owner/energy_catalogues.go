@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"slices"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
@@ -18,9 +21,9 @@ type energyCatalogueHold struct {
 }
 
 var (
-	loadEnergyDirectionCatalogue = catalogueEnergyDirections
+	loadEnergyDirectionCatalogue = native.EnergyDirections
 	loadEnergyResidualCatalogue  = catalogueEnergyResiduals
-	loadEnergyCandidateCatalogue = catalogueEnergyCandidates
+	loadEnergyCandidateCatalogue = native.EnergyCandidates
 )
 
 type energyInstallationSessionKey struct{}
@@ -64,6 +67,9 @@ func refreshEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, ses
 func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, session semdriver.Session) (output.EnergyTotals, error) {
 	if p.catalogueStateReleased() {
 		return output.EnergyTotals{}, errCatalogueStateReleased
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	catalogue, residuals, candidates, err := loadEnergyCatalogueRows(p)
 	if err != nil {
@@ -132,7 +138,12 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		}
 	}
 	totals.SetRegisterDirections(directions)
-	totals.SetCatalogueDirections(catalogue)
+	var statistics []output.EnergyDirection
+	for _, sample := range p.readEnergyStatistics(ctx, session, acquisition, reference) {
+		entry := sample.read.Retain(sample.raw, sample.at)
+		statistics = append(statistics, native.EnergyStatisticsDirection(entry, string(sample.freshness)))
+	}
+	totals.SetCatalogueDirections(slices.Concat(catalogue, retainedEnergyDirections(p), statistics))
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
 	if !p.catalogueState().storeEnergy(totals) {
@@ -142,6 +153,39 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		ledger.publishEnergyTotals()
 	}
 	return totals, nil
+}
+
+func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirection {
+	p.mu.Lock()
+	target := p.controller
+	p.mu.Unlock()
+	if target == 0 || p.reg == nil {
+		return nil
+	}
+	var directions []output.EnergyDirection
+	device, ok := p.reg.LookupEntrySnapshot(target)
+	if !ok {
+		return nil
+	}
+	family := controllerCodebookFamily(device)
+	for _, read := range native.EnergySweepReads(family) {
+		key := read.Selector
+		sample, ok := p.registerSweep.sample(sweepKey{target, key})
+		if p.shadow != nil {
+			watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
+			retained := p.shadow.Lookup(watch, -1)
+			if retained.Eligible && (!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
+				entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
+				directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
+				continue
+			}
+		}
+		if ok {
+			entry := read.Retain(sample.raw, sample.at)
+			directions = append(directions, native.EnergySweepDirection(entry, string(sample.freshness)))
+		}
+	}
+	return directions
 }
 
 func loadEnergyCatalogueRows(p *vaillantSemanticPoller) ([]output.EnergyDirection, []output.EnergyResidual, []output.EnergyResidual, error) {
@@ -228,55 +272,6 @@ func energyRegisterName(addr uint16) string {
 	}
 }
 
-func catalogueEnergyDirections() ([]output.EnergyDirection, error) {
-	entries, err := catalogvaillant.B516StatisticsDirectionEntries()
-	if err != nil {
-		return nil, err
-	}
-	directions := make([]output.EnergyDirection, 0, len(entries))
-	for _, entry := range entries {
-		key := entry.B516StatisticsDirectionKey
-		directions = append(directions, output.EnergyDirection{
-			Name:      key.B516StatisticsDirectionField,
-			Family:    key.B516StatisticsDirectionFamily,
-			Variant:   key.B516StatisticsDirectionVariant,
-			Field:     key.B516StatisticsDirectionField,
-			Direction: key.B516StatisticsDirection,
-			Freshness: entry.B516StatisticsDirectionFreshness,
-			Level:     entry.B516StatisticsDirectionGrade,
-		})
-	}
-	raw, err := catalogvaillant.B516DirectionalTypeEntries()
-	if err != nil {
-		return nil, err
-	}
-	var typed []struct {
-		Key struct {
-			Family    string `json:"family"`
-			Variant   string `json:"variant"`
-			Field     string `json:"field"`
-			Direction string `json:"direction"`
-		} `json:"key"`
-		Grade string `json:"grade"`
-	}
-	if err := json.Unmarshal(raw, &typed); err != nil {
-		return nil, err
-	}
-	for _, entry := range typed {
-		directions = append(directions, output.EnergyDirection{
-			Name:      entry.Key.Field,
-			Family:    entry.Key.Family,
-			Variant:   entry.Key.Variant,
-			Field:     entry.Key.Field,
-			Direction: entry.Key.Direction,
-			Freshness: "Unknown",
-			Level:     entry.Grade,
-			Label:     catalogueUnresolved,
-		})
-	}
-	return directions, nil
-}
-
 func catalogueEnergyResiduals(p *vaillantSemanticPoller) ([]output.EnergyResidual, error) {
 	raw, err := catalogvaillant.B516ResidualFieldEntries()
 	if err != nil {
@@ -309,29 +304,4 @@ func catalogueEnergyResiduals(p *vaillantSemanticPoller) ([]output.EnergyResidua
 		residuals = append(residuals, item)
 	}
 	return residuals, nil
-}
-
-func catalogueEnergyCandidates() ([]output.EnergyResidual, error) {
-	entries, err := catalogvaillant.B507EnergyCandidateEntries()
-	if err != nil {
-		return nil, err
-	}
-	candidates := make([]output.EnergyResidual, 0, len(entries))
-	for _, entry := range entries {
-		key := entry.B507EnergyCandidateKey
-		item := output.EnergyResidual{
-			Name:     key.B507EnergyCandidateField,
-			Family:   key.B507EnergyCandidateFamily,
-			Variant:  key.B507EnergyCandidateVariant,
-			Field:    key.B507EnergyCandidateField,
-			Level:    entry.B507EnergyCandidateGrade,
-			Register: key.B507EnergyCandidateRegister,
-			Note:     "register absent",
-		}
-		if key.B507EnergyCandidateRegister != nil {
-			item.Note = ""
-		}
-		candidates = append(candidates, item)
-	}
-	return candidates, nil
 }

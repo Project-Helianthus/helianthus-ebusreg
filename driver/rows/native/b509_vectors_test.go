@@ -1,0 +1,136 @@
+package native
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+func TestVaillantB509BoilerPhoneWrite(t *testing.T) {
+	raw := []byte{0xde, 0xad, 0xbe, 0xef, 0xff, 0xff, 0xff, 0xff}
+	input, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		readback []byte
+		ok       bool
+	}{
+		{"raw", raw, true},
+		{"address echo", append([]byte{0x81, 0x04}, raw...), true},
+		{"operation echo", append([]byte{0x0d, 0x81, 0x04}, raw...), true},
+		{"neighbor", append([]byte{0x81, 0x05}, raw...), false},
+		{"mismatch", append([]byte{0xff}, raw[1:]...), false},
+		{"short", raw[1:], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := &recordingRegistry{}
+			var sent [][]byte
+			send := func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				if frame.Primary != 0xb5 || frame.Secondary != 9 || frame.Source != 1 || frame.Target != 2 {
+					t.Fatalf("frame = %+v", frame)
+				}
+				sent = append(sent, bytes.Clone(frame.Data))
+				if len(sent) == 1 {
+					return &protocol.Frame{}, nil
+				}
+				return &protocol.Frame{Data: tc.readback}, nil
+			}
+			if err := DeclareBoilerPhoneWrite(registry, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := registry.method(context.Background(), []byte(`""`)); err == nil || len(sent) != 0 {
+				t.Fatalf("rejected operation made %d sends, err %v", len(sent), err)
+			}
+			result, err := registry.method(context.Background(), input)
+			if (err == nil) != tc.ok || (tc.ok && !bytes.Equal(result, input)) {
+				t.Fatalf("write = %s, %v", result, err)
+			}
+			if len(sent) != 2 || !bytes.Equal(sent[0], []byte{0x0e, 0x81, 4, 0xde, 0xad, 0xbe, 0xef, 255, 255, 255, 255}) ||
+				!bytes.Equal(sent[1], []byte{0x0d, 0x81, 4}) {
+				t.Fatalf("sent %x", sent)
+			}
+		})
+	}
+}
+
+func TestVaillantB509BoilerConfigWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name                        semdriver.MemberID
+		input, rejected, normalized string
+		address                     []byte
+		wire                        []byte
+		fallback                    bool
+	}{
+		{"maximum_heating_flow_temperature_setpoint", "55.1", "81", "55.0625", []byte{0xa5, 0}, []byte{0x71, 3}, true},
+		{"maximum_dhw_flow_temperature_setpoint", "30", "29", "30", []byte{0x0f, 4}, []byte{0xe0, 1}, false},
+		{"heating_partial_load_power", "40", "40.1", "40", []byte{7, 4}, []byte{40}, false},
+		{"dhw_partial_load_power", "0", "-1", "0", []byte{8, 4}, []byte{0}, false},
+	} {
+		t.Run(string(tc.name), func(t *testing.T) {
+			registry := &writeRegistry{methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
+			requests := [][]byte{}
+			mismatch, refuse := false, false
+			send := func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				if frame.Source != 1 || frame.Target != 2 || frame.Primary != 0xb5 || frame.Secondary != 9 ||
+					frame.FrameType != protocol.FrameTypeInitiatorTarget {
+					t.Fatalf("unexpected frame: %+v", frame)
+				}
+				requests = append(requests, bytes.Clone(frame.Data))
+				switch {
+				case bytes.Equal(frame.Data, []byte{0x0d, 0x0e, 4}):
+					return &protocol.Frame{Data: []byte{0, 0x80}}, nil
+				case frame.Data[0] == 0x0e && refuse:
+					return &protocol.Frame{Data: []byte{0}}, nil
+				case frame.Data[0] == 0x0e:
+					return &protocol.Frame{Data: append([]byte{0x0e}, tc.address...)}, nil
+				case mismatch && (!tc.fallback || len(requests) > 2):
+					return &protocol.Frame{Data: []byte{0xff}}, nil
+				default:
+					return &protocol.Frame{Data: tc.wire}, nil
+				}
+			}
+			if err := DeclareBoilerConfigWrites(registry, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+				t.Fatal(err)
+			}
+			method := registry.methods[tc.name]
+			if method == nil || len(requests) != 0 {
+				t.Fatalf("missing method or unsolicited requests: %x", requests)
+			}
+			for _, invalid := range []string{tc.rejected, "null"} {
+				if _, err := method(context.Background(), []byte(invalid)); err == nil || len(requests) != 0 {
+					t.Fatalf("invalid input %q: %v, requests %x", invalid, err, requests)
+				}
+			}
+			want := [][]byte{}
+			read := append([]byte{0x0d}, tc.address...)
+			if tc.fallback {
+				want = append(want, []byte{0x0d, 0x0e, 4}, read)
+			}
+			want = append(want, append(append([]byte{0x0e}, tc.address...), tc.wire...), read)
+			got, err := method(context.Background(), []byte(tc.input))
+			if err != nil || string(got) != tc.normalized || !slices.EqualFunc(requests, want, bytes.Equal) {
+				t.Fatalf("write: %s, %v, requests %x; want %s, %x", got, err, requests, tc.normalized, want)
+			}
+			requests = nil
+			refuse = true
+			if _, err := method(context.Background(), []byte(tc.input)); err == nil ||
+				!slices.EqualFunc(requests, want[:len(want)-1], bytes.Equal) {
+				t.Fatalf("refused write: %v, requests %x", err, requests)
+			}
+			requests = nil
+			refuse = false
+			mismatch = true
+			if _, err := method(context.Background(), []byte(tc.input)); err == nil ||
+				!slices.EqualFunc(requests, want, bytes.Equal) {
+				t.Fatalf("readback mismatch = %v, got %v", mismatch, err)
+			}
+		})
+	}
+}

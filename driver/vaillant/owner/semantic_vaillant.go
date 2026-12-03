@@ -96,6 +96,8 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 // pollMu is the outermost of these locks. The publication owner's
 // boilerPublishMu, reached through boilerPublishLock, is taken before mu.
 type vaillantSemanticPoller struct {
+	registerSweep registerSweepState
+
 	scheduler *engine.SemanticReadScheduler
 	tasks     *semanticTaskScheduler
 

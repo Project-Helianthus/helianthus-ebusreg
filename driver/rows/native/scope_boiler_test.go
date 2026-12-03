@@ -1,0 +1,5 @@
+package native
+
+const scopeBoiler = `
+0300 2F00 3C00 4700 4800 9A00 DA00 DF00 E000 E400 E500 F200 F300
+`

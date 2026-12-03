@@ -6,6 +6,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 )
 
 // semanticPollTask describes submission only; refresh owns acquisition and publication.
@@ -30,6 +32,7 @@ type semanticPollSchedule struct {
 	initial   []semanticPollTask
 	recurring []semanticPollTask
 	adapter   func(context.Context)
+	idle      func(context.Context)
 	newTicker func(time.Duration) *semanticPollTicker
 }
 
@@ -60,6 +63,7 @@ func (s *semanticPollSchedule) startPollingLoops(ctx context.Context) {
 	for _, task := range s.initial {
 		s.enqueueTask(task.key, task.priority, task.refresh)
 	}
+	s.tasks.setIdle(s.idle)
 	for _, task := range s.recurring {
 		go s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh)
 	}
@@ -222,7 +226,7 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		return nil
 	}
 	schedule := &semanticPollSchedule{
-		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run,
+		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run, idle: p.sweepRegisters,
 		initial: []semanticPollTask{
 			{key: semanticTaskRefreshDiscovery, priority: semanticTaskPriorityHigh, refresh: p.refreshDiscovery},
 			{key: semanticTaskRefreshSchedules, priority: semanticTaskPriorityLow, refresh: p.refreshSchedules},
@@ -250,5 +254,11 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		key: semanticTaskRefreshCurrentError, interval: p.boilerSlowInterval,
 		priority: semanticTaskPriorityLow, refresh: p.refreshCurrentError,
 	})
+	// B507 documents separate refresh periods for the load and opaque status.
+	schedule.recurring = append(schedule.recurring,
+		p.heatPumpServiceTask("refresh_native_heat_pump_load", 5*time.Second, native.HeatPumpLoadRead()),
+		p.heatPumpServiceTask("refresh_native_heat_pump_status", 60*time.Second, native.HeatPumpStatusRead()),
+		p.heatPumpServiceTask("refresh_native_heat_pump_hydraulics", p.stateInterval, native.HeatPumpHydraulicsRead()),
+	)
 	return schedule
 }

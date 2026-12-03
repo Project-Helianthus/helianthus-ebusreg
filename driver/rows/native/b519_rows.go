@@ -1,0 +1,146 @@
+package native
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+
+	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
+)
+
+type catalogueReplyInput struct {
+	Primary     byte                 `json:"primary"`
+	Secondary   byte                 `json:"secondary"`
+	Operation   byte                 `json:"operation"`
+	Logical     []byte               `json:"logical"`
+	Subselector *byte                `json:"subselector,omitempty"`
+	Local       *localCatalogueInput `json:"local,omitempty"`
+}
+
+// DeclareVaillantCatalogueDecode registers retained reply decoding and explicitly
+// selected local catalogue projections under a device node.
+func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID) error {
+	return registry.Method(node, semdriver.MethodSpec{
+		Local: "decode_vaillant_catalogue", Schema: "ebusreg.decode_vaillant_catalogue", Scope: scope,
+	}, func(_ context.Context, input []byte) ([]byte, error) {
+		var reply catalogueReplyInput
+		if err := json.Unmarshal(input, &reply); err != nil {
+			return nil, err
+		}
+		if reply.Local != nil {
+			return decodeLocalCatalogue(*reply.Local, reply.Logical)
+		}
+		result, err := decodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Subselector, reply.Logical)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(result)
+	})
+}
+
+// VaillantCatalogueReply carries the catalogue interpretation beside the input
+// bytes. Found reports whether a catalogue projection matched.
+type VaillantCatalogueReply struct {
+	Found  bool            `json:"found"`
+	Raw    []byte          `json:"raw"`
+	Decode json.RawMessage `json:"decode,omitempty"`
+}
+
+// DecodeVaillantCatalogue interprets a retained logical reply. The operation
+// comes from the corresponding request, and the raw input is retained independently.
+func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte) (VaillantCatalogueReply, error) {
+	return decodeVaillantCatalogue(primary, secondary, operation, nil, logical)
+}
+
+func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *byte, logical []byte) (VaillantCatalogueReply, error) {
+	result := VaillantCatalogueReply{Raw: bytes.Clone(logical)}
+	if primary != 0xb5 {
+		return result, nil
+	}
+	var err error
+	switch secondary {
+	case 0x01, 0x02:
+		result.Found = true
+		result.Decode, err = decodeLegacyReply(secondary)
+	case 0x03:
+		if operation == 1 && subselector != nil && *subselector >= 1 && *subselector <= 5 {
+			result.Found = true
+			result.Decode, err = decodeHistoryReply(operation, logical)
+		} else if operation == 0 && subselector != nil {
+			result.Found = true
+			result.Decode, err = decodeCurrentCategories(*subselector, logical)
+		} else if (operation == 6 || operation == 7) && hasLogicalPrefix(secondary, operation, logical) {
+			result.Found = true
+			result.Decode, err = decodeHistoryControlFeedback(operation, logical[3:])
+		}
+	case 0x07:
+		if operation == 9 && subselector != nil && *subselector == 0x31 {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpLoad(logical)
+		}
+	case 0x12:
+		if operation == 0x06 {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpDHW(logical)
+		} else if operation >= 7 && operation <= 9 && hasLogicalPrefix(secondary, operation, logical) {
+			result.Found = true
+			result.Decode, err = decodeHeatPumpPowerAndStepper(operation, logical[3:])
+		}
+	case 0x16:
+		if operation == 0x10 {
+			result.Found = true
+			result.Decode, err = decodeStatisticsReply(logical)
+		}
+	case 0x17:
+		result.Found = true
+		result.Decode, err = decodeTunnelReply(logical)
+	case 0x19:
+		result.Found = true
+		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)
+	case 0x23:
+		switch operation {
+		case 0, 4:
+			if hasLogicalPrefix(secondary, operation, logical) {
+				result.Found = true
+				result.Decode, err = decodeModuleConfigurationFeedback(operation, logical[3:])
+			}
+		case 1, 2, 5:
+			if len(logical) <= moduleFeedbackWidth(operation) {
+				result.Found = true
+				result.Decode, err = decodeModuleWriteReply(operation, logical)
+			}
+		case 3, 6, 7:
+			result.Found = true
+			result.Decode, err = decodeModuleSensors(operation, logical)
+		}
+	}
+	return result, err
+}
+
+func hasLogicalPrefix(secondary, operation byte, logical []byte) bool {
+	return bytes.HasPrefix(logical, []byte{0xb5, secondary, operation})
+}
+
+func evaluateLogicalReply(secondary, operation byte, view string, logical []byte,
+	evaluate func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+	input := struct {
+		Context map[string]any   `json:"context"`
+		Fields  map[string][]int `json:"fields"`
+	}{
+		Context: map[string]any{
+			"primary": byte(0xb5), "secondary": secondary, "operation": operation,
+			"direction": "positive", "view": view,
+		},
+		Fields: map[string][]int{"logical_object": make([]int, len(logical))},
+	}
+	for i, value := range logical {
+		input.Fields["logical_object"][i] = int(value)
+	}
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	return evaluate(encoded)
+}

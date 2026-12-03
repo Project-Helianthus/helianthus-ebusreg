@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 
@@ -215,6 +216,14 @@ func (a *Acquisition) Begin(ctx context.Context) {
 		return
 	}
 	a.poller.Start(ctx)
+}
+
+// AttachPassiveShadowProducer subscribes the owner to the driver's adjudicated passive feed.
+func (a *Acquisition) AttachPassiveShadowProducer(ctx context.Context, deduplicator *engine.ActivePassiveDeduplicator) error {
+	if a == nil {
+		return nil
+	}
+	return a.poller.AttachPassiveShadowProducer(ctx, deduplicator)
 }
 
 // Suspend stops acquisition at the next task boundary.

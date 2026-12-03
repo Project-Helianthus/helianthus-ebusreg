@@ -1,0 +1,21 @@
+package native
+
+import "github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+
+var b524_06_0cRows = []registerRow{
+	{point: nativepoints.Point{DeviceClass: "controller", Name: "device_class_address", NameStatus: "ambiguous", Primary: 0xb5, Secondary: 0x24, ValueClass: "enumeration", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0002, InstanceRule: "indexed", InstanceMin: 1, InstanceMax: 8, Codec: "uint8", ScaleDivisor: 1, ValueClass: "enumeration"}}, Withheld: "name_not_final"}},
+	{point: nativepoints.Point{DeviceClass: "controller", Name: "device_connected", NameStatus: "ambiguous", Primary: 0xb5, Secondary: 0x24, ValueClass: "boolean", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0001, InstanceRule: "indexed", InstanceMin: 1, InstanceMax: 8, Codec: "uint8", ScaleDivisor: 1, Enumeration: []nativepoints.EnumerationLabel{{Value: 0, Label: "not_connected"}, {Value: 1, Label: "connected"}}, ValueClass: "boolean"}}, Withheld: "name_not_final"}},
+	{point: nativepoints.Point{DeviceClass: "controller", Name: "device_error_code", NameStatus: "ambiguous", Primary: 0xb5, Secondary: 0x24, ValueClass: "code", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0003, InstanceRule: "indexed", InstanceMin: 1, InstanceMax: 8, Codec: "uint8", ScaleDivisor: 1}}, Withheld: "name_not_final"}},
+	{point: nativepoints.Point{DeviceClass: "controller", Name: "device_firmware_version", NameStatus: "ambiguous", Primary: 0xb5, Secondary: 0x24, ValueClass: "version", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0004, InstanceRule: "indexed", InstanceMin: 1, InstanceMax: 8, Codec: "major_minor_patch", ScaleDivisor: 1, ValueClass: "version"}}, Withheld: "name_not_final"}},
+	{point: nativepoints.Point{DeviceClass: "controller", Name: "device_status", NameStatus: "ambiguous", Primary: 0xb5, Secondary: 0x24, ValueClass: "enumeration", ScaleDivisor: 1, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0012, InstanceRule: "indexed", InstanceMin: 1, InstanceMax: 8, Codec: "uint8", ScaleDivisor: 1}}, Withheld: "name_not_final"}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x000a, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0017, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0028, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x0029, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002a, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002b, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002c, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002d, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002e, InstanceRule: "indexed"}}}},
+	{point: nativepoints.Point{DeviceClass: "controller", Primary: 0xb5, Secondary: 0x24, Locations: []nativepoints.Location{{Opcode: 0x06, Group: 0x0c, Register: 0x002f, InstanceRule: "indexed"}}}},
+}

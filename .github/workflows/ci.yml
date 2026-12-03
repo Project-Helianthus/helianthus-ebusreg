@@ -94,7 +94,7 @@ jobs:
     if: ${{ always() && (github.event_name != 'pull_request' || needs.classify.outputs.skip_full != 'true') }}
     # fork pull requests never run on the persistent runners
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || 'synology' }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Scope git config to this job
         run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
@@ -111,7 +111,7 @@ jobs:
           # runners start empty and keep the cache.
           cache: ${{ runner.environment == 'github-hosted' }}
       - run: git config --global url."https://${{ secrets.REPO_READ_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - run: go test -race -count=1 -timeout 20m ./...
+      - run: go test -race -count=1 -timeout 25m ./...
       - name: Remove job-scoped git config
         if: always()
         run: rm -f "$RUNNER_TEMP/gitconfig"

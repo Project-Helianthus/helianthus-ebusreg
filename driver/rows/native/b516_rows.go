@@ -108,11 +108,12 @@ func decodeStatisticsReply(logical []byte) (json.RawMessage, error) {
 }
 
 func parseStatisticsReply(body []byte) statisticsReply {
-	period := body[0] & 3
+	period := body[0]
 	result := statisticsReply{
-		Grade: "Hypothesis", Period: &period, Source: &body[3], Usage: &body[4], Residual: body[11:],
+		Grade: "Hypothesis", Source: &body[3], Usage: &body[4], Residual: body[11:],
 	}
-	if body[0] <= 3 {
+	if period <= 3 {
+		result.Period = &period
 		value := float64(math.Float32frombits(binary.LittleEndian.Uint32(body[7:11]))) / 1000
 		if !math.IsNaN(value) && !math.IsInf(value, 0) {
 			result.Value = &value

@@ -36,7 +36,7 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 		{"BASV2", 9, []uint16{2, 0x0d, 0x0e}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			now := time.Unix(100, 0).UTC()
 			p := &vaillantSemanticPoller{

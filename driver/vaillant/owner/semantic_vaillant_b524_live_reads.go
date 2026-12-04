@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -38,6 +39,8 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 
 	selector := input.B524Selector{Opcode: opcode, Group: group, Instance: instance, Register: addr, Operation: input.OperationRead}
 	bindPosition := isThermalBindingRead(selector)
+	retainController := controllerThermalRead(selector)
+	trackWriteAccess := controllerWriteAccessRead(selector)
 	for attempt := 0; attempt < 3; attempt++ {
 		p.readMu.Lock()
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -50,7 +53,7 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 			Data:      buildB524ReadSelector(opcode, group, instance, addr),
 		}
 		var witness registry.QualifiedIdentityWitness
-		if bindPosition {
+		if bindPosition || retainController || trackWriteAccess {
 			witness = p.nativeDeviceWitness(target)
 		}
 		response, err := p.sendSemanticFrame(reqCtx, request)
@@ -60,6 +63,13 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 		if err == nil && response != nil {
 			payload, ok := parseB524ReadPayload(response.Data, opcode, group, instance, addr)
 			if ok {
+				if trackWriteAccess {
+					p.observeControllerWriteAccess(request, selector, witness, response.Data)
+				}
+				if retainController {
+					fresh := p.prepareSemanticReadWatch(engine.NewB524WatchKey(target, opcode, group, instance, addr))
+					p.retainThermalController(request, selector, witness, response.Data, fresh)
+				}
 				if bindPosition {
 					p.recordThermalBinding(request, selector, witness, response.Data)
 				}

@@ -39,11 +39,17 @@ type Owner struct {
 type Scalar struct {
 	transport Transport
 	owner     func() Owner
+	observe   func([]byte)
 }
 
 // NewScalar returns an executor that sends through transport.
 func NewScalar(transport Transport, owner func() Owner) *Scalar {
 	return &Scalar{transport: transport, owner: owner}
+}
+
+// NewObservedScalar retains the exact readback for publication by its owner.
+func NewObservedScalar(transport Transport, owner func() Owner, observe func([]byte)) *Scalar {
+	return &Scalar{transport: transport, owner: owner, observe: observe}
 }
 
 // Execute sends one local write of an admitted scalar and reads that selector
@@ -171,6 +177,9 @@ func (s *Scalar) exchange(ctx context.Context, dispatch semdriver.Dispatch, row 
 		return complete(afterWrite(operation.ReadbackInconclusive, false))
 	}
 	relation, decisive := compareRead(numbers, instance, payload, readResponse.Data)
+	if decisive && s.observe != nil {
+		s.observe(readResponse.Data)
+	}
 	completion := afterWrite(relation, decisive)
 	binding, _ := bindingOf(dispatch)
 	completion.Readback = &operation.Readback{

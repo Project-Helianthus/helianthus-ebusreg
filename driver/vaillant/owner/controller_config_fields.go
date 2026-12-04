@@ -48,7 +48,7 @@ func controllerWriteAccessRead(selector input.B524Selector) bool {
 		if selector.Instance != 0 {
 			return false
 		}
-		if selector.Register == systemInstallerName2 || selector.Register == systemInstallerPhone2 {
+		if selector.Register == systemInstallerName2 || selector.Register == systemInstallerPhone2 || selector.Register == systemOff {
 			return true
 		}
 		fields = controllerSystemFields
@@ -76,6 +76,21 @@ func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *b
 			return nil, err
 		}
 		return []controllerConfigWrite{newControllerConfigWrite(spec, 0, payload)}, nil
+	case "thermal.operation.set_mode":
+		spec := systemconfig.ConfigFieldSpec{RegisterGroup: 0, RegisterAddr: systemOff, ValueType: systemconfig.ValueBoolUint8}
+		switch raw {
+		case "off":
+			return []controllerConfigWrite{newControllerConfigWrite(spec, 0, []byte{1})}, nil
+		case "auto":
+			return []controllerConfigWrite{newControllerConfigWrite(spec, 0, []byte{0})}, nil
+		default:
+			return nil, fmt.Errorf("unknown system switch value %q", raw)
+		}
+	case "ebusreg":
+		if field == "heating_zone_room_setback_temperature_setpoint" {
+			return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
+		}
+		return nil, fmt.Errorf("unqualified controller setting %q", field)
 	case "set_zone_config":
 		return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
 	case "set_circuit_config":

@@ -153,6 +153,9 @@ func (r controllerConfigRoute) confirm(ctx context.Context, transport writes.Tra
 		return errors.New("B524 configuration write sent, readback unverified")
 	}
 	value, ok := exactControllerReply(s, reply.Data)
+	if s.Group == localRegulator.group && s.Register == systemOff {
+		ok = ok && len(value) == 1
+	}
 	if !ok || systemconfig.ConfirmDecodableReadback(write.spec, value) != nil {
 		return errors.New("B524 configuration write sent, readback unverified")
 	}
@@ -208,6 +211,9 @@ func (p *vaillantSemanticPoller) observeControllerWriteAccess(request protocol.F
 	}
 	if reply[0]&0x02 == 0 {
 		delete(p.controllerWriteWitnesses, selector)
+		if isZoneSetpointSelector(selector) {
+			delete(p.controllerThermal.zoneLimits, selector.Instance)
+		}
 		return
 	}
 	if p.controllerWriteWitnesses == nil {

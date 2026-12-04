@@ -22,8 +22,10 @@ type DHWReading struct {
 }
 
 type publishedDHW struct {
-	received semreg.TimePoint
-	evidence semreg.Digest
+	received  semreg.TimePoint
+	evidence  semreg.Digest
+	qualified bool
+	revision  semreg.Uint64
 }
 
 func appendDHWBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading) semreg.NativeBindingID {
@@ -72,10 +74,7 @@ func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, b
 			}
 			candidate := dhwCandidate(batch, binding, outcome, reading)
 			stamp := publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest}
-			current[candidate.CandidateID] = stamp
-			if p.dhw[candidate.CandidateID] != stamp {
-				batch.FactUpserts = append(batch.FactUpserts, candidate)
-			}
+			current[candidate.CandidateID] = stageReading(batch, &candidate, stamp, p.dhw[candidate.CandidateID])
 		}
 	}
 	for id := range p.dhw {
@@ -88,6 +87,21 @@ func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, b
 		return strings.Compare(string(a.CandidateID), string(b.CandidateID))
 	})
 	return current
+}
+
+func stageReading(batch *semreg.PublicationBatch, candidate *semreg.FactCandidate, stamp, previous publishedDHW) publishedDHW {
+	stamp.revision = previous.revision
+	if stamp != previous {
+		stamp.revision = nextObjectRevision(previous.revision)
+		candidate.Revision = stamp.revision
+		batch.FactUpserts = append(batch.FactUpserts, *candidate)
+	}
+	return stamp
+}
+
+func nextObjectRevision(previous semreg.Uint64) semreg.Uint64 {
+	revision, _ := strconv.ParseUint(string(previous), 10, 64)
+	return semreg.Uint64(strconv.FormatUint(revision+1, 10))
 }
 
 func matchDHW(feed Feed, readings []DHWReading) (DHWReading, bool) {
@@ -140,7 +154,7 @@ func readCandidate(batch *semreg.PublicationBatch, binding semreg.NativeBindingI
 		},
 		FreshnessPolicy: semreg.FreshnessPolicy{PolicyID: semreg.PolicyID("ebusreg.freshness." + outcome.Feed.ID), Version: "1.0.0",
 			FreshForNS: semreg.Uint64(strconv.FormatInt(int64(reading.FreshFor), 10)), RetainForNS: semreg.Uint64(strconv.FormatInt(int64(reading.RetainFor), 10)), MaxWallUncertaintyNS: "0"},
-		BindingID: &binding, SourceEpochID: &batch.SourceEpochID, DriverGeneration: &batch.DriverGeneration, Revision: batch.Sequence,
+		BindingID: &binding, SourceEpochID: &batch.SourceEpochID, DriverGeneration: &batch.DriverGeneration, Revision: "1",
 		Origin: semreg.OriginRef{OriginID: semreg.OriginID("origin." + path), Kind: semreg.OriginNativeObservation,
 			SourceID: &batch.SourceID, SourceEpochID: &batch.SourceEpochID, BindingID: &binding, Evidence: []semreg.EvidenceRef{evidence}},
 		Evidence: []semreg.EvidenceRef{evidence},

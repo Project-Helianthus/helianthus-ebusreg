@@ -1,0 +1,282 @@
+package owner
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+)
+
+const zoneTestSource, zoneTestTarget, selectedZone = 0x31, 0x15, 2
+
+func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wrongZone bool
+		unchanged bool
+		want      operation.Outcome
+	}{
+		{name: "same zone", want: operation.OutcomeApplied},
+		{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
+		{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.want) })
+	}
+}
+
+func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operation.Outcome) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	wire := &zoneWire{value: math.Float32bits(20), wrongZone: wrongZone, unchanged: unchanged}
+	bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
+	bus.Run(ctx)
+	identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
+	poller := &vaillantSemanticPoller{
+		reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
+		bus: bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
+		thermalGraph: diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}, zones: map[byte]*vaillantZoneSnapshot{
+			selectedZone: {Instance: selectedZone, Present: true}, selectedZone + 1: {Instance: selectedZone + 1, Present: true},
+		},
+	}
+	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1)}
+	host, err := runtime.OpenHost(ctx, life.Installation{
+		Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
+		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
+	}, runtime.HostOptions{}, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	if err := host.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.WaitInitial(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var session semdriver.Session
+	select {
+	case session = <-factory.started:
+	case <-ctx.Done():
+		status, _ := host.Snapshot(life.Ref{Driver: "ebusreg", Instance: "synthetic"})
+		t.Fatalf("thermal acquisition did not publish through the session: %+v, frames %x", status, wire.sentFrames())
+	}
+	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+	if err != nil || len(cut.SettingRoutes) != 1 || len(cut.Snapshots) == 0 {
+		t.Fatalf("capture routes=%+v snapshots=%d error=%v", cut.SettingRoutes, len(cut.Snapshots), err)
+	}
+	route := cut.SettingRoutes[0]
+	var snap semreg.Snapshot
+	for _, candidate := range cut.Snapshots {
+		if len(candidate.Capabilities) != 0 {
+			snap = candidate
+		}
+	}
+	if len(snap.Capabilities) != 1 || snap.Capabilities[0].InstanceID != route.Route.CapabilityInstance ||
+		route.Limits == nil || route.Limits.Step == nil || route.Route.BindingID == "" {
+		t.Fatalf("zone route and capability do not match: %+v %+v", route, snap.Capabilities)
+	}
+	quantity := semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "29465", Exponent10: -2}}
+	request := semdriver.OperationRequest{
+		AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: route.Route.CapabilityInstance,
+		Operation: route.Operation, Timeout: time.Second,
+		ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
+		ExpectedCapabilityInstanceRevision: snap.Capabilities[0].Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
+		ExpectedSourceEpochID: route.Route.SourceEpochID, Preconditions: []operation.Precondition{},
+		Arguments: []semreg.TypedField{{ID: route.For.Key.FactID, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &quantity}}},
+	}
+	stale := request
+	stale.ExpectedDriverGeneration = "999"
+	refused, err := session.ScopedOperations().Invoke(ctx, stale)
+	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
+		t.Fatalf("stale dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
+	}
+	nativeOnly := request
+	nativeOnly.Operation.ID = "ebusreg.operation.zone_holiday_setpoint"
+	refused, err = session.ScopedOperations().Invoke(ctx, nativeOnly)
+	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
+		t.Fatalf("native-only operation dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
+	}
+	result, err := session.ScopedOperations().Invoke(ctx, request)
+	if err != nil || result.KernelOutcome != want {
+		t.Fatalf("zone dispatch = %+v, %v. exchanges %x", result, err, wire.sentFrames())
+	}
+	if want == operation.OutcomeApplied {
+		if result.ReadbackRelation != operation.ReadbackConfirms {
+			t.Fatalf("applied zone did not confirm its committed effect: %+v", result)
+		}
+		after, err := session.SemanticInput().Capture(ctx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
+		if err != nil || len(after.SettingRoutes) != 1 || after.SettingRoutes[0].Route != route.Route {
+			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
+		}
+	}
+	writes := wire.sentWrites()
+	wantBytes := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 10, 0x02, 0x01, 0x03, selectedZone, 0x22, 0x00, 0x00, 0x00, 0xac, 0x41}
+	if len(writes) != 1 || !bytes.Equal(writes[0], wantBytes) {
+		t.Fatalf("native writes = %x, want %x", writes, wantBytes)
+	}
+}
+
+type zoneTestFactory struct {
+	poller  *vaillantSemanticPoller
+	started chan semdriver.Session
+}
+
+func (f *zoneTestFactory) Descriptor() semdriver.Descriptor {
+	return semdriver.Descriptor{Kinds: []semdriver.DriverKind{"ebusreg"}}
+}
+
+func (f *zoneTestFactory) Plan(config semdriver.Config) ([]semdriver.InstancePlan, error) {
+	return []semdriver.InstancePlan{{Driver: "ebusreg", Instance: semdriver.InstanceKey(config.Instance)}}, nil
+}
+
+func (f *zoneTestFactory) Construct(context.Context, semdriver.InstancePlan) (semdriver.Instance, error) {
+	return f, nil
+}
+
+func (f *zoneTestFactory) Start(ctx context.Context, session semdriver.Session) error {
+	f.poller.installationCtx, f.poller.installationSession = context.WithoutCancel(ctx), session
+	f.poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, selectedZone, zoneTargetTemp)
+	if !f.poller.publishThermalGraph() {
+		return fmt.Errorf("publish thermal acquisition")
+	}
+	f.started <- session
+	return nil
+}
+
+func (f *zoneTestFactory) FenceWithdrawal() {}
+
+func (f *zoneTestFactory) Stop(context.Context) semdriver.CloseReport {
+	return semdriver.CloseReport{Confirmed: true}
+}
+
+// zoneWire replays byte-level target responses to one B524 selector.
+type zoneWire struct {
+	mu        sync.Mutex
+	received  []byte
+	request   []byte
+	frames    [][]byte
+	writes    [][]byte
+	value     uint32
+	wrongZone bool
+	unchanged bool
+}
+
+func (w *zoneWire) BytesAreUnescaped() bool      { return true }
+func (w *zoneWire) ArbitrationSendsSource() bool { return true }
+func (w *zoneWire) Close() error                 { return nil }
+
+func (w *zoneWire) StartArbitration(source byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.request = []byte{source}
+	return nil
+}
+
+func (w *zoneWire) ReadByte() (byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.received) == 0 {
+		return 0, io.EOF
+	}
+	b := w.received[0]
+	w.received = w.received[1:]
+	return b, nil
+}
+
+func (w *zoneWire) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, b := range data {
+		w.received = append(w.received, b)
+		if len(w.request) == 0 {
+			continue
+		}
+		w.request = append(w.request, b)
+		if len(w.request) < 5 || len(w.request) != 6+int(w.request[4]) {
+			continue
+		}
+		frame := w.request[:len(w.request)-1]
+		w.frames = append(w.frames, frame)
+		w.request = nil
+		if reply := w.reply(frame); reply != nil {
+			wire := append([]byte{byte(len(reply))}, reply...)
+			w.received = append(w.received, protocol.SymbolAck)
+			w.received = append(w.received, wire...)
+			w.received = append(w.received, protocol.CRC(wire))
+		} else {
+			w.received = append(w.received, protocol.SymbolNack)
+		}
+	}
+	return len(data), nil
+}
+
+func (w *zoneWire) reply(frame []byte) []byte {
+	const group, register = 3, 0x22
+	if !bytes.HasPrefix(frame, []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24}) {
+		return nil
+	}
+	switch body := frame[5:]; {
+	case bytes.Equal(body, []byte{0x01, group, selectedZone, register, 0}):
+		reply := []byte{group, register, 0}
+		for _, span := range []float32{15, 25, 0.5} {
+			reply = binary.LittleEndian.AppendUint32(reply, math.Float32bits(span))
+		}
+		return reply
+	case bytes.Equal(body, []byte{0x02, 0x00, group, selectedZone, register, 0}):
+		reply := []byte{2, group, register, 0}
+		if w.wrongZone && len(w.writes) > 0 {
+			reply = []byte{0, selectedZone + 1, group, register, 0}
+		}
+		return binary.LittleEndian.AppendUint32(reply, w.value)
+	case len(body) == 10 && bytes.Equal(body[:6], []byte{0x02, 0x01, group, selectedZone, register, 0}):
+		w.writes = append(w.writes, frame)
+		if !w.unchanged {
+			w.value = binary.LittleEndian.Uint32(body[6:])
+		}
+		return []byte{0}
+	default:
+		return nil
+	}
+}
+
+func (w *zoneWire) sentWrites() [][]byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.writes)
+}
+
+func (w *zoneWire) sentFrames() [][]byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.frames)
+}
+
+type diagnosticThermalPublisher struct {
+	t    *testing.T
+	base *heat.Publisher
+}
+
+func (p diagnosticThermalPublisher) Publish(ctx context.Context, session semdriver.Session, statement heat.Statement) error {
+	err := p.base.Publish(ctx, session, statement)
+	if err != nil {
+		p.t.Logf("thermal publish: %v", err)
+	}
+	return err
+}

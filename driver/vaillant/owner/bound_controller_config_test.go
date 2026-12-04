@@ -96,3 +96,47 @@ func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestControllerSystemSwitchSeparatesForwardWriteFromReadback(t *testing.T) {
+	const target, source = byte(0x15), byte(0x31)
+	ctx := context.Background()
+	poller := &vaillantSemanticPoller{
+		reg:        newTestRegistry(registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "controller-720", SerialNumber: t.Name()}),
+		controller: target, source: source, installationCtx: ctx, installationSession: &energyCatalogueSession{},
+	}
+	witness := poller.nativeDeviceWitness(target)
+	selector := input.B524Selector{Opcode: 2, Group: 0, Instance: 0, Register: systemOff, Operation: input.OperationRead}
+	read := protocol.Frame{Source: source, Target: target}
+	write := boundControllerConfig{poller: poller, target: target, authority: witness.IdentityAuthority}
+	for _, tc := range []struct {
+		name      string
+		flags     byte
+		reply     []byte
+		wantError string
+	}{
+		{name: "read-only", wantError: errControllerConfigRoute.Error()},
+		{name: "same switch", flags: 2, reply: []byte{2, 0, 7, 0, 1}},
+		{name: "unavailable readback", flags: 2, wantError: "B524 configuration write sent, readback unverified"},
+		{name: "wrong readback width", flags: 2, reply: []byte{2, 0, 7, 0, 1, 0xff}, wantError: "B524 configuration write sent, readback unverified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			poller.observeControllerWriteAccess(read, selector, witness, []byte{tc.flags, 0, 7, 0, 0})
+			bus := &controllerConfigBus{delivery: protocol.RequestSent, reply: tc.reply}
+			err := write.set(ctx, bus, "thermal.operation.set_mode", nil, "", "off")
+			if (err == nil) != (tc.wantError == "") || (err != nil && err.Error() != tc.wantError) {
+				t.Fatalf("dispatch = %v, want %q", err, tc.wantError)
+			}
+			if tc.flags == 0 {
+				if len(bus.write) != 0 || len(bus.read) != 0 {
+					t.Fatalf("read-only switch was contacted: %+v %+v", bus.write, bus.read)
+				}
+				return
+			}
+			if len(bus.write) != 1 || len(bus.read) != 1 ||
+				!bytes.Equal(bus.write[0].Data, []byte{2, 1, 0, 0, 7, 0, 1}) ||
+				!bytes.Equal(bus.read[0].Data, []byte{2, 0, 0, 0, 7, 0}) {
+				t.Fatalf("switch exchange = %+v %+v", bus.write, bus.read)
+			}
+		})
+	}
+}

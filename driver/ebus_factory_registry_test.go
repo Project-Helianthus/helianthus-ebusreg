@@ -556,3 +556,114 @@ func TestEbusFactoryControllerConfigFollowsDeviceRoute(t *testing.T) {
 		t.Fatalf("withdrawn writer invoked: %v", err)
 	}
 }
+
+func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
+	boilerMethods := map[string]semdriver.MemberID{
+		"ebusreg.operation.boiler_phone_number":                       "set_installer_phone_number",
+		"ebusreg.operation.maximum_heating_flow_temperature_setpoint": "maximum_heating_flow_temperature_setpoint",
+		"ebusreg.operation.maximum_dhw_flow_temperature_setpoint":     "maximum_dhw_flow_temperature_setpoint",
+		"ebusreg.operation.heating_partial_load_power":                "heating_partial_load_power",
+		"ebusreg.operation.dhw_partial_load_power":                    "dhw_partial_load_power",
+	}
+	schedules := map[string]semdriver.MemberID{
+		"ebusreg.operation.zone_heating_time_program": "ebus_v1_semantic_schedules_set_zone_time_program",
+		"ebusreg.operation.dhw_time_program":          "ebus_v1_semantic_schedules_set_dhw_time_program",
+	}
+	unresolved := map[string]string{
+		"ebusreg.operation.boiler_installer_menu":         "B509 4904 value semantics",
+		"ebusreg.operation.circuit_special_function_mode": "B524 circuit 001D write selector",
+		"ebusreg.operation.zone_holiday_start_date":       "B524 0003 date inverse",
+		"ebusreg.operation.zone_holiday_end_date":         "B524 0004 date inverse",
+		"ebusreg.operation.zone_holiday_start_clock_time": "B524 0021 time inverse",
+		"ebusreg.operation.zone_holiday_end_clock_time":   "B524 0020 time inverse",
+		"thermal.operation.set_zone_mode":                 "B524 0006 family-specific mode semantics",
+		"thermal.operation.set_dhw_mode":                  "B524 0003 DHW instance",
+		"thermal.operation.set_dhw_temperature":           "B524 0004 DHW inverse",
+	}
+	const controller, boiler = semreg.ResourceID("controller"), semreg.ResourceID("boiler")
+	methods := make(map[semdriver.MemberKey]semdriver.NativeMethod)
+	for _, instance := range []semdriver.InstanceKey{"first-bus", "second-bus"} {
+		bound := &indexedRegistry{instance: instance, root: semdriver.NodeRef{Bridge: "bridge", ID: semreg.ResourceID(instance)}, methods: methods}
+		devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+		testIndexedOperationRoutes(t, devices, map[semreg.ResourceID]func(*owner.NativeDevice){
+			controller: func(device *owner.NativeDevice) {
+				device.ControllerConfig = func(_ context.Context, surface string, position *byte, field, value string) error {
+					if surface != "set_zone_config" || position == nil || *position != 2 || field != "zone_room_temperature_setpoint_at_holiday" || value != "20.5" {
+						t.Fatalf("changed indexed arguments: %q, %v, %q, %q", surface, position, field, value)
+					}
+					return errors.New("B524 configuration write sent, readback unverified")
+				}
+			},
+			boiler: func(device *owner.NativeDevice) {
+				device.BoilerConfig = func(context.Context) (native.BoilerConfigAccess, error) {
+					return native.BoilerConfigAccess{}, errors.New("no current boiler route")
+				}
+			},
+		})
+		count := 0
+		for _, id := range strings.Fields(ebusFactorySourceIndex) {
+			if !strings.HasPrefix(id, "ebusreg.operation.") && !strings.HasPrefix(id, "thermal.operation.") {
+				continue
+			}
+			count++
+			node, local := controller, semdriver.MemberID(id)
+			if method := boilerMethods[id]; method != "" {
+				node, local = boiler, method
+			}
+			if method := schedules[id]; method != "" {
+				local = method
+			}
+			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: instance, Node: semdriver.NodeID(devices.nodes[node].ref.ID), Local: local}
+			if gap := unresolved[id]; gap != "" {
+				if methods[key] != nil {
+					t.Errorf("registered %s with unresolved %s", id, gap)
+				}
+				t.Logf("%s unresolved: %s", id, gap)
+				continue
+			}
+			if methods[key] == nil {
+				t.Errorf("source-backed operation %s has no method on %s", id, key.Node)
+			}
+			other := boiler
+			if node == boiler {
+				other = controller
+			}
+			key.Node = semdriver.NodeID(devices.nodes[other].ref.ID)
+			if methods[key] != nil {
+				t.Errorf("%s registered on the wrong device %s", id, key.Node)
+			}
+		}
+		if count != 38 {
+			t.Fatalf("enumerated %d indexed operations, want 38", count)
+		}
+		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: instance, Node: semdriver.NodeID(devices.nodes[controller].ref.ID),
+			Local: "ebusreg.operation.zone_holiday_setpoint"}
+		method := methods[key]
+		if method == nil {
+			t.Fatal("missing encoded holiday setpoint")
+		}
+		if _, err := method(context.Background(), []byte(`{"index":2,"value":"20.5"}`)); err == nil ||
+			!strings.Contains(err.Error(), "write sent, readback unverified") {
+			t.Fatalf("known forward encoding lost its unverified disposition: %v", err)
+		}
+		if _, err := method(context.Background(), []byte(`{"index":2,"field":"zone_quick_veto_time","value":"20.5"}`)); err == nil {
+			t.Fatal("holiday method accepted a neighbouring field")
+		}
+	}
+}
+
+func testIndexedOperationRoutes(t *testing.T, devices *factoryDevices, configure map[semreg.ResourceID]func(*owner.NativeDevice)) {
+	t.Helper()
+	for id, configureDevice := range configure {
+		device := owner.NativeDevice{Resource: id, Kind: "resource.equipment", Now: time.Now,
+			Registers: func() ([]native.RetainedRegister, error) { return nil, nil }}
+		configureDevice(&device)
+		var schedule output.ScheduleSource
+		if device.ControllerConfig != nil {
+			schedule = indexedScheduleWriter{t: t}
+		}
+		if err := devices.register(device, schedule); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

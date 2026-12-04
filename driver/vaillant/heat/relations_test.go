@@ -39,7 +39,7 @@ func TestThermalGraphRelations(t *testing.T) {
 		if err := relation.Validate(); err != nil {
 			t.Fatalf("relation %s: %v", relation.Definition.ID, err)
 		}
-		if relation.BasisClass != semreg.RelationGateRule || len(relation.Basis) != 1 || relation.Definition.Pack.ID != "helianthus.pack.thermal" || relation.Definition.Version != "1.0.0" {
+		if relation.BasisClass != semreg.RelationGateRule || len(relation.Basis) != 1 || relation.Definition.Owner.Kind != semreg.OwnerPack || relation.Definition.Owner.Pack.ID != "helianthus.pack.thermal" || relation.Definition.Version != "1.0.0" {
 			t.Fatalf("relation basis = %+v", relation)
 		}
 		switch relation.Definition.ID {

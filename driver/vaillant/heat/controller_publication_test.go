@@ -67,3 +67,46 @@ func TestControllerFactsUseExactPositionBindings(t *testing.T) {
 		t.Fatalf("zone lost its binding but did not withdraw alone: %+v", absent)
 	}
 }
+
+func TestControllerOverrunRequiresItsAddressedZoneBinding(t *testing.T) {
+	at := time.Unix(1, 0)
+	code := 3
+	statement := Statement{
+		ControllerPresent: true, ControllerSerial: t.Name(), Zones: []Zone{{Instance: 1}, {Instance: 2}},
+		ZoneBindings: []byte{2},
+		ControllerReadings: []DHWReading{
+			{
+				Reading:    Reading{Present: true, Family: "controller-700", Group: 0, Register: 0x0073, Text: "10"},
+				Reply:      []byte{0, 0, 0x73, 0, 0, 0, 0x20, 0x41},
+				ReceivedAt: at, EvaluatedAt: at, ClockStart: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute,
+			},
+			{
+				Reading:    Reading{Present: true, Family: "controller-700", Group: 3, Instance: 1, Register: 0x001b, Code: &code},
+				Reply:      []byte{0, 1, 3, 0x1b, 0, 3, 0},
+				ReceivedAt: at, EvaluatedAt: at, ClockStart: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute,
+			},
+		},
+	}
+	publisher, session := &Publisher{}, &recordingSession{}
+	if !ControllerFactRead(statement.ControllerReadings[1].Reading) {
+		t.Fatal("addressed overrun cannot enter acquisition")
+	}
+	if err := publisher.Publish(context.Background(), session, statement); err != nil {
+		t.Fatal(err)
+	}
+	if facts := session.staged[0].FactUpserts; len(facts) != 1 || facts[0].Key.FactID != "thermal.measurement.outdoor_air_temperature" {
+		t.Fatalf("unbound source published: %+v", facts)
+	}
+	statement.ZoneBindings = []byte{1, 2}
+	if err := publisher.Publish(context.Background(), session, statement); err != nil {
+		t.Fatal(err)
+	}
+	facts := session.staged[1].FactUpserts
+	if len(facts) != 1 || facts[0].Key.FactID != "thermal.overrun.party" || facts[0].Value.Symbol == nil ||
+		facts[0].Value.Symbol.Token != "active" {
+		t.Fatalf("qualified-position overrun missing: %+v", facts)
+	}
+	if err := thermal.New().ValidateFact(facts[0].Key, facts[0].Value); err != nil {
+		t.Fatal(err)
+	}
+}

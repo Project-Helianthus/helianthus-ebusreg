@@ -13,8 +13,9 @@ import (
 )
 
 type controllerThermalState struct {
-	start   time.Time
-	samples map[input.B524Selector]dhwThermalSample
+	start      time.Time
+	samples    map[input.B524Selector]dhwThermalSample
+	zoneLimits map[byte]zoneLimitObservation
 }
 
 func controllerThermalRead(selector input.B524Selector) bool {
@@ -49,6 +50,10 @@ func (p *vaillantSemanticPoller) retainControllerResult(request protocol.Frame, 
 		state.start = result.AcquiredAt
 		state.samples = make(map[input.B524Selector]dhwThermalSample)
 	}
+	if prior := state.samples[selector]; prior.witness == witness && prior.source == request.Source &&
+		prior.result.AcquiredAt.After(result.AcquiredAt) {
+		return
+	}
 	state.samples[selector] = dhwThermalSample{witness: witness, source: request.Source, result: result, fresh: fresh}
 }
 
@@ -61,7 +66,7 @@ func (p *vaillantSemanticPoller) observeSweptControllerRead(request protocol.Fra
 	if controllerWriteAccessRead(selector) {
 		p.observeControllerWriteAccess(request, selector, witness, reply)
 	}
-	if selector.Opcode != input.OpcodeLocal || selector.Group != localZones.group || selector.Register != zoneSetbackTemperature {
+	if !controllerThermalRead(selector) {
 		return
 	}
 	payload, ok := exactControllerReply(selector, reply)

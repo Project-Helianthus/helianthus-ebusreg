@@ -7,7 +7,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
-var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds())
+var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds(), OverrunFeeds())
 
 // ControllerFactRead identifies B524 reads that can feed a thermal fact.
 func ControllerFactRead(reading Reading) bool {
@@ -21,7 +21,20 @@ func ControllerFactRead(reading Reading) bool {
 }
 
 func isControllerFact(feed Feed) bool {
-	return feed.Element != "" && feed.Gap == "" && feed.Conversion != "capability" && feed.Conversion != "namespace"
+	if feed.Gap != "" || feed.Hold != "" || feed.Conversion == "capability" || feed.Conversion == "namespace" {
+		return false
+	}
+	if feed.Element != "" {
+		return true
+	}
+	for _, codes := range feed.Codes {
+		for _, code := range codes {
+			if code.Element != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func appendControllerBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading, zones, circuits []byte) {
@@ -57,14 +70,34 @@ func controllerReadResource(feed Feed, instance byte, index graphIndex) semreg.R
 	}
 }
 
-func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID) map[semreg.CandidateID]publishedDHW {
+func controllerReadingBound(feed Feed, instance byte, index graphIndex, batch *semreg.PublicationBatch) bool {
+	// Controller-level overruns can come from an addressed zone or circuit.
+	// Their source position must exist in the same batch as the system fact.
+	if feed.Subject != "system" {
+		return true
+	}
+	var source semreg.ResourceID
+	switch feed.Group {
+	case 2:
+		source = index.circuits[instance]
+	case 3:
+		source = index.zones[instance]
+	default:
+		return true
+	}
+	return source != "" && slices.ContainsFunc(batch.BindingUpserts, func(row semreg.NativeBinding) bool {
+		return row.BindingID == semreg.NativeBindingID("binding."+string(source))
+	})
+}
+
+func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID, settings map[byte]zoneSetting) map[semreg.CandidateID]publishedDHW {
 	current := make(map[semreg.CandidateID]publishedDHW)
 	for _, reading := range readings {
 		for _, feed := range controllerFeeds {
 			if !isControllerFact(feed) {
 				continue
 			}
-			if !matchesThermalReading(feed, reading) {
+			if !matchesThermalReading(feed, reading) || !controllerReadingBound(feed, reading.Instance, index, batch) {
 				continue
 			}
 			read := reading
@@ -84,10 +117,17 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 				continue
 			}
 			candidate := readCandidate(batch, binding, outcome, read, "ebusreg.controller.")
-			stamp := publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest}
-			current[candidate.CandidateID] = stamp
-			if p.controllerFacts[candidate.CandidateID] != stamp {
-				batch.FactUpserts = append(batch.FactUpserts, candidate)
+			setting, managed := settings[read.Instance]
+			managed = managed && candidate.Key.FactID == zoneSetpointField && binding == setting.route.Route.BindingID
+			if managed {
+				candidate.Quality.Qualification = semreg.QualificationQualified
+				candidate.Quality.Promotion = semreg.PromotionPromoted
+			}
+			stamp := publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest, qualified: managed}
+			current[candidate.CandidateID] = stageReading(batch, &candidate, stamp, p.controllerFacts[candidate.CandidateID])
+			if managed {
+				setting.candidate = candidate
+				settings[read.Instance] = setting
 			}
 		}
 	}

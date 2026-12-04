@@ -26,7 +26,7 @@ var factorySourceDirs = []string{
 }
 
 type factoryRegistrations struct {
-	views, decoders, snapshots, schedules, boilers []string
+	views, decoders, snapshots, schedules, boilers, controllers []string
 }
 
 func TestEbusFactoryIndexSealed(t *testing.T) {
@@ -145,6 +145,8 @@ func (r *factoryRegistrations) add(pkg string, decl *ast.FuncDecl) {
 	switch {
 	case pkg == "output" && strings.HasPrefix(decl.Name.Name, "Register"):
 		r.views = append(r.views, qualified)
+	case pkg == "output" && decl.Name.Name == "DeclareControllerConfigMethods":
+		r.controllers = append(r.controllers, qualified)
 	case pkg == "output" && decl.Name.Name == "DeclareScheduleMethods":
 		r.schedules = append(r.schedules, qualified)
 	case pkg == "native" && decl.Name.Name == "DeclareScopedRetainedRegisters":
@@ -198,6 +200,10 @@ var ebusFactoryDeviceSnapshots = [...]func(semdriver.NativeRegistry, semdriver.N
 
 var ebusFactoryScheduleRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, output.ScheduleSource) error{
 	%s
+}
+
+var ebusFactoryControllerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, output.ControllerConfigSource) error{
+`+strings.Join(registrations.controllers, "")+`
 }
 
 var ebusFactoryBoilerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, func(context.Context) (native.BoilerConfigAccess, error)) error{

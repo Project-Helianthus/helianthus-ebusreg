@@ -16,19 +16,20 @@ import (
 // the documented operation, group and instance of each record. A serial or an
 // operator label anchors the root. A bus address is not an identity.
 type Statement struct {
-	ControllerPresent bool
-	ControllerSerial  string
-	OperatorLabel     string
-	GeneratorPresent  bool
-	GeneratorSerial   string
-	HotWater          bool
-	DHWReadings       []DHWReading
-	ZoneBindings      []byte
-	CircuitBindings   []byte
-	Zones             []Zone
-	Circuits          []Circuit
-	Cylinders         []Cylinder
-	HeatPumps         []Pump
+	ControllerPresent  bool
+	ControllerSerial   string
+	OperatorLabel      string
+	GeneratorPresent   bool
+	GeneratorSerial    string
+	HotWater           bool
+	DHWReadings        []DHWReading
+	ControllerReadings []DHWReading
+	ZoneBindings       []byte
+	CircuitBindings    []byte
+	Zones              []Zone
+	Circuits           []Circuit
+	Cylinders          []Cylinder
+	HeatPumps          []Pump
 }
 
 // Zone is one present zone. Assignment is the circuit-assignment register.
@@ -79,6 +80,7 @@ type graphIndex struct {
 	hotWater     semreg.ResourceID
 	zones        map[byte]semreg.ResourceID
 	circuits     map[byte]semreg.ResourceID
+	valves       map[byte]semreg.ResourceID
 	members      []memberRef
 }
 
@@ -267,7 +269,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	parent := string(rootID)
 	index := graphIndex{
 		root: rootID, rootEvidence: root.evidence,
-		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{},
+		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{}, valves: map[byte]semreg.ResourceID{},
 	}
 	index.system = list.add(positioned("system", "resource.thermal_system", semreg.AnchorFunction, parent, groupSlot(0, 0)))
 	if root.role == "generator" {
@@ -307,6 +309,7 @@ func addZones(list *resourceList, index *graphIndex, zones []Zone, parent string
 		}
 		valveSlot := slot + "/valve"
 		valveID := list.add(positioned("valve", "resource.terminal_unit", semreg.AnchorEquipment, parent, valveSlot))
+		index.valves[zone.Instance] = valveID
 		index.members = append(index.members, memberRef{id: valveID, role: "valve", slot: valveSlot})
 	}
 }

@@ -93,9 +93,7 @@ func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, b
 func matchDHW(feed Feed, readings []DHWReading) (DHWReading, bool) {
 	var match DHWReading
 	for _, read := range readings {
-		age := read.EvaluatedAt.Sub(read.ReceivedAt)
-		if !read.Present || !feed.Matches(read.Reading) || read.ReceivedAt.Before(read.ClockStart) ||
-			read.FreshFor <= 0 || read.FreshFor >= read.RetainFor || age < 0 || age >= read.RetainFor {
+		if !matchesThermalReading(feed, read) {
 			continue
 		}
 		if match.Present {
@@ -106,7 +104,17 @@ func matchDHW(feed Feed, readings []DHWReading) (DHWReading, bool) {
 	return match, match.Present
 }
 
+func matchesThermalReading(feed Feed, read DHWReading) bool {
+	age := read.EvaluatedAt.Sub(read.ReceivedAt)
+	return read.Present && feed.Matches(read.Reading) && !read.ReceivedAt.Before(read.ClockStart) &&
+		read.FreshFor > 0 && read.FreshFor < read.RetainFor && age >= 0 && age < read.RetainFor
+}
+
 func dhwCandidate(batch *semreg.PublicationBatch, binding semreg.NativeBindingID, outcome Outcome, reading DHWReading) semreg.FactCandidate {
+	return readCandidate(batch, binding, outcome, reading, "ebusreg.dhw.")
+}
+
+func readCandidate(batch *semreg.PublicationBatch, binding semreg.NativeBindingID, outcome Outcome, reading DHWReading, clockPrefix string) semreg.FactCandidate {
 	path := string(binding) + "." + outcome.Feed.ID
 	evidence := evidenceRef(fmt.Sprintf("%s %02x/%02x/%04x %x", outcome.Evidence, reading.Group, reading.Instance, reading.Register, reading.Reply))
 	qualification := semreg.QualificationCandidate
@@ -119,7 +127,7 @@ func dhwCandidate(batch *semreg.PublicationBatch, binding semreg.NativeBindingID
 		freshness = semreg.FreshnessStale
 	}
 	received := reading.ReceivedAt.UnixNano()
-	clock := semreg.ClockEpochID("ebusreg.dhw." + batch.SourceEpochID)
+	clock := semreg.ClockEpochID(clockPrefix + string(batch.SourceEpochID))
 	return semreg.FactCandidate{
 		CandidateID: semreg.CandidateID("candidate." + path), Key: outcome.Key, Value: outcome.Value,
 		Quality: semreg.Quality{Assertion: semreg.AssertionObserved, Qualification: qualification, Promotion: semreg.PromotionUnpromoted,

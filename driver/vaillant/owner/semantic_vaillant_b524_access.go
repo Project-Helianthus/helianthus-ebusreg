@@ -233,6 +233,8 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 	retainDHW := p.dhwThermalRead(opcode, group, instance, addr)
 	selector := input.B524Selector{Opcode: opcode, Group: group, Instance: instance, Register: addr, Operation: input.OperationRead}
 	bindPosition := isThermalBindingRead(selector)
+	retainController := controllerThermalRead(selector)
+	trackWriteAccess := controllerWriteAccessRead(selector)
 	maxAge := watchRuntime.maxAge
 	if maxAgeOverride >= 0 {
 		maxAge = maxAgeOverride
@@ -252,7 +254,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 				Data:      buildB524ReadSelector(opcode, group, instance, addr),
 			}
 			var witness registry.QualifiedIdentityWitness
-			if retainDHW || bindPosition {
+			if retainDHW || bindPosition || retainController || trackWriteAccess {
 				witness = p.nativeDeviceWitness(target)
 			}
 			response, err := p.sendSemanticFrame(reqCtx, request)
@@ -268,6 +270,12 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 				if ok {
 					if retainDHW {
 						p.retainThermalDHW(request, addr, witness, response.Data, watchRuntime.maxAge)
+					}
+					if trackWriteAccess {
+						p.observeControllerWriteAccess(request, selector, witness, response.Data)
+					}
+					if retainController {
+						p.retainThermalController(request, selector, witness, response.Data, watchRuntime.maxAge)
 					}
 					if bindPosition {
 						p.recordThermalBinding(request, selector, witness, response.Data)

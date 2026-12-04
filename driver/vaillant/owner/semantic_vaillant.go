@@ -10,6 +10,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 )
@@ -66,6 +67,8 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 	p.mu.Lock()
 	if p.source != source {
 		clear(p.dhwThermal.samples)
+		p.controllerThermal = controllerThermalState{}
+		clear(p.controllerWriteWitnesses)
 		clear(p.thermalBindingWitnesses)
 	}
 	p.source, p.companion = source, companion
@@ -154,6 +157,8 @@ type vaillantSemanticPoller struct {
 	// after the startup barrier, and source and companion above.
 	mu                                    sync.Mutex
 	dhwThermal                            dhwThermalState
+	controllerThermal                     controllerThermalState
+	controllerWriteWitnesses              map[input.B524Selector]controllerWriteWitness
 	thermalBindingWitnesses               map[thermalBindingPosition]registry.QualifiedIdentityWitness
 	controller                            byte
 	boilerAddress                         byte

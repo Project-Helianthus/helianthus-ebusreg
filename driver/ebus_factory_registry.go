@@ -35,12 +35,13 @@ type factoryDevices struct {
 }
 
 type factoryDeviceNode struct {
-	ref       semdriver.NodeRef
-	route     atomic.Pointer[factoryDeviceRoute]
-	snapshots int
-	decoders  int
-	schedules int
-	boilers   int
+	ref         semdriver.NodeRef
+	route       atomic.Pointer[factoryDeviceRoute]
+	snapshots   int
+	decoders    int
+	schedules   int
+	boilers     int
+	controllers int
 }
 
 type factoryDeviceRoute struct {
@@ -58,6 +59,14 @@ func (n *factoryDeviceNode) boilerConfig(ctx context.Context) (native.BoilerConf
 		return native.BoilerConfigAccess{}, errors.New("boiler config device route is no longer admitted")
 	}
 	return resolve(ctx)
+}
+
+func (n *factoryDeviceNode) SetControllerConfig(ctx context.Context, surface string, position *byte, field, value string) error {
+	writer := n.route.Load().device.ControllerConfig
+	if writer == nil {
+		return errors.New("controller configuration device route is no longer admitted")
+	}
+	return writer(ctx, surface, position, field, value)
 }
 
 func (n *factoryDeviceNode) now() time.Time {
@@ -123,6 +132,14 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 				return err
 			}
 			node.schedules++
+		}
+	}
+	if device.ControllerConfig != nil {
+		for _, register := range ebusFactoryControllerRegistrations[node.controllers:] {
+			if err := register(d.registry, node.ref, scope, node); err != nil {
+				return err
+			}
+			node.controllers++
 		}
 	}
 	if device.BoilerConfig != nil {

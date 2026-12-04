@@ -1,0 +1,135 @@
+package owner
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/systemconfig"
+)
+
+type controllerConfigWrite struct {
+	selector input.B524Selector
+	spec     systemconfig.ConfigFieldSpec
+	payload  []byte
+}
+
+const zoneSetbackTemperature = uint16(0x0009)
+
+var controllerZoneFields = map[string]systemconfig.ConfigFieldSpec{
+	"heating_zone_room_setback_temperature_setpoint": {RegisterGroup: 3, RegisterAddr: zoneSetbackTemperature, ValueType: systemconfig.ValueFloat32},
+	"heating_zone_room_manual_temperature_setpoint":  {RegisterGroup: 3, RegisterAddr: zoneTargetTemp, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+	"zone_room_temperature_setpoint_at_quick_veto":   {RegisterGroup: 3, RegisterAddr: zoneQuickVetoTemp, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+	"zone_quick_veto_time":                           {RegisterGroup: 3, RegisterAddr: zoneQuickVetoDuration, ValueType: systemconfig.ValueFloat32, Min: 0.5, Max: 12},
+	"zone_room_temperature_setpoint_at_holiday":      {RegisterGroup: 3, RegisterAddr: zoneHolidaySetpoint, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+}
+
+var controllerCircuitFields = map[string]systemconfig.ConfigFieldSpec{
+	"circuit_heating_curve_factor":                      {RegisterGroup: 2, RegisterAddr: circuitHeatingCurve, ValueType: systemconfig.ValueFloat32, Min: 0.1, Max: 4},
+	"heating_circuit_flow_temperature_setpoint_maximum": {RegisterGroup: 2, RegisterAddr: circuitFlowTempMax, ValueType: systemconfig.ValueFloat32, Min: 15, Max: 80},
+	"heating_circuit_flow_temperature_setpoint_minimum": {RegisterGroup: 2, RegisterAddr: circuitFlowTempMin, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+	"heating_circuit_outdoor_temperature_limit_maximum": {RegisterGroup: 2, RegisterAddr: circuitSummerLimit, ValueType: systemconfig.ValueFloat32, Min: 15, Max: 30},
+	"circuit_room_temperature_influence_mode":           {RegisterGroup: 2, RegisterAddr: circuitRoomTempControl, ValueType: systemconfig.ValueEnumUint16, Enum: map[string]uint16{"off": 0, "modulating": 1, "thermostat": 2}},
+	"circuit_cooling_enabled":                           {RegisterGroup: 2, RegisterAddr: circuitCoolingEnabled, ValueType: systemconfig.ValueBoolUint8},
+}
+
+var controllerSystemFields = systemconfig.FieldSpecs()
+
+func controllerWriteAccessRead(selector input.B524Selector) bool {
+	if selector.Opcode != input.OpcodeLocal {
+		return false
+	}
+	var fields map[string]systemconfig.ConfigFieldSpec
+	switch selector.Group {
+	case 0:
+		if selector.Instance != 0 {
+			return false
+		}
+		if selector.Register == systemInstallerName2 || selector.Register == systemInstallerPhone2 {
+			return true
+		}
+		fields = controllerSystemFields
+	case 2:
+		fields = controllerCircuitFields
+	case 3:
+		fields = controllerZoneFields
+	}
+	for _, spec := range fields {
+		if spec.Addr() == selector.Register {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *byte, field, raw string) ([]controllerConfigWrite, error) {
+	switch surface {
+	case "set_system_config", "ebus_v1_semantic_system_set_config":
+		if pair, ok := systemCStringPairSpecs[field]; ok {
+			return encodeControllerConfigPair(field, raw, pair)
+		}
+		payload, spec, _, err := systemconfig.EncodeSystemConfigValueForController(field, raw, p.controllerB524Identity())
+		if err != nil {
+			return nil, err
+		}
+		return []controllerConfigWrite{newControllerConfigWrite(spec, 0, payload)}, nil
+	case "set_zone_config":
+		return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
+	case "set_circuit_config":
+		return encodeIndexedControllerConfig(controllerCircuitFields, index, field, raw)
+	default:
+		return nil, fmt.Errorf("unknown controller configuration surface %q", surface)
+	}
+}
+
+func encodeIndexedControllerConfig(fields map[string]systemconfig.ConfigFieldSpec, index *byte, field, raw string) ([]controllerConfigWrite, error) {
+	spec, ok := fields[field]
+	if !ok || index == nil {
+		return nil, fmt.Errorf("unqualified indexed controller setting %q", field)
+	}
+	payload, err := encodeIndexedControllerValue(spec, raw)
+	if err != nil {
+		return nil, err
+	}
+	return []controllerConfigWrite{newControllerConfigWrite(spec, *index, payload)}, nil
+}
+
+func encodeIndexedControllerValue(spec systemconfig.ConfigFieldSpec, raw string) ([]byte, error) {
+	if spec.Group() != localZones.group || spec.Addr() != zoneSetbackTemperature {
+		return systemconfig.EncodeValue(spec, raw)
+	}
+	// The setback row specifies float32 Celsius and gives no numeric range.
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 32)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil, fmt.Errorf("invalid setback temperature")
+	}
+	return binary.LittleEndian.AppendUint32(nil, math.Float32bits(float32(value))), nil
+}
+
+func newControllerConfigWrite(spec systemconfig.ConfigFieldSpec, instance byte, payload []byte) controllerConfigWrite {
+	return controllerConfigWrite{spec: spec, payload: payload, selector: input.B524Selector{
+		Opcode: input.OpcodeLocal, Group: spec.Group(), Instance: instance, Register: spec.Addr(), Operation: input.OperationRead,
+	}}
+}
+
+func encodeControllerConfigPair(field, raw string, pair cstringPairSpec) ([]controllerConfigWrite, error) {
+	spec := controllerSystemFields[field]
+	payload, err := systemconfig.EncodeValue(spec, raw)
+	if err != nil {
+		return nil, err
+	}
+	if field == "installer_phone_number" && strings.ContainsFunc(strings.TrimSpace(raw), func(r rune) bool {
+		return (r < '0' || r > '9') && r != '+' && r != '(' && r != ')' && r != ' '
+	}) {
+		return nil, fmt.Errorf("invalid installer phone character")
+	}
+	// The two native CStrings each carry six bytes plus a terminator.
+	text := make([]byte, 12)
+	copy(text, payload)
+	first := newControllerConfigWrite(spec, 0, append(text[:6:6], 0))
+	spec.RegisterAddr = pair.addr2
+	return []controllerConfigWrite{first, newControllerConfigWrite(spec, 0, append(text[6:12:12], 0))}, nil
+}

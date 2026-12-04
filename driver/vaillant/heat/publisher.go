@@ -18,11 +18,12 @@ import (
 // Publisher owns one thermal batch sequence and the bindings whose committed
 // link is an operator link. Publish is safe for concurrent use.
 type Publisher struct {
-	publishMu sync.Mutex
-	dhw       map[semreg.CandidateID]publishedDHW
-	mu        sync.Mutex
-	next      uint64
-	operator  map[semreg.NativeBindingID]semreg.ResourceID
+	publishMu       sync.Mutex
+	dhw             map[semreg.CandidateID]publishedDHW
+	controllerFacts map[semreg.CandidateID]publishedDHW
+	mu              sync.Mutex
+	next            uint64
+	operator        map[semreg.NativeBindingID]semreg.ResourceID
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -60,7 +61,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 {
 		return false, nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
@@ -76,7 +77,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var buildErr error
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
-	var dhw map[semreg.CandidateID]publishedDHW
+	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
 		if batch.Sequence == "" {
 			batch.Sequence = p.nextSequence()
@@ -86,6 +87,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
 			dhw = p.stageDHW(batch, index, "", statement.DHWReadings)
+			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil)
 			return
 		}
 		binding := semreg.NativeBindingID("binding.thermal." + digestParts("binding", string(index.root)))
@@ -113,8 +115,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
-		appendThermalBindings(batch, &links, index.zones, index.rootEvidence, 3, statement.ZoneBindings)
-		appendThermalBindings(batch, &links, index.circuits, index.rootEvidence, 2, statement.CircuitBindings)
+		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
 			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
 		})
@@ -129,6 +130,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			readings = statement.DHWReadings
 		}
 		dhw = p.stageDHW(batch, index, dhwBinding, readings)
+		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks)
 	})
 	if err != nil {
 		return false, err
@@ -154,6 +156,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	}
 	p.noteOperatorLinks(pending)
 	p.dhw = dhw
+	p.controllerFacts = controllerFacts
 	committed = true
 	return false, nil
 }

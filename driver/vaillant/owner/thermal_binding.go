@@ -30,7 +30,7 @@ func (p *vaillantSemanticPoller) recordThermalBinding(request protocol.Frame, se
 		Source: request.Source, Target: request.Target, Clock: p.now(),
 	}
 	decoded := decodeThermalRegister(record)
-	if decoded.Outcome != input.OutcomeValue {
+	if decoded.Outcome != input.OutcomeValue || (len(reply)-len(decoded.Raw) == 5 && reply[1] != selector.Instance) {
 		return
 	}
 	absent := false
@@ -50,6 +50,7 @@ func (p *vaillantSemanticPoller) recordThermalBinding(request protocol.Frame, se
 	if absent {
 		if p.thermalBindingWitnesses[position] == witness {
 			delete(p.thermalBindingWitnesses, position)
+			p.withdrawControllerPosition(position)
 		}
 		return
 	}

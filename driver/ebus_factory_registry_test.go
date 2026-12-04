@@ -502,3 +502,57 @@ func indexedReadKeys(t *testing.T) []semdriver.MemberID {
 	}
 	return keys
 }
+
+type controllerConfigRecorder struct {
+	surface, field, value string
+	instance              byte
+	calls                 int
+}
+
+func (r *controllerConfigRecorder) SetControllerConfig(_ context.Context, surface string, index *byte, field, value string) error {
+	r.calls++
+	r.surface, r.field, r.value = surface, field, value
+	if index != nil {
+		r.instance = *index
+	}
+	return nil
+}
+
+func TestEbusFactoryControllerConfigFollowsDeviceRoute(t *testing.T) {
+	bound := &indexedRegistry{
+		instance: "test-bus", root: semdriver.NodeRef{Bridge: "test-bridge", ID: "test-root"},
+		methods: make(map[semdriver.MemberKey]semdriver.NativeMethod),
+	}
+	devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	writer := &controllerConfigRecorder{}
+	device := owner.NativeDevice{Resource: "controller", Kind: "resource.equipment", ControllerConfig: writer.SetControllerConfig}
+	if err := devices.register(device, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, local := range []semdriver.MemberID{"set_zone_config", "set_circuit_config", "set_system_config", "ebus_v1_semantic_system_set_config"} {
+		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes[device.Resource].ref.ID), Local: local}
+		if bound.methods[key] == nil {
+			t.Fatalf("missing controller method %s", local)
+		}
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes[device.Resource].ref.ID), Local: "set_zone_config"}
+	invoke := bound.methods[key]
+	payload := []byte(`{"index":2,"field":"heating_zone_room_manual_temperature_setpoint","value":"20"}`)
+	if result, err := invoke(context.Background(), payload); err != nil || string(result) != `{"success":true}` {
+		t.Fatalf("controller method returned %q, %v", result, err)
+	}
+	if writer.calls != 1 || writer.surface != "set_zone_config" || writer.instance != 2 ||
+		writer.field != "heating_zone_room_manual_temperature_setpoint" || writer.value != "20" {
+		t.Fatalf("controller method changed request: %+v", writer)
+	}
+	if _, err := invoke(context.Background(), []byte(`{"field":"heating_zone_room_manual_temperature_setpoint","value":"20"}`)); err == nil || writer.calls != 1 {
+		t.Fatalf("missing position reached controller writer: %v", err)
+	}
+	device.ControllerConfig = nil
+	if err := devices.register(device, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(context.Background(), payload); err == nil || writer.calls != 1 {
+		t.Fatalf("withdrawn writer invoked: %v", err)
+	}
+}

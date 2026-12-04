@@ -27,6 +27,10 @@ var ebusFactoryScheduleRegistrations = [...]func(semdriver.NativeRegistry, semdr
 	output.DeclareScheduleMethods,
 }
 
+var ebusFactoryControllerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, output.ControllerConfigSource) error{
+	output.DeclareControllerConfigMethods,
+}
+
 var ebusFactoryBoilerRegistrations = [...]func(semdriver.NativeRegistry, semdriver.NodeRef, semdriver.ScopeID, func(context.Context) (native.BoilerConfigAccess, error)) error{
 	native.DeclareQualifiedBoilerPhoneWrite,
 	native.DeclareQualifiedBoilerConfigWrites,
@@ -86,7 +90,8 @@ rows/thermal/b524_rows.go pnZc9Zk0LPMj6fSPSdjZoVMHiwjNUwBtao25lN42CEM B524QuickM
 rows/thermal/b524_status.go T2LOemd72VdeTw6TPjE/SRS9mqtV1pA3ewMbVxn96dA B524CircuitRawStatus EvaluateB524CircuitRawStatus
 rows/thermal/b555_rows.go uUl+FWS9U6V5jKLy2hJ4wM+DSNC5ztzPl8WKd/MPZG0 B555Rows EvaluateB555
 rows/thermal/row_codecs.go AMndi/wdBXEhNNGaXh+U3jn2h/P37pTTQlvgixtgZg4 EvaluateB509
-vaillant/heat/dhw_publication.go EdGOws3+lG8+kmYBTBkya21UN3DT6h2ggUyACeio8FY
+vaillant/heat/controller_publication.go sP46lAPTuQpN5dlzRdEZs5IIbh2o32otj/rX3DQET14 ControllerFactRead
+vaillant/heat/dhw_publication.go 2J8qQ7yL1wZEzI6/2xMnw3Cgo926pWfHqdvlQDtowtg
 vaillant/heat/error_history.go ToexbF5Et0rt5KFtSAu6asR/3wUS3TuQaiqANPe/JfA ErrorHistoryNamespace HistoryEntryFromPayload ServiceHistoryEntryFromPayload HistoryFaultEvents FaultFromCurrentError
 vaillant/heat/feeds.go O5YRd4DK16QxvRYViR1akqoR9aVf74UsvR+CA6POKyc ReadingOf CodeReading Apply subjectDimensions Select Gaps FindFeed
 vaillant/heat/feeds_circuit.go CsU5BGeJSkfSj8jwFM8HhxY4/WUxxaenzMYshKQ8Iug CircuitFeeds DeriveCircuitAction
@@ -95,9 +100,9 @@ vaillant/heat/feeds_heatpump.go gSoLD3MrLTByA92Jj7iFjFvRxSuLQHHkXQVwPPjkPCg Pump
 vaillant/heat/feeds_overrun.go RkvGJruaYA6HCTNrr3Yt8+4rigFWdq2eagX1ji6xUvw OverrunFeeds
 vaillant/heat/feeds_system.go B8pMa4QeubMkqGmMc+EUJo8rAPodcp8Zk4O1J8JpQ+I SystemFeeds DeriveSystem DeriveFault
 vaillant/heat/feeds_zone.go bAv+nun+Z6iyfkvhhvzL7wt6B4TkfJFltLOXirLma3w ZoneFeeds
-vaillant/heat/publisher.go gYCNR1aQagyT8erpRe9FCJEl0QUU+pNH5m4gJbbqE3w
+vaillant/heat/publisher.go qjlhT+YGNIex5X7mVtfVvfKGxbj+4mOp+02Q2s+wVhw
 vaillant/heat/relations.go b5OTLsAGLMP+7a8ejRfCbYfXTAms4Rx8VyAAkrtFJGg
-vaillant/heat/resources.go QgRJPmDPad/zE0MbdvR49zV6GQ1dYcGJ15QE1rZFuoY DeviceResource
+vaillant/heat/resources.go dIBUduCB7qhwljDlmlmtgFp8h3m3WsjACQ4u5oG68iw DeviceResource
 vaillant/input/boiler_register_rows.go ZghIVrZE6gqgNxCQzCA/sn6Yw/G7tvyaEvcov3aikdo BoilerRegisterRows BoilerWriteRows ParseBoilerReadPayload ParseBoilerWriteAck
 vaillant/input/diagnostics.go IFN8tjlT/B6B0AU57tne4UlaSHYikVWGWZnOWDp9Y/A BoilerReadNilResponse BoilerReadFailed ExtendedReadNilResponse ExtendedReadFailed ExtendedInstanceMismatch ExtendedHeaderMismatch FailureAnchors
 vaillant/input/doc.go TcxV9pw1prv3uj4gfzxkbgtEFV4RDmP1qNmgTOrr35A
@@ -112,6 +117,7 @@ vaillant/output/boiler_snapshot.go oFp6y2V4SCoqkiFYVYCCgTNoL5Ml9kQpRJhO0t5UDjg M
 vaillant/output/cache.go iN4GnySSMX1FMEeTfI01vZDWqUYMsE6dHXvKAEtmDXo NewSemanticCacheStore
 vaillant/output/cache_hydration.go v06mLZjnG29EH/DY0N9BeCsonPqKkrjxr1SRRKgQ8v4 CacheHydrationFromSnapshot BoilerSnapshotFromGraphQL CacheZones
 vaillant/output/codecs.go dW2GYFRBeNcBcVs6oomQhYijo4IuE32LE6oAy3trUfI circuitStateNames CircuitsManagedByFunctionModule ResolveAssociatedCircuitInstance HasLiveCylinderEvidence DecodeDhwMode
+vaillant/output/controller_config_registration.go 6JHrNtoRO3ohvSw+N8TlKG2S3UXCP7BU7ZR/EEg6Iy0 DeclareControllerConfigMethods
 vaillant/output/descriptors.go V5YHZAaexXPdkXDFbneVXpAGqIhzJxJ50i4qMK8+7Mw viewTreeNodes viewAttributes viewMethods
 vaillant/output/doc.go onwqBnwqHKO1n4zT8//rHEMRLTJ+RpPvtAfIdBWVbhs
 vaillant/output/function_module.go 0s9XVwszeZ+pYmaIlwr5THGc8ejN87SX4PHJhmjYHS4 SolarStatusFromSnapshot CylinderStatusesFromSnapshots PublishedFunctionModuleInterpretation

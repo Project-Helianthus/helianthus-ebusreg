@@ -287,6 +287,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		if reply != nil {
 			if payload, ok := sweepPayload(key.RegisterSelector, reply.Data); ok {
 				receivedAt = p.now()
+				p.observeSweptControllerRead(request, read, witness, reply.Data, receivedAt, maxAge)
 				return payload, nil
 			}
 		}

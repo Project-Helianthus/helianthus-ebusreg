@@ -1,0 +1,98 @@
+package owner
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+)
+
+type controllerConfigBus struct {
+	write, read []protocol.Frame
+	reply       []byte
+	delivery    protocol.RequestDelivery
+	afterWrite  func()
+}
+
+func (b *controllerConfigBus) SendOnce(_ context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error) {
+	b.write = append(b.write, frame)
+	if b.afterWrite != nil {
+		b.afterWrite()
+	}
+	return b.delivery, &protocol.Frame{Data: []byte{0}}, nil
+}
+
+func (b *controllerConfigBus) Send(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	b.read = append(b.read, frame)
+	return &protocol.Frame{Data: b.reply}, nil
+}
+
+func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
+	const target, source = byte(0x15), byte(0x31)
+	identity := registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "controller-720", SerialNumber: t.Name()}
+	for _, tc := range []struct {
+		name       string
+		flags      byte
+		index      byte
+		value      string
+		delivery   protocol.RequestDelivery
+		replace    bool
+		wantWrites int
+		wantReads  int
+		wantError  bool
+	}{
+		{"matching setting", 2, 1, "19.5", protocol.RequestSent, false, 1, 1, false},
+		{"read-only setting", 0, 1, "19.5", protocol.RequestSent, false, 0, 0, true},
+		{"neighboring setting", 2, 2, "19.5", protocol.RequestSent, false, 0, 0, true},
+		{"outside shipped bounds", 2, 1, "101", protocol.RequestSent, false, 0, 0, true},
+		{"delivery unknown", 2, 1, "19.5", protocol.RequestDeliveryUnknown, false, 1, 0, true},
+		{"setting changes during dispatch", 2, 1, "19.5", protocol.RequestSent, true, 1, 0, true},
+		{"readback mismatch", 2, 1, "20", protocol.RequestSent, false, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			p := &vaillantSemanticPoller{
+				reg: newTestRegistry(identity), source: source, controller: target, installationCtx: ctx,
+				installationSession: &energyCatalogueSession{}, nowFn: func() time.Time { return time.Unix(1, 0) },
+				zones: map[byte]*vaillantZoneSnapshot{1: {Present: true}, 2: {Present: true}},
+			}
+			witness := p.nativeDeviceWitness(target)
+			selector := input.B524Selector{Opcode: 2, Group: 3, Instance: 1, Register: 0x0022, Operation: input.OperationRead}
+			reply := binary.LittleEndian.AppendUint32([]byte{tc.flags, 3, 0x22, 0x00}, math.Float32bits(19.5))
+			p.observeControllerWriteAccess(protocol.Frame{Source: source, Target: target}, selector, witness, reply)
+			bus := &controllerConfigBus{reply: reply, delivery: tc.delivery}
+			if tc.replace {
+				bus.afterWrite = func() { p.SetSourceAndCompanion(source+1, 0) }
+			}
+			writer := boundControllerConfig{poller: p, target: target, authority: witness.IdentityAuthority}
+			err := writer.set(ctx, bus, "set_zone_config", &tc.index, "heating_zone_room_manual_temperature_setpoint", tc.value)
+			if (err != nil) != tc.wantError || len(bus.write) != tc.wantWrites || len(bus.read) != tc.wantReads {
+				t.Fatalf("write outcome = %v, %d writes and %d reads", err, len(bus.write), len(bus.read))
+			}
+			if len(bus.write) > 0 {
+				frame := bus.write[0]
+				wire := []byte{2, 1, 3, 1, 0x22, 0, 0, 0, 0x9c, 0x41}
+				if tc.value == "20" {
+					wire[8] = 0xa0
+				}
+				if frame.Source != source || frame.Target != target || frame.Primary != 0xb5 || frame.Secondary != 0x24 ||
+					!bytes.Equal(frame.Data, wire) {
+					t.Fatalf("unexpected native write %+v, want %x", frame, wire)
+				}
+			}
+			if len(bus.read) > 0 && !bytes.Equal(bus.read[0].Data, []byte{2, 0, 3, 1, 0x22, 0}) {
+				t.Fatalf("readback changed selector: %+v", bus.read[0])
+			}
+			if tc.wantWrites == 0 && tc.value == "19.5" && !errors.Is(err, errControllerConfigRoute) {
+				t.Fatalf("unowned setting did not fail at admission: %v", err)
+			}
+		})
+	}
+}

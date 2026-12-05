@@ -3,6 +3,8 @@ package owner
 import (
 	"context"
 	"fmt"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 )
 
 func (p *vaillantSemanticPoller) SetZoneTimeProgram(ctx context.Context, zone int, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
@@ -101,17 +103,17 @@ func (p *vaillantSemanticPoller) readB555Config(ctx context.Context, zone, hc by
 // readB555Slots reads B555 A4 slots-per-day response for a zone+HC.
 func (p *vaillantSemanticPoller) readB555Slots(ctx context.Context, zone, hc byte) ([]int, bool) {
 	data, ok := p.readB555Frame(ctx, []byte{b555OpcodeSlotsRead, zone, hc})
-	if !ok || len(data) < 9 {
+	if !ok {
 		return nil, false
 	}
-	status := data[0]
-	if status != 0x00 {
+	observation := thermal.EvaluateB555(thermal.B555Selector{Operation: b555OpcodeSlotsRead, Direction: "reply"}, data)
+	if observation.Reason != "" {
 		return nil, false
 	}
-	// A4 layout: status(1)+Mon(1)+Tue(1)+Wed(1)+Thu(1)+Fri(1)+Sat(1)+Sun(1)+pad(1) = 9 bytes
-	slots := make([]int, 7)
-	for i := 0; i < 7 && i+1 < len(data); i++ {
-		slots[i] = int(data[i+1])
+	days := [...]string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+	slots := make([]int, len(days))
+	for i, day := range days {
+		slots[i] = int(observation.Fields[day])
 	}
 	return slots, true
 }
@@ -119,20 +121,20 @@ func (p *vaillantSemanticPoller) readB555Slots(ctx context.Context, zone, hc byt
 // readB555Timer reads a single timer slot from B555 A5.
 func (p *vaillantSemanticPoller) readB555Timer(ctx context.Context, zone, hc, weekday, slotIdx byte) *vaillantScheduleTimerSlot {
 	data, ok := p.readB555Frame(ctx, []byte{b555OpcodeTimerRead, zone, hc, weekday, slotIdx})
-	if !ok || len(data) < 7 {
+	if !ok {
 		return nil
 	}
-	status := data[0]
-	if status != 0x00 {
+	observation := thermal.EvaluateB555(thermal.B555Selector{Operation: b555OpcodeTimerRead, Direction: "reply"}, data)
+	if observation.Reason != "" {
 		return nil
 	}
 	slot := &vaillantScheduleTimerSlot{
-		StartHour:   int(data[1]),
-		StartMinute: int(data[2]),
-		EndHour:     int(data[3]),
-		EndMinute:   int(data[4]),
+		StartHour:   int(observation.Fields["start_hour"]),
+		StartMinute: int(observation.Fields["start_minute"]),
+		EndHour:     int(observation.Fields["end_hour"]),
+		EndMinute:   int(observation.Fields["end_minute"]),
 	}
-	tempRaw := uint16(data[5]) | uint16(data[6])<<8
+	tempRaw := observation.Fields["setpoint_raw"]
 	if tempRaw != 0xFFFF {
 		v := float64(tempRaw) / 10.0
 		slot.TemperatureC = &v

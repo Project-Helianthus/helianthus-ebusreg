@@ -27,6 +27,22 @@ func TestVaillantScheduleAcquisitionImportsNoPublicationPackages(t *testing.T) {
 	}
 }
 
+func TestVaillantB555ScheduleUsesIndexedIntervalDomain(t *testing.T) {
+	h := newVaillantPublicationHarness(t, "")
+	program := vaillantPublicationProgram{zone: 0, hc: b555HCHeating}
+	h.site.slots[program] = []byte{1, 0, 0, 0, 0, 0, 0, 17}
+	h.site.timers[vaillantPublicationTimer{program: program}] = []byte{5, 60, 6, 30, 0xff, 0xff}
+	h.poll("startup_discovery", h.poller.refreshDiscovery)
+
+	counts, ok := h.poller.readB555Slots(h.ctx, program.zone, program.hc)
+	if !ok || !reflect.DeepEqual(counts, []int{1, 0, 0, 0, 0, 0, 0}) {
+		t.Fatalf("weekday counts = %v, available %t", counts, ok)
+	}
+	if slot := h.poller.readB555Timer(h.ctx, program.zone, program.hc, 0, 0); slot != nil {
+		t.Fatalf("interval with invalid start minute was accepted: %+v", slot)
+	}
+}
+
 // Every field of a native program, configuration, day and timer slot carries
 // a distinct value, so a mapping that drops or swaps any field fails.
 func TestVaillantPublicationOwnerMapsNativeSchedulePrograms(t *testing.T) {

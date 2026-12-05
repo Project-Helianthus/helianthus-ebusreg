@@ -6,6 +6,7 @@ package heat
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 	"sync"
@@ -17,9 +18,16 @@ import (
 // Publisher owns one thermal batch sequence and the bindings whose committed
 // link is an operator link. Publish is safe for concurrent use.
 type Publisher struct {
-	mu       sync.Mutex
-	next     uint64
-	operator map[semreg.NativeBindingID]struct{}
+	publishMu        sync.Mutex
+	dhw              map[semreg.CandidateID]publishedDHW
+	controllerFacts  map[semreg.CandidateID]publishedDHW
+	zoneExecutors    map[semreg.CapabilityInstanceID]zoneExecutorRegistration
+	zoneCapabilities map[semreg.ResourceID]semreg.CapabilityInstance
+	qualifiedZones   map[semreg.NativeBindingID]semreg.Uint64
+	zoneSources      map[semreg.ResourceID]bool
+	mu               sync.Mutex
+	next             uint64
+	operator         map[semreg.NativeBindingID]semreg.ResourceID
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -40,6 +48,8 @@ func (p *Publisher) Publish(ctx context.Context, session semdriver.Session, stat
 	if p == nil {
 		return errors.New("heat: nil publisher")
 	}
+	p.publishMu.Lock()
+	defer p.publishMu.Unlock()
 	replaced, err := p.publish(ctx, session, statement)
 	if err == nil || !operatorLinkRejected(err) || !replaced {
 		return err
@@ -55,7 +65,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 {
 		return false, nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
@@ -71,6 +81,11 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var buildErr error
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
+	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
+	var settings map[byte]zoneSetting
+	var capabilities map[semreg.ResourceID]semreg.CapabilityInstance
+	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedZones))
+	maps.Copy(qualified, p.qualifiedZones)
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
 		if batch.Sequence == "" {
 			batch.Sequence = p.nextSequence()
@@ -79,7 +94,18 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
+			dhw = p.stageDHW(batch, index, "", statement.DHWReadings)
+			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
+			capabilities = p.stageZoneCapabilities(batch, nil)
 			return
+		}
+		if batch.Sequence == "1" {
+			batch.SourceUpserts = []semreg.SourceDescriptor{{
+				SourceID: source, SourceEpochID: epoch, ProtocolID: "ebus.native",
+				ProfileID: "ebusreg.vaillant.thermal", ProfileVersion: "1",
+				RegistryEvidence: evidenceRef(index.rootEvidence), StartedAt: batch.ObservedAt,
+				State: semreg.SourceCurrent, Revision: "1",
+			}}
 		}
 		binding := semreg.NativeBindingID("binding.thermal." + digestParts("binding", string(index.root)))
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
@@ -105,11 +131,25 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
+		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
+		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
+			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
+		})
 		sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
-		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, p.committedOperatorLinks())
+		committedLinks := p.committedOperatorLinks()
+		settings = p.zoneSettings(batch, session.Native(), index, statement, links, pending, committedLinks, qualified)
+		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, committedLinks)
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
+		var readings []DHWReading
+		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
+			readings = statement.DHWReadings
+		}
+		dhw = p.stageDHW(batch, index, dhwBinding, readings)
+		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
+		capabilities = p.stageZoneCapabilities(batch, settings)
 	})
 	if err != nil {
 		return false, err
@@ -127,6 +167,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if err := tx.Stage(batch); err != nil {
 		return false, err
 	}
+	if err := p.declareZoneSettings(session, tx, batch.FactUpserts, settings); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		if operatorLinkRejected(err) {
 			return p.noteReplacements(upserts, pending), err
@@ -134,6 +177,17 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		return false, err
 	}
 	p.noteOperatorLinks(pending)
+	p.dhw = dhw
+	p.controllerFacts = controllerFacts
+	p.removeZoneExecutors(settings)
+	p.zoneCapabilities = capabilities
+	if len(capabilities) > 0 && p.zoneSources == nil {
+		p.zoneSources = make(map[semreg.ResourceID]bool)
+	}
+	for resource := range capabilities {
+		p.zoneSources[resource] = true
+	}
+	p.qualifiedZones = qualified
 	committed = true
 	return false, nil
 }
@@ -169,7 +223,7 @@ func carryOperatorLinks(built, pending []semreg.IdentityLink) []semreg.IdentityL
 // omitCommittedOperatorLinks drops a built link whose binding already has a
 // committed operator link. A pending link for that binding, including a
 // withdrawal, stays. An empty committed set returns links unchanged.
-func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed map[semreg.NativeBindingID]struct{}) []semreg.IdentityLink {
+func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) []semreg.IdentityLink {
 	if len(committed) == 0 {
 		return links
 	}
@@ -187,17 +241,26 @@ func omitCommittedOperatorLinks(links, pending []semreg.IdentityLink, committed 
 	return out
 }
 
-func (p *Publisher) committedOperatorLinks() map[semreg.NativeBindingID]struct{} {
+func effectiveResource(binding semreg.NativeBindingID, carried []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) semreg.ResourceID {
+	for _, link := range carried {
+		if link.BindingID == binding {
+			return linkedResource(link)
+		}
+	}
+	return committed[binding]
+}
+
+func linkedResource(link semreg.IdentityLink) semreg.ResourceID {
+	if link.State == semreg.LinkWithdrawn || link.Resource == nil {
+		return ""
+	}
+	return *link.Resource
+}
+
+func (p *Publisher) committedOperatorLinks() map[semreg.NativeBindingID]semreg.ResourceID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.operator) == 0 {
-		return nil
-	}
-	out := make(map[semreg.NativeBindingID]struct{}, len(p.operator))
-	for id := range p.operator {
-		out[id] = struct{}{}
-	}
-	return out
+	return maps.Clone(p.operator)
 }
 
 func (p *Publisher) noteOperatorLinks(pending []semreg.IdentityLink) {
@@ -207,14 +270,14 @@ func (p *Publisher) noteOperatorLinks(pending []semreg.IdentityLink) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.operator == nil {
-		p.operator = map[semreg.NativeBindingID]struct{}{}
+		p.operator = make(map[semreg.NativeBindingID]semreg.ResourceID)
 	}
 	for _, link := range pending {
 		if link.State == semreg.LinkWithdrawn {
 			delete(p.operator, link.BindingID)
 			continue
 		}
-		p.operator[link.BindingID] = struct{}{}
+		p.operator[link.BindingID] = linkedResource(link)
 	}
 }
 
@@ -226,14 +289,15 @@ func (p *Publisher) noteReplacements(upserts, pending []semreg.IdentityLink) boo
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.operator == nil {
-		p.operator = map[semreg.NativeBindingID]struct{}{}
+		p.operator = make(map[semreg.NativeBindingID]semreg.ResourceID)
 	}
 	noted := false
 	for _, link := range upserts {
 		if pendingID[link.BindingID] {
 			continue
 		}
-		p.operator[link.BindingID] = struct{}{}
+		// The refusal protects an existing link but does not identify its target.
+		p.operator[link.BindingID] = ""
 		noted = true
 	}
 	return noted

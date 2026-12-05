@@ -91,6 +91,7 @@ func timerFields(operation byte, logical []byte) (map[string]uint16, roweval.Rea
 		}
 		return fields, ""
 	case 0xa4:
+		// The ninth logical byte counts 24-hour slots independently of the weekday slots.
 		return map[string]uint16{
 			"monday": uint16(logical[1]), "tuesday": uint16(logical[2]), "wednesday": uint16(logical[3]),
 			"thursday": uint16(logical[4]), "friday": uint16(logical[5]), "saturday": uint16(logical[6]),

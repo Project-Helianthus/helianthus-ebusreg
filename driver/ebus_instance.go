@@ -43,6 +43,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	cfg, open, hold := i.cfg, i.open, i.holdPolling
 	i.mu.Unlock()
 
+	if session == nil {
+		return errors.New("ebus factory requires a session")
+	}
+	registry := session.Native()
+	if registry == nil {
+		return errors.New("ebus factory requires a native registry")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -56,8 +63,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	runCtx = owner.ContextWithInstallationSession(runCtx, session)
-	acquired.Begin(runCtx)
-
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.started {
@@ -65,6 +70,12 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		closeSubstrate(substrate)
 		return errors.New("instance already started")
 	}
+	if err := registerFactoryIndex(registry, i.key, acquired); err != nil {
+		cancel()
+		closeSubstrate(substrate)
+		return err
+	}
+	acquired.Begin(runCtx)
 	i.started = true
 	i.cancel = cancel
 	i.runCtx = runCtx

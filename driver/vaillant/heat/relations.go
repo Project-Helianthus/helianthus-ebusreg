@@ -54,7 +54,7 @@ func buildRelations(statement Statement, index graphIndex, stamp originStamp) ([
 func relation(id string, from, to semreg.ResourceID, evidence string, stamp originStamp) semreg.RelationInstance {
 	ref := evidenceRef(evidence)
 	return semreg.RelationInstance{
-		Definition: semreg.DefinitionRef{Pack: thermalPack, ID: semreg.DefinitionID(id), Version: thermalPack.Version},
+		Definition: semreg.PackElement(semreg.DefinitionRef{Pack: thermalPack, ID: semreg.DefinitionID(id), Version: thermalPack.Version}),
 		From:       from,
 		To:         to,
 		State:      semreg.LinkQualified,

@@ -438,8 +438,7 @@ func (p *vaillantSemanticPoller) refreshCircuitsStartup(ctx context.Context) {
 		if !ok || circuitTypeRaw == nil {
 			continue
 		}
-		switch *circuitTypeRaw {
-		case 0x0000, 0x00FF, 0xFFFF:
+		if absentCircuitType(*circuitTypeRaw) {
 			if snapshot, known := p.readDhwPseudoCircuitStartupEvidence(ctx, instance); snapshot != nil {
 				snapshot.Controller = controller
 				updates[instance] = snapshot
@@ -449,13 +448,12 @@ func (p *vaillantSemanticPoller) refreshCircuitsStartup(ctx context.Context) {
 			}
 			inactive[instance] = struct{}{}
 			continue
-		default:
-			updates[instance] = &vaillantCircuitSnapshot{
-				Instance:       instance,
-				Active:         true,
-				Controller:     controller,
-				CircuitTypeRaw: cloneUint16Ptr(circuitTypeRaw),
-			}
+		}
+		updates[instance] = &vaillantCircuitSnapshot{
+			Instance:       instance,
+			Active:         true,
+			Controller:     controller,
+			CircuitTypeRaw: cloneUint16Ptr(circuitTypeRaw),
 		}
 	}
 	if len(updates) == 0 && len(inactive) == 0 {

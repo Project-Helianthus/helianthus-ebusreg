@@ -98,9 +98,10 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 		t.Fatalf("zone route and capability do not match: %+v %+v", route, snap.Capabilities)
 	}
 	quantity := semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "29465", Exponent10: -2}}
+	const dispatchBudget = 5 * time.Second
 	request := semdriver.OperationRequest{
 		AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: route.Route.CapabilityInstance,
-		Operation: route.Operation, Timeout: time.Second,
+		Operation: route.Operation, Timeout: dispatchBudget,
 		ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
 		ExpectedCapabilityInstanceRevision: snap.Capabilities[0].Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
 		ExpectedSourceEpochID: route.Route.SourceEpochID, Preconditions: []operation.Precondition{},
@@ -124,7 +125,7 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 	}
 	// Give the write and committed readback the full dispatch budget after
 	// setup and the refusal probes.
-	dispatchCtx, cancelDispatch := context.WithTimeout(fixtureCtx, 5*time.Second)
+	dispatchCtx, cancelDispatch := context.WithTimeout(fixtureCtx, dispatchBudget)
 	defer cancelDispatch()
 	result, err := session.ScopedOperations().Invoke(dispatchCtx, request)
 	if expireSetup && setupCtx.Err() != context.Canceled {

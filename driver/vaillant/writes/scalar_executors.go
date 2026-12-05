@@ -280,6 +280,17 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 		return encodeSystemSwitch(field)
 	case "room_control":
 		return encodeRoomControl(field)
+	case "zone_holiday_date":
+		return encodeConfigText(field, systemconfig.ValueHolidayDate)
+	case "zone_holiday_clock_time":
+		return encodeConfigText(field, systemconfig.ValueHolidayClockTime)
+	case "zone_operating_mode":
+		token, ok := symbolToken(field, "ebusreg.heating_zone_operating_mode")
+		if !ok {
+			return nil, false
+		}
+		payload, err := systemconfig.EncodeValue(systemconfig.ConfigFieldSpec{ValueType: systemconfig.ValueZoneOperatingMode}, token)
+		return payload, err == nil
 	case "maintenance_date":
 		if field.Value.Kind != semreg.ValueText || field.Value.Text == nil {
 			return nil, false
@@ -289,6 +300,14 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func encodeConfigText(field semreg.TypedField, valueType systemconfig.ValueType) ([]byte, bool) {
+	if field.Value.Kind != semreg.ValueText || field.Value.Text == nil {
+		return nil, false
+	}
+	payload, err := systemconfig.EncodeValue(systemconfig.ConfigFieldSpec{ValueType: valueType}, *field.Value.Text)
+	return payload, err == nil
 }
 
 func encodeKelvin(field semreg.TypedField) ([]byte, bool) {

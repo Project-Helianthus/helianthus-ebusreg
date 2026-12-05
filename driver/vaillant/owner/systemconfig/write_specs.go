@@ -35,6 +35,12 @@ const (
 	ValueCString
 	// ValueDateThreeByte is the value date three byte value of the Vaillant owner.
 	ValueDateThreeByte
+	// ValueHolidayDate accepts the holiday cancellation date.
+	ValueHolidayDate
+	// ValueHolidayClockTime encodes hours, minutes and seconds.
+	ValueHolidayClockTime
+	// ValueZoneOperatingMode encodes the driver zone mode as an unsigned word.
+	ValueZoneOperatingMode
 )
 
 // ConfigFieldSpec describes a B524 register for config mutations.
@@ -160,7 +166,16 @@ func EncodeValue(spec ConfigFieldSpec, raw string) ([]byte, error) {
 	case ValueCString:
 		return encodeCStringValue(raw, spec.MaxLen)
 	case ValueDateThreeByte:
+		if strings.TrimSpace(raw) == "2015-01-01" {
+			return nil, fmt.Errorf("sentinel date 2015-01-01 rejected: %w", ebuserrors.ErrInvalidPayload)
+		}
 		return encodeDateThreeByteValue(raw)
+	case ValueHolidayDate:
+		return encodeDateThreeByteValue(raw)
+	case ValueHolidayClockTime:
+		return encodeHolidayClockTime(raw)
+	case ValueZoneOperatingMode:
+		return encodeZoneOperatingMode(raw)
 	default:
 		return nil, fmt.Errorf("unsupported value encoding: %w", ebuserrors.ErrInvalidPayload)
 	}
@@ -196,10 +211,32 @@ func encodeDateThreeByteValue(raw string) ([]byte, error) {
 	if year < 2000 || year > 2099 {
 		return nil, fmt.Errorf("year %d out of range [2000, 2099]: %w", year, ebuserrors.ErrInvalidPayload)
 	}
-	if trimmed == "2015-01-01" {
-		return nil, fmt.Errorf("sentinel date 2015-01-01 rejected: %w", ebuserrors.ErrInvalidPayload)
-	}
 	return []byte{byte(t.Day()), byte(t.Month()), byte(year - 2000)}, nil
+}
+
+func encodeHolidayClockTime(raw string) ([]byte, error) {
+	const layout = "15:04:05"
+	value := strings.TrimSpace(raw)
+	t, err := time.Parse(layout, value)
+	if err != nil || t.Format(layout) != value {
+		return nil, fmt.Errorf("invalid clock time %q (expected HH:MM:SS): %w", raw, ebuserrors.ErrInvalidPayload)
+	}
+	// The nonzero write layout is a hypothesis based on the inverse read codec.
+	return []byte{byte(t.Hour()), byte(t.Minute()), byte(t.Second())}, nil
+}
+
+func encodeZoneOperatingMode(raw string) ([]byte, error) {
+	switch raw {
+	case "off":
+		return []byte{0, 0}, nil
+	case "auto":
+		return []byte{1, 0}, nil
+	case "manual":
+		// Code 2 carries the native label Day on controller-700.
+		return []byte{2, 0}, nil
+	default:
+		return nil, fmt.Errorf("invalid zone operating mode %q (expected off, auto or manual): %w", raw, ebuserrors.ErrInvalidPayload)
+	}
 }
 
 func parseBoolString(raw string) (bool, bool) {
@@ -268,9 +305,19 @@ func ConfirmDecodableReadback(spec ConfigFieldSpec, payload []byte) error {
 		return nil
 	case ValueCString:
 		return nil
-	case ValueDateThreeByte:
+	case ValueDateThreeByte, ValueHolidayDate:
 		if len(payload) < 3 {
 			return fmt.Errorf("date payload too short: %w", ebuserrors.ErrInvalidPayload)
+		}
+		return nil
+	case ValueHolidayClockTime:
+		if len(payload) < 3 {
+			return fmt.Errorf("clock time payload too short: %w", ebuserrors.ErrInvalidPayload)
+		}
+		return nil
+	case ValueZoneOperatingMode:
+		if len(payload) < 2 {
+			return fmt.Errorf("zone operating mode payload too short: %w", ebuserrors.ErrInvalidPayload)
 		}
 		return nil
 	case ValueEnumUint16:
@@ -307,11 +354,13 @@ func ConfigReadbackMatchesWrite(spec ConfigFieldSpec, written, readback []byte) 
 		wTrimmed := bytes.TrimRight(written, "\x00")
 		rTrimmed := bytes.TrimRight(readback, "\x00")
 		return bytes.Equal(wTrimmed, rTrimmed)
-	case ValueDateThreeByte:
+	case ValueDateThreeByte, ValueHolidayDate, ValueHolidayClockTime:
 		if len(written) < 3 || len(readback) < 3 {
 			return false
 		}
 		return bytes.Equal(written[:3], readback[:3])
+	case ValueZoneOperatingMode:
+		return len(written) >= 2 && len(readback) >= 2 && bytes.Equal(written[:2], readback[:2])
 	default:
 		return false
 	}

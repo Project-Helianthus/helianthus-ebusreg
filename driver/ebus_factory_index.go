@@ -100,7 +100,7 @@ vaillant/heat/feeds_dhw.go NhW44w/9cHhRksJuxVuMGIhBFmi7f99krw7XS+YuHLI DhwFeeds
 vaillant/heat/feeds_heatpump.go gSoLD3MrLTByA92Jj7iFjFvRxSuLQHHkXQVwPPjkPCg PumpFeeds
 vaillant/heat/feeds_overrun.go RkvGJruaYA6HCTNrr3Yt8+4rigFWdq2eagX1ji6xUvw OverrunFeeds
 vaillant/heat/feeds_system.go B8pMa4QeubMkqGmMc+EUJo8rAPodcp8Zk4O1J8JpQ+I SystemFeeds DeriveSystem DeriveFault
-vaillant/heat/feeds_zone.go bAv+nun+Z6iyfkvhhvzL7wt6B4TkfJFltLOXirLma3w ZoneFeeds
+vaillant/heat/feeds_zone.go hgcQWslS/gBMa9LIMFDgw2fnmC63AkQM86jjd3xj/rQ ZoneFeeds
 vaillant/heat/publisher.go G6q1YGRakXr8HO0h9xuVbHaDYYN+ZHmD5oIbupRjSbo
 vaillant/heat/relations.go L1mgrnvlYtM0Vf5Mn4fjYmR6LDZsMLWCe1ZsGbAIFPI
 vaillant/heat/resources.go y0OnFHLZsHAIHSN01NgFGVYJ7sskQz2Ok8SLwCHr0+8 DeviceResource
@@ -143,8 +143,8 @@ vaillant/writes/compound_executors.go aLqppMLAC+ZdVbFL/FJI3dt2PHRseMXMok2Vnrbs8j
 vaillant/writes/declared_writable.go htXH7zM0t/1YfCgqpVPYdmgstrpXrUYgo27GUgoWOFE
 vaillant/writes/delivery_evidence.go YSomUyl6xP8OqVegQAbjm4CG+AGxr5Fs70Ol/do0c8k
 vaillant/writes/limits.go zacfZn0SMGxwvGokT3ckN8iqEPe6/vVJNCnfPf0hV80 NewLimits QueryZoneSetpointLimits
-vaillant/writes/operations.go ZQVaNV39dLBIFxq6YEzASd7bJFlhaFFxcXO7J2i9ZoU ParseInventory Inventory Operation
-vaillant/writes/scalar_executors.go rZX5JsRijIuu/2f8yiUqCr+B5Nbdmz958Za9EZWxEsM NewScalar NewObservedScalar
+vaillant/writes/operations.go Nu2lslbUkH8pKuGS2ONyKKjnV3+A0QNDL0R8N6lpYYo ParseInventory Inventory Operation
+vaillant/writes/scalar_executors.go xlzLURqCRG8hUaApOym0PJPwVLq68a0NPQ9cRT4J8cE NewScalar NewObservedScalar
 ebusreg.operation.adaptive_heating_curve_enabled
 ebusreg.operation.boiler_installer_menu
 ebusreg.operation.boiler_phone_number
@@ -175,6 +175,7 @@ ebusreg.operation.zone_holiday_end_date
 ebusreg.operation.zone_holiday_setpoint
 ebusreg.operation.zone_holiday_start_clock_time
 ebusreg.operation.zone_holiday_start_date
+ebusreg.operation.zone_operating_mode
 ebusreg.operation.zone_quick_veto_duration
 ebusreg.operation.zone_quick_veto_temperature
 ebusreg.operation.zone_setback_temperature
@@ -182,6 +183,5 @@ thermal.operation.set_dhw_mode
 thermal.operation.set_dhw_temperature
 thermal.operation.set_mode
 thermal.operation.set_temperature
-thermal.operation.set_zone_mode
-vaillant/writes/testdata/pre_port_writes.json 66ef6k0+zaMPUMKilKo8LCG8TCrl//Qd19YVlP8GyII
+vaillant/writes/testdata/pre_port_writes.json pd/dgDCj6nVmYXhj/9em9iQotR9DjYjbwmRR0O38c6k
 `

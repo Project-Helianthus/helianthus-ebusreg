@@ -25,6 +25,11 @@ var controllerZoneFields = map[string]systemconfig.ConfigFieldSpec{
 	"zone_room_temperature_setpoint_at_quick_veto":   {RegisterGroup: 3, RegisterAddr: zoneQuickVetoTemp, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
 	"zone_quick_veto_time":                           {RegisterGroup: 3, RegisterAddr: zoneQuickVetoDuration, ValueType: systemconfig.ValueFloat32, Min: 0.5, Max: 12},
 	"zone_room_temperature_setpoint_at_holiday":      {RegisterGroup: 3, RegisterAddr: zoneHolidaySetpoint, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+	"zone_holiday_start_date":                        {RegisterGroup: 3, RegisterAddr: zoneHolidayStartDate, ValueType: systemconfig.ValueHolidayDate},
+	"zone_holiday_end_date":                          {RegisterGroup: 3, RegisterAddr: zoneHolidayEndDate, ValueType: systemconfig.ValueHolidayDate},
+	"zone_holiday_start_clock_time":                  {RegisterGroup: 3, RegisterAddr: zoneHolidayStartTime, ValueType: systemconfig.ValueHolidayClockTime},
+	"zone_holiday_end_clock_time":                    {RegisterGroup: 3, RegisterAddr: zoneHolidayEndTime, ValueType: systemconfig.ValueHolidayClockTime},
+	"heating_zone_operating_mode":                    {RegisterGroup: 3, RegisterAddr: zoneHeatingOpMode, ValueType: systemconfig.ValueZoneOperatingMode},
 }
 
 var controllerCircuitFields = map[string]systemconfig.ConfigFieldSpec{

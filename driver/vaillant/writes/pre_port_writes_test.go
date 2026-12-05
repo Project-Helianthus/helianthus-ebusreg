@@ -38,6 +38,10 @@ func TestPrePortWritesHaveOperations(t *testing.T) {
 	zoneKeys := []string{
 		"heating_zone_operating_mode",
 		"heating_zone_room_manual_temperature_setpoint",
+		"zone_holiday_end_clock_time",
+		"zone_holiday_end_date",
+		"zone_holiday_start_clock_time",
+		"zone_holiday_start_date",
 		"zone_quick_veto_time",
 		"zone_room_temperature_setpoint_at_holiday",
 		"zone_room_temperature_setpoint_at_quick_veto",

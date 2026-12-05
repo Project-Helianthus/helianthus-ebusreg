@@ -42,11 +42,11 @@ func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 
 func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operation.Outcome) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	t.Cleanup(cancel)
+	fixtureCtx, cancelFixture := context.WithCancel(context.Background())
+	t.Cleanup(cancelFixture)
 	wire := &zoneWire{value: math.Float32bits(20), wrongZone: wrongZone, unchanged: unchanged}
 	bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
-	bus.Run(ctx)
+	bus.Run(fixtureCtx)
 	identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
 	poller := &vaillantSemanticPoller{
 		reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
@@ -56,7 +56,7 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 		},
 	}
 	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1)}
-	host, err := runtime.OpenHost(ctx, life.Installation{
+	host, err := runtime.OpenHost(fixtureCtx, life.Installation{
 		Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
 		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
 	}, runtime.HostOptions{}, factory)
@@ -64,12 +64,15 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
-	if err := host.Start(ctx); err != nil {
+	if err := host.Start(fixtureCtx); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.WaitInitial(ctx); err != nil {
+	if err := host.WaitInitial(fixtureCtx); err != nil {
 		t.Fatal(err)
 	}
+	// Durable host startup must finish before the dispatch budget starts.
+	ctx, cancel := context.WithTimeout(fixtureCtx, 5*time.Second)
+	defer cancel()
 	var session semdriver.Session
 	select {
 	case session = <-factory.started:

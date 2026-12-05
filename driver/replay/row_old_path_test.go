@@ -218,7 +218,7 @@ func loadFrozenSession(t *testing.T) frozenSession {
 		if len(result.Acquisitions) == 0 {
 			t.Fatal("committed native record contains zero acquisitions")
 		}
-		t.Log("running committed per-selector and independent specification cases")
+		t.Log("QQ01_ROOT and QQ01_SESSION are unset; running committed vectors without indexed session digest checks")
 		return result
 	}
 	const prefix = "acceptance/vectors/"
@@ -714,14 +714,18 @@ func compareControllerFields(t *testing.T, frozen frozenSession) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	reg := startFactory(t, ctx, source, wire, inventory...)
-	if frozen.InputDigest != "" {
-		t.Run("retained_controller_fields", func(t *testing.T) {
-			compareControllerViews(t, ctx, reg, frozen)
-		})
-		t.Run("room_humidity_limit_maximum", func(t *testing.T) {
-			compareControllerWrite(t, ctx, reg, wire, frozen, false)
-		})
-	}
+	t.Run("retained_controller_fields", func(t *testing.T) {
+		if frozen.InputDigest == "" {
+			t.Skip("retained field comparison requires QQ01_ROOT and QQ01_SESSION")
+		}
+		compareControllerViews(t, ctx, reg, frozen)
+	})
+	t.Run("room_humidity_limit_maximum", func(t *testing.T) {
+		if frozen.InputDigest == "" {
+			t.Skip("recorded write comparison requires QQ01_ROOT and QQ01_SESSION")
+		}
+		compareControllerWrite(t, ctx, reg, wire, frozen, false)
+	})
 	t.Run("indexed_write_gaps", func(t *testing.T) {
 		checkIndexedWriteGaps(t, ctx, reg)
 	})

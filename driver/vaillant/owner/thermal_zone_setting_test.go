@@ -27,20 +27,22 @@ const zoneTestSource, zoneTestTarget, selectedZone = 0x31, 0x15, 2
 
 func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		wrongZone bool
-		unchanged bool
-		want      operation.Outcome
+		name        string
+		wrongZone   bool
+		unchanged   bool
+		expireSetup bool
+		want        operation.Outcome
 	}{
 		{name: "same zone", want: operation.OutcomeApplied},
+		{name: "setup expires after readback commit", expireSetup: true, want: operation.OutcomeApplied},
 		{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
 		{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.want) })
+		t.Run(tc.name, func(t *testing.T) { testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.want) })
 	}
 }
 
-func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operation.Outcome) {
+func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool, want operation.Outcome) {
 	t.Helper()
 	fixtureCtx, cancelFixture := context.WithCancel(context.Background())
 	t.Cleanup(cancelFixture)
@@ -48,10 +50,11 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 	bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
 	bus.Run(fixtureCtx)
 	identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
+	publisher := &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
 	poller := &vaillantSemanticPoller{
 		reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
 		bus: bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
-		thermalGraph: diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}, zones: map[byte]*vaillantZoneSnapshot{
+		thermalGraph: publisher, zones: map[byte]*vaillantZoneSnapshot{
 			selectedZone: {Instance: selectedZone, Present: true}, selectedZone + 1: {Instance: selectedZone + 1, Present: true},
 		},
 	}
@@ -70,17 +73,16 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 	if err := host.WaitInitial(fixtureCtx); err != nil {
 		t.Fatal(err)
 	}
-	// Durable host startup must finish before the dispatch budget starts.
-	ctx, cancel := context.WithTimeout(fixtureCtx, 5*time.Second)
-	defer cancel()
+	setupCtx, cancelSetup := context.WithTimeout(fixtureCtx, 5*time.Second)
+	defer cancelSetup()
 	var session semdriver.Session
 	select {
 	case session = <-factory.started:
-	case <-ctx.Done():
+	case <-setupCtx.Done():
 		status, _ := host.Snapshot(life.Ref{Driver: "ebusreg", Instance: "synthetic"})
 		t.Fatalf("thermal acquisition did not publish through the session: %+v, frames %x", status, wire.sentFrames())
 	}
-	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+	cut, err := session.SemanticInput().Capture(setupCtx, semdriver.Filter{})
 	if err != nil || len(cut.SettingRoutes) != 1 || len(cut.Snapshots) == 0 {
 		t.Fatalf("capture routes=%+v snapshots=%d error=%v", cut.SettingRoutes, len(cut.Snapshots), err)
 	}
@@ -106,17 +108,28 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 	}
 	stale := request
 	stale.ExpectedDriverGeneration = "999"
-	refused, err := session.ScopedOperations().Invoke(ctx, stale)
+	refused, err := session.ScopedOperations().Invoke(setupCtx, stale)
 	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
 		t.Fatalf("stale dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
 	}
 	nativeOnly := request
 	nativeOnly.Operation.ID = "ebusreg.operation.zone_holiday_setpoint"
-	refused, err = session.ScopedOperations().Invoke(ctx, nativeOnly)
+	refused, err = session.ScopedOperations().Invoke(setupCtx, nativeOnly)
 	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
 		t.Fatalf("native-only operation dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
 	}
-	result, err := session.ScopedOperations().Invoke(ctx, request)
+	if expireSetup {
+		// Schedule setup expiry after the real commit, before receipt capture.
+		publisher.afterCommit = cancelSetup
+	}
+	// Give the write and committed readback the full dispatch budget after
+	// setup and the refusal probes.
+	dispatchCtx, cancelDispatch := context.WithTimeout(fixtureCtx, 5*time.Second)
+	defer cancelDispatch()
+	result, err := session.ScopedOperations().Invoke(dispatchCtx, request)
+	if expireSetup && setupCtx.Err() != context.Canceled {
+		t.Fatal("readback did not reach the committed publication")
+	}
 	if err != nil || result.KernelOutcome != want {
 		t.Fatalf("zone dispatch = %+v, %v. exchanges %x", result, err, wire.sentFrames())
 	}
@@ -124,7 +137,7 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged bool, want operat
 		if result.ReadbackRelation != operation.ReadbackConfirms {
 			t.Fatalf("applied zone did not confirm its committed effect: %+v", result)
 		}
-		after, err := session.SemanticInput().Capture(ctx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
+		after, err := session.SemanticInput().Capture(dispatchCtx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
 		if err != nil || len(after.SettingRoutes) != 1 || after.SettingRoutes[0].Route != route.Route {
 			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
 		}
@@ -272,14 +285,17 @@ func (w *zoneWire) sentFrames() [][]byte {
 }
 
 type diagnosticThermalPublisher struct {
-	t    *testing.T
-	base *heat.Publisher
+	t           *testing.T
+	base        *heat.Publisher
+	afterCommit func()
 }
 
-func (p diagnosticThermalPublisher) Publish(ctx context.Context, session semdriver.Session, statement heat.Statement) error {
+func (p *diagnosticThermalPublisher) Publish(ctx context.Context, session semdriver.Session, statement heat.Statement) error {
 	err := p.base.Publish(ctx, session, statement)
 	if err != nil {
 		p.t.Logf("thermal publish: %v", err)
+	} else if p.afterCommit != nil {
+		p.afterCommit()
 	}
 	return err
 }

@@ -37,13 +37,24 @@ func TestThermalBoilerCeilingsConfirmAddressedReadback(t *testing.T) {
 			{"unavailable sentinel", operation.OutcomeAcknowledgedUnverified, ""},
 		} {
 			t.Run(setting.name+"/"+c.name, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				t.Cleanup(cancel)
+				fixtureCtx, cancelFixture := context.WithCancel(context.Background())
+				t.Cleanup(cancelFixture)
 				wire := boilerCeilingWire(setting.register, c.name)
-				session, poller := startBoilerCeilingSession(t, ctx, wire)
-				request := boilerCeilingRequest(t, ctx, session, setting.suffix)
-				checkBoilerCeilingRefusals(t, ctx, session, request, wire)
-				result, err := session.ScopedOperations().Invoke(ctx, request)
+				session, poller := startBoilerCeilingSession(t, fixtureCtx, wire)
+				setupCtx, cancelSetup := context.WithCancel(fixtureCtx)
+				defer cancelSetup()
+				request := boilerCeilingRequest(t, setupCtx, session, setting.suffix)
+				// The readback mode takes effect only after a write. Exercise
+				// the same initial refusal paths once per selector.
+				if c.want == operation.OutcomeApplied {
+					checkBoilerCeilingRefusals(t, setupCtx, session, request)
+				}
+				if len(wire.sentFrames()) != 2 {
+					t.Fatalf("refused operations reached the bus: %x", wire.sentFrames())
+				}
+				// End setup before invoking so the request's timeout starts at admission.
+				cancelSetup()
+				result, err := session.ScopedOperations().Invoke(fixtureCtx, request)
 				if err != nil || result.KernelOutcome != c.want || result.Delivery != operation.DeliverySent ||
 					result.Acknowledgement != operation.AckAccepted || result.ReadbackRelation != c.relation {
 					t.Fatalf("boiler result = %+v, %v, frames %x", result, err, wire.sentFrames())
@@ -55,12 +66,12 @@ func TestThermalBoilerCeilingsConfirmAddressedReadback(t *testing.T) {
 					t.Fatalf("frames %x, want a single write %x followed by %x", frames, wantWrite, wantRead)
 				}
 				if c.want == operation.OutcomeApplied {
-					updated := boilerCeilingRequest(t, ctx, session, setting.suffix)
+					updated := boilerCeilingRequest(t, fixtureCtx, session, setting.suffix)
 					if updated.CapabilityInstanceID != request.CapabilityInstanceID || updated.ExpectedSemanticRevision == request.ExpectedSemanticRevision {
 						t.Fatalf("readback did not advance the existing device setting: before %+v, after %+v", request, updated)
 					}
 					poller.reg.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "replacement-boiler"})
-					assertBoilerCeilingNotSent(t, ctx, session, updated)
+					assertBoilerCeilingNotSent(t, fixtureCtx, session, updated)
 					if len(wire.sentFrames()) != len(frames) {
 						t.Fatal("an admitted route sent to the replacement boiler")
 					}
@@ -154,7 +165,7 @@ func boilerCeilingRequest(t *testing.T, ctx context.Context, session semdriver.S
 	return semdriver.OperationRequest{}
 }
 
-func checkBoilerCeilingRefusals(t *testing.T, ctx context.Context, session semdriver.Session, request semdriver.OperationRequest, wire *zoneWire) {
+func checkBoilerCeilingRefusals(t *testing.T, ctx context.Context, session semdriver.Session, request semdriver.OperationRequest) {
 	t.Helper()
 	stale := request
 	stale.ExpectedDriverGeneration = "999"
@@ -168,9 +179,6 @@ func checkBoilerCeilingRefusals(t *testing.T, ctx context.Context, session semdr
 			Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Unit: "unit.kelvin", Number: number},
 		}}}
 		assertBoilerCeilingNotSent(t, ctx, session, invalid)
-	}
-	if len(wire.sentFrames()) != 2 {
-		t.Fatalf("refused operations reached the bus: %x", wire.sentFrames())
 	}
 }
 

@@ -73,12 +73,12 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 	if err := host.WaitInitial(fixtureCtx); err != nil {
 		t.Fatal(err)
 	}
-	setupCtx, cancelSetup := context.WithTimeout(fixtureCtx, 5*time.Second)
+	setupCtx, cancelSetup := context.WithCancel(fixtureCtx)
 	defer cancelSetup()
 	var session semdriver.Session
 	select {
 	case session = <-factory.started:
-	case <-setupCtx.Done():
+	default:
 		status, _ := host.Snapshot(life.Ref{Driver: "ebusreg", Instance: "synthetic"})
 		t.Fatalf("thermal acquisition did not publish through the session: %+v, frames %x", status, wire.sentFrames())
 	}
@@ -98,10 +98,9 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 		t.Fatalf("zone route and capability do not match: %+v %+v", route, snap.Capabilities)
 	}
 	quantity := semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "29465", Exponent10: -2}}
-	const dispatchBudget = 5 * time.Second
 	request := semdriver.OperationRequest{
 		AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: route.Route.CapabilityInstance,
-		Operation: route.Operation, Timeout: dispatchBudget,
+		Operation: route.Operation, Timeout: 5 * time.Second,
 		ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
 		ExpectedCapabilityInstanceRevision: snap.Capabilities[0].Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
 		ExpectedSourceEpochID: route.Route.SourceEpochID, Preconditions: []operation.Precondition{},
@@ -123,11 +122,9 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 		// Schedule setup expiry after the real commit, before receipt capture.
 		publisher.afterCommit = cancelSetup
 	}
-	// Give the write and committed readback the full dispatch budget after
-	// setup and the refusal probes.
-	dispatchCtx, cancelDispatch := context.WithTimeout(fixtureCtx, dispatchBudget)
-	defer cancelDispatch()
-	result, err := session.ScopedOperations().Invoke(dispatchCtx, request)
+	// The request supplies its own timeout. Setup can be canceled during the
+	// committed readback while the operation continues on the fixture context.
+	result, err := session.ScopedOperations().Invoke(fixtureCtx, request)
 	if expireSetup && setupCtx.Err() != context.Canceled {
 		t.Fatal("readback did not reach the committed publication")
 	}
@@ -138,7 +135,7 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 		if result.ReadbackRelation != operation.ReadbackConfirms {
 			t.Fatalf("applied zone did not confirm its committed effect: %+v", result)
 		}
-		after, err := session.SemanticInput().Capture(dispatchCtx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
+		after, err := session.SemanticInput().Capture(fixtureCtx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
 		if err != nil || len(after.SettingRoutes) != 1 || after.SettingRoutes[0].Route != route.Route {
 			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
 		}

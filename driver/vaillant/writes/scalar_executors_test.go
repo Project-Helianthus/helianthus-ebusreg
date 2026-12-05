@@ -131,6 +131,155 @@ func TestMaintenanceDateUsesLegacyEncoding(t *testing.T) {
 	}
 }
 
+func TestZoneHolidayEncodingAndReadback(t *testing.T) {
+	for _, tt := range []struct {
+		field    string
+		register uint16
+		value    string
+		payload  []byte
+	}{
+		{"zone_holiday_start_date", 0x0003, "2026-12-20", []byte{0x14, 0x0c, 0x1a}},
+		{"zone_holiday_end_date", 0x0004, "2026-12-20", []byte{0x14, 0x0c, 0x1a}},
+		{"zone_holiday_start_date", 0x0003, "2015-01-01", []byte{1, 1, 15}},
+		{"zone_holiday_end_date", 0x0004, "2015-01-01", []byte{1, 1, 15}},
+		{"zone_holiday_start_clock_time", 0x0021, "00:00:00", []byte{0, 0, 0}},
+		{"zone_holiday_end_clock_time", 0x0020, "00:00:00", []byte{0, 0, 0}},
+		{"zone_holiday_start_clock_time", 0x0021, "18:45:00", []byte{0x12, 0x2d, 0}},
+		{"zone_holiday_end_clock_time", 0x0020, "23:59:58", []byte{23, 59, 58}},
+	} {
+		t.Run(tt.field+"/"+tt.value, func(t *testing.T) {
+			owner := liveOwner()
+			owner.Instances["zone-r"] = 2
+			owner.Instances["zone-s"] = 3
+			bus := &scriptedBus{group: 3, register: tt.register}
+			executor := NewScalar(bus, func() Owner { return owner })
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			id := semreg.DefinitionID("ebusreg.operation." + tt.field)
+			dispatch.Request.Operation.ID = id
+			dispatch.Request.Arguments[0] = semreg.TypedField{ID: id, Value: semreg.Value{Kind: semreg.ValueText, Text: &tt.value}}
+			for _, readback := range []struct {
+				name     string
+				payload  []byte
+				outcome  operation.Outcome
+				relation operation.ReadbackRelation
+			}{
+				{"matching", tt.payload, operation.OutcomeApplied, operation.ReadbackConfirms},
+				{"contradicting", []byte{tt.payload[0], tt.payload[1], tt.payload[2] ^ 1}, operation.OutcomeConflict, operation.ReadbackContradicts},
+				{"missing", nil, operation.OutcomeIndeterminate, operation.ReadbackInconclusive},
+			} {
+				t.Run(readback.name, func(t *testing.T) {
+					bus.reset()
+					bus.readValue = readback.payload
+					completion, err := executor.Execute(context.Background(), dispatch)
+					frames := bus.snapshot()
+					if err != nil || len(frames) != 2 || completion.Outcome != readback.outcome ||
+						completion.Readback == nil || completion.Readback.Relation != readback.relation {
+						t.Fatalf("completion = %+v, frames = %x, error = %v", completion, frames, err)
+					}
+					assertLocalFrame(t, frames[0], 0x10, 0x08, 1, 3, 2, tt.register, tt.payload)
+					assertLocalFrame(t, frames[1], 0x10, 0x08, 0, 3, 2, tt.register, nil)
+				})
+			}
+		})
+	}
+}
+
+func TestZoneHolidayRefusesInvalidText(t *testing.T) {
+	for _, tt := range []struct {
+		operationID semreg.DefinitionID
+		values      []string
+	}{
+		{"ebusreg.operation.zone_holiday_start_date", []string{"1999-12-31", "2100-01-01", "2026-02-29", "20-12-2026"}},
+		{"ebusreg.operation.zone_holiday_end_clock_time", []string{"24:00:00", "12:60:00", "12:00:60", "1:00:00", "12:00:00.1"}},
+	} {
+		for _, value := range tt.values {
+			t.Run(value, func(t *testing.T) {
+				bus := &scriptedBus{}
+				dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+				dispatch.Request.Operation.ID = tt.operationID
+				dispatch.Request.Arguments[0] = semreg.TypedField{
+					ID: tt.operationID, Value: semreg.Value{Kind: semreg.ValueText, Text: &value},
+				}
+				completion, err := NewScalar(bus, liveOwner).Execute(context.Background(), dispatch)
+				if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+					t.Fatalf("invalid value %q: completion = %+v, frames = %v, error = %v", value, completion, bus.snapshot(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestZoneOperatingModeSymbols(t *testing.T) {
+	const id = "ebusreg.operation.zone_operating_mode"
+	const namespace = "ebusreg.heating_zone_operating_mode"
+	for _, tt := range []struct {
+		token   string
+		payload []byte
+	}{
+		{"off", []byte{0, 0}},
+		{"auto", []byte{1, 0}},
+		{"manual", []byte{2, 0}},
+		{"comfort", nil},
+		{"eco", nil},
+		{"heat", nil},
+		{"2", nil},
+		{"AUTO", nil},
+		{"", nil},
+	} {
+		t.Run(tt.token, func(t *testing.T) {
+			bus := &scriptedBus{group: 3, register: 6, readValue: tt.payload}
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			dispatch.Request.Operation.ID = id
+			dispatch.Request.Arguments[0] = semreg.TypedField{ID: namespace, Value: symbolValue(namespace, tt.token)}
+			completion, err := NewScalar(bus, liveOwner).Execute(context.Background(), dispatch)
+			frames := bus.snapshot()
+			if tt.payload == nil {
+				if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(frames) != 0 {
+					t.Fatalf("invalid token %q: completion = %+v, frames = %v, error = %v", tt.token, completion, frames, err)
+				}
+				return
+			}
+			if err != nil || completion.Outcome != operation.OutcomeApplied || len(frames) != 2 {
+				t.Fatalf("completion = %+v, frames = %v, error = %v", completion, frames, err)
+			}
+			assertLocalFrame(t, frames[0], 0x10, 0x08, 1, 3, 0x17, 6, tt.payload)
+			assertLocalFrame(t, frames[1], 0x10, 0x08, 0, 3, 0x17, 6, nil)
+		})
+	}
+}
+
+func TestZoneOperatingModeRejectsWrongBindingAndStaleGeneration(t *testing.T) {
+	const namespace = "ebusreg.heating_zone_operating_mode"
+	for _, tt := range []struct {
+		name                               string
+		requestBinding, guardBinding       semreg.NativeBindingID
+		requestGeneration, guardGeneration semreg.Uint64
+	}{
+		{"wrong request binding", "zone-s", "zone-r", "4", "4"},
+		{"wrong guard binding", "zone-r", "zone-s", "4", "4"},
+		{"unknown binding", "unknown", "unknown", "4", "4"},
+		{"stale request generation", "zone-r", "zone-r", "3", "4"},
+		{"stale guard generation", "zone-r", "zone-r", "4", "3"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := liveOwner()
+			owner.Instances["zone-s"] = 2
+			bus := &scriptedBus{}
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			dispatch.Request.Operation.ID = "ebusreg.operation.zone_operating_mode"
+			dispatch.Request.Arguments[0] = semreg.TypedField{ID: namespace, Value: symbolValue(namespace, "manual")}
+			dispatch.Request.BindingID = tt.requestBinding
+			dispatch.Guard.BindingID = tt.guardBinding
+			dispatch.Request.ExpectedDriverGeneration = tt.requestGeneration
+			dispatch.Guard.DriverGeneration = tt.guardGeneration
+			completion, err := NewScalar(bus, func() Owner { return owner }).Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+				t.Fatalf("completion = %+v, frames = %v, error = %v", completion, bus.snapshot(), err)
+			}
+		})
+	}
+}
+
 func TestScalarReadbackRequiresMatchingAddressedReply(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

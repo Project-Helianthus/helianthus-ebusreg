@@ -425,12 +425,16 @@ func TestThermalDhwFeed(t *testing.T) {
 	mustNamespace(t, Apply(special, textAt(special, "9", "hot-water", "controller-700", 0)), "9")
 	mustSymbol(t, Apply(mode, codeAt(mode, 0, "hot-water", "controller-700", 0)), "thermal.mode.dhw", "off", "thermal.dimension.dhw", "hot-water")
 	mustSymbol(t, Apply(mode, codeAt(mode, 1, "hot-water", "controller-700", 0)), "thermal.mode.dhw", "auto", "thermal.dimension.dhw", "hot-water")
-	mustProjection(t, Apply(mode, codeAt(mode, 2, "hot-water", "controller-700", 0)), "Day")
+	day := Apply(mode, codeAt(mode, 2, "hot-water", "controller-700", 0))
+	mustSymbol(t, day, "thermal.mode.dhw", "manual", "thermal.dimension.dhw", "hot-water")
+	if day.NativeText != "Day" {
+		t.Fatalf("family 700 code 2 native label = %q", day.NativeText)
+	}
 	mustSymbol(t, Apply(mode, codeAt(mode, 2, "hot-water", "controller-720", 0)), "thermal.mode.dhw", "manual", "thermal.dimension.dhw", "hot-water")
 	timed := Apply(mode, codeAt(mode, 1, "hot-water", "controller-720", 0))
-	mustProjection(t, timed, "TimeControlled")
-	if timed.Status == StatusFed {
-		t.Fatal("time controlled became timed")
+	mustSymbol(t, timed, "thermal.mode.dhw", "auto", "thermal.dimension.dhw", "hot-water")
+	if timed.NativeText != "TimeControlled" {
+		t.Fatalf("family 720 code 1 native label = %q", timed.NativeText)
 	}
 	for _, row := range []Feed{top, bottom, first, second} {
 		got := Apply(row, textAt(row, "40", "store-candidate", row.Families[0], 0))

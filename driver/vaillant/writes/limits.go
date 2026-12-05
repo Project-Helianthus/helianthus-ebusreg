@@ -189,6 +189,13 @@ func (l *Limits) queryRow(ctx context.Context, live Owner, row Row, staged map[l
 }
 
 func (l *Limits) queryLocal(ctx context.Context, live Owner, row Row, staged map[limitKey]semdriver.ValueLimits) queryFate {
+	switch row.Operation {
+	case "ebusreg.operation.dhw_temperature_setpoint":
+		row.Operation = "thermal.operation.set_dhw_temperature"
+		row.Selector.Instance = "ff"
+	case "thermal.operation.set_dhw_mode":
+		return fateContinue
+	}
 	numbers, ok := parseSelector(row.Selector)
 	if !ok {
 		return fateContinue
@@ -264,9 +271,6 @@ func configFrame(live Owner, numbers selectorNumbers, zone byte) protocol.Frame 
 }
 
 func codecOf(row Row) (spanCodec, bool) {
-	if row.Selector.Family == "local" && row.Selector.Group == "01" && row.Selector.Register == "0004" {
-		return spanCodec{width: 4, unit: "unit.kelvin", kelvin: true}, true
-	}
 	switch row.Kind {
 	case "kelvin_celsius":
 		return spanCodec{width: 4, unit: "unit.kelvin", kelvin: true}, true

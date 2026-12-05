@@ -45,11 +45,11 @@ func DhwFeeds() []Feed {
 				"controller-700": {
 					{Value: 0, Label: "Off", Token: "off"},
 					{Value: 1, Label: "Auto", Token: "auto"},
-					{Value: 2, Label: "Day"},
+					{Value: 2, Label: "Day", Token: "manual"},
 				},
 				"controller-720": {
 					{Value: 0, Label: "Off", Token: "off"},
-					{Value: 1, Label: "TimeControlled"},
+					{Value: 1, Label: "TimeControlled", Token: "auto"},
 					{Value: 2, Label: "Manual", Token: "manual"},
 				},
 			},

@@ -1,8 +1,13 @@
 package writes
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
+
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
 func TestPrePortWritesHaveOperations(t *testing.T) {
@@ -98,8 +103,15 @@ func TestPrePortWritesHaveOperations(t *testing.T) {
 	if mode.Operation != "thermal.operation.set_mode" || mode.Key != "" || mode.Selector.Group != "00" || mode.Selector.Register != "0007" || mode.Kind != "system_switch" || mode.Selector.Instance != "00" {
 		t.Fatalf("system mode = %+v", mode)
 	}
-	if bySurface["ebusreg"]["dhw_operating_mode"].Selector.Register != "0003" || bySurface["ebusreg"]["dhw_temperature_setpoint"].Selector.Register != "0004" || bySurface["ebusreg"]["dhw_temperature_setpoint"].Selector.Group != "01" {
-		t.Fatal("group 01 registers 0003 and 0004 missing")
+	for _, entry := range []struct{ key, id, register, kind, argument string }{
+		{"dhw_operating_mode", "thermal.operation.set_dhw_mode", "0003", "dhw_mode_codes", "thermal.mode.dhw"},
+		{"dhw_temperature_setpoint", "ebusreg.operation.dhw_temperature_setpoint", "0004", "kelvin_celsius", "ebusreg.operation.dhw_temperature_setpoint"},
+	} {
+		row := bySurface["ebusreg"][entry.key]
+		want := Selector{Family: "local", Primary: "b5", Secondary: "24", Opcode: "02", Group: "01", Register: entry.register, Instance: "00"}
+		if row.Selector != want || row.Operation != entry.id || row.Form != "scalar" || row.Kind != entry.kind || row.Argument != entry.argument {
+			t.Fatalf("DHW row %s = %+v, want selector %+v", entry.key, row, want)
+		}
 	}
 	for _, row := range rows {
 		if row.Key == "frostProtC" || row.Key == "frost_prot_c" {
@@ -327,5 +339,37 @@ func TestDeclaredWritableKeysHaveOperations(t *testing.T) {
 	}
 	if _, ok := declared.OperationForSelector("boiler", zone.Opcode, zone.Group, zone.Register); ok {
 		t.Fatal("boiler family matched a local reply")
+	}
+}
+
+func TestDhwWriteFrames(t *testing.T) {
+	const mode = "thermal.operation.set_dhw_mode"
+	const target = "ebusreg.operation.dhw_temperature_setpoint"
+	for _, tc := range []struct {
+		name, id, argument string
+		value              semreg.Value
+		body               []byte
+	}{
+		{"off", mode, "thermal.mode.dhw", symbolValue("thermal.mode.dhw", "off"), []byte{2, 1, 1, 0, 3, 0, 0, 0}},
+		{"auto", mode, "thermal.mode.dhw", symbolValue("thermal.mode.dhw", "auto"), []byte{2, 1, 1, 0, 3, 0, 1, 0}},
+		{"manual", mode, "thermal.mode.dhw", symbolValue("thermal.mode.dhw", "manual"), []byte{2, 1, 1, 0, 3, 0, 2, 0}},
+		{"50 degrees", target, target, quantityValue("unit.kelvin", "32315", -2), []byte{2, 1, 1, 0, 4, 0, 0, 0, 0x48, 0x42}},
+		{"80 degrees outside candidate range", target, target, quantityValue("unit.kelvin", "35315", -2), []byte{2, 1, 1, 0, 4, 0, 0, 0, 0xa0, 0x42}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			dispatch.Request.Operation.ID = semreg.DefinitionID(tc.id)
+			dispatch.Request.Arguments = []semreg.TypedField{{ID: semreg.DefinitionID(tc.argument), Value: tc.value}}
+			bus := &scriptedBus{group: 1, register: uint16(tc.body[4]), readValue: tc.body[6:]}
+			executor := NewScalar(bus, liveOwner)
+			result, err := executor.Execute(context.Background(), dispatch)
+			frames := bus.snapshot()
+			wantRead := bytes.Clone(tc.body[:6])
+			wantRead[1] = 0
+			if err != nil || result.Outcome != operation.OutcomeApplied || len(frames) != 2 ||
+				!bytes.Equal(frames[0].Data, tc.body) || !bytes.Equal(frames[1].Data, wantRead) {
+				t.Fatalf("result %+v, error %v, frames %+v, want %x then %x", result, err, frames, tc.body, wantRead)
+			}
+		})
 	}
 }

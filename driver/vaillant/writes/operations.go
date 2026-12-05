@@ -172,7 +172,7 @@ func knownKind(kind string) bool {
 	switch kind {
 	case "kelvin_celsius", "system_switch", "room_control", "bool_byte", "native_float32", "native_uint16", "percent_uint16", "maintenance_date", "zone_override_temperature", "zone_override_duration":
 		return true
-	case "zone_holiday_date", "zone_holiday_clock_time", "zone_operating_mode":
+	case "zone_holiday_date", "zone_holiday_clock_time", "zone_operating_mode", "dhw_mode_codes":
 		return true
 	default:
 		return false

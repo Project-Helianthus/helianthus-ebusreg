@@ -3,11 +3,13 @@ package owner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
@@ -79,6 +81,42 @@ func TestThermalBoilerCeilingsConfirmAddressedReadback(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBoilerWritesStopAtWithdrawalFence(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wire := boilerCeilingWire(0x0e, "matching")
+	session, poller := startBoilerCeilingSession(t, ctx, wire)
+	request := boilerCeilingRequest(t, ctx, session, "heat_generator_heating_flow_temperature_maximum")
+	const target = 0x08
+	bound := boundBoilerConfig{poller: poller, target: target, authority: poller.nativeDeviceWitness(target).IdentityAuthority}
+	registered := writeMethodRegistry{methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
+	if err := native.DeclareQualifiedBoilerConfigWrites(registered, semdriver.NodeRef{}, "test-scope", bound.resolve); err != nil {
+		t.Fatal(err)
+	}
+	method := registered.methods["maximum_dhw_flow_temperature_setpoint"]
+	if method == nil {
+		t.Fatal("DHW ceiling native hook was not registered")
+	}
+	(&Acquisition{poller: poller}).Suspend()
+	defer poller.ResumeAcquisition()
+	t.Run("managed", func(t *testing.T) {
+		before := len(wire.sentFrames())
+		result, err := session.ScopedOperations().Invoke(ctx, request)
+		frames := wire.sentFrames()[before:]
+		if err != nil || result.Delivery != operation.DeliveryNotSent || len(frames) != 0 {
+			t.Fatalf("suspended managed ceiling delivery = %v, error %v, frames %x", result.Delivery, err, frames)
+		}
+	})
+	t.Run("native", func(t *testing.T) {
+		before := len(wire.sentFrames())
+		_, err := method(ctx, []byte(`55.0625`))
+		frames := wire.sentFrames()[before:]
+		if !errors.Is(err, errBoilerConfigRoute) || len(frames) != 0 {
+			t.Fatalf("suspended native boiler hook error = %v, frames %x", err, frames)
+		}
+	})
 }
 
 func startBoilerCeilingSession(t *testing.T, ctx context.Context, wire *zoneWire) (semdriver.Session, *vaillantSemanticPoller) {

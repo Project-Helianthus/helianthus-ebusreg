@@ -47,6 +47,10 @@ func (b boundBoilerConfig) route(ctx context.Context) (boilerConfigRoute, bool) 
 
 func (r boilerConfigRoute) current() bool {
 	p := r.poller
+	schedule := semanticPollSchedule{pollMu: &p.pollMu}
+	if _, suspended := schedule.suspension(); suspended {
+		return false
+	}
 	p.mu.Lock()
 	routed := p.source == r.source && p.boilerAddress == r.target && p.installationCtx == r.installation
 	p.mu.Unlock()

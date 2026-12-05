@@ -30,7 +30,7 @@ var controllerZoneFields = map[string]systemconfig.ConfigFieldSpec{
 var controllerCircuitFields = map[string]systemconfig.ConfigFieldSpec{
 	"circuit_heating_curve_factor":                      {RegisterGroup: 2, RegisterAddr: circuitHeatingCurve, ValueType: systemconfig.ValueFloat32, Min: 0.1, Max: 4},
 	"heating_circuit_flow_temperature_setpoint_maximum": {RegisterGroup: 2, RegisterAddr: circuitFlowTempMax, ValueType: systemconfig.ValueFloat32, Min: 15, Max: 80},
-	"heating_circuit_flow_temperature_setpoint_minimum": {RegisterGroup: 2, RegisterAddr: circuitFlowTempMin, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
+	"circuit_flow_temperature_setpoint_minimum":         {RegisterGroup: 2, RegisterAddr: circuitFlowTempMin, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
 	"heating_circuit_outdoor_temperature_limit_maximum": {RegisterGroup: 2, RegisterAddr: circuitSummerLimit, ValueType: systemconfig.ValueFloat32, Min: 15, Max: 30},
 	"circuit_room_temperature_influence_mode":           {RegisterGroup: 2, RegisterAddr: circuitRoomTempControl, ValueType: systemconfig.ValueEnumUint16, Enum: map[string]uint16{"off": 0, "modulating": 1, "thermostat": 2}},
 	"circuit_cooling_enabled":                           {RegisterGroup: 2, RegisterAddr: circuitCoolingEnabled, ValueType: systemconfig.ValueBoolUint8},
@@ -94,6 +94,9 @@ func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *b
 	case "set_zone_config":
 		return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
 	case "set_circuit_config":
+		if field == "heating_circuit_flow_temperature_setpoint_minimum" {
+			field = "circuit_flow_temperature_setpoint_minimum"
+		}
 		return encodeIndexedControllerConfig(controllerCircuitFields, index, field, raw)
 	default:
 		return nil, fmt.Errorf("unknown controller configuration surface %q", surface)

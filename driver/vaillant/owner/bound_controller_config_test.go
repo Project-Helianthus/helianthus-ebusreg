@@ -97,6 +97,56 @@ func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
 	}
 }
 
+func TestControllerHumidityWriteWitnessUsesReplyLayout(t *testing.T) {
+	const target, source = byte(0x15), byte(0xf0)
+	selector := input.B524Selector{Opcode: 2, Register: 0x000e, Operation: input.OperationRead}
+	read := protocol.Frame{Source: source, Target: target}
+	writableReply := []byte{0x03, 0x00, 0x0e, 0x00, 0x3c, 0x00}
+	for _, tc := range []struct {
+		name        string
+		reply       []byte
+		prior       bool
+		wantWitness bool
+	}{
+		// The matching instance-echo reply is from the recorded humidity read.
+		{name: "matching instance echo", reply: []byte{0x01, 0x00, 0x00, 0x0e, 0x00, 0x3c, 0x00}, wantWitness: true},
+		{name: "different instance echo", reply: []byte{0x01, 0x01, 0x00, 0x0e, 0x00, 0x3c, 0x00}},
+		{name: "attribute bit clear", reply: []byte{0x01, 0x00, 0x0e, 0x00, 0x3c, 0x00}, prior: true},
+		{name: "attribute bit set", reply: writableReply, wantWitness: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			poller := &vaillantSemanticPoller{
+				reg:        newTestRegistry(registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "CTLV2", SerialNumber: t.Name()}),
+				controller: target, source: source, installationCtx: ctx, installationSession: &energyCatalogueSession{},
+			}
+			witness := poller.nativeDeviceWitness(target)
+			if tc.prior {
+				poller.observeControllerWriteAccess(read, selector, witness, writableReply)
+				if _, ok := poller.controllerWriteWitnesses[selector]; !ok {
+					t.Fatal("expected a write witness before observing the clear attribute bit")
+				}
+			}
+			poller.observeControllerWriteAccess(read, selector, witness, tc.reply)
+			if got, ok := poller.controllerWriteWitnesses[selector]; ok != tc.wantWitness || ok && got.witness != witness {
+				t.Fatalf("reply %x: got write witness %v (present %t), want present %t", tc.reply, got, ok, tc.wantWitness)
+			}
+			if !tc.wantWitness {
+				return
+			}
+			bus := &controllerConfigBus{delivery: protocol.RequestSent, reply: []byte{0x01, 0x00, 0x00, 0x0e, 0x00, 0x37, 0x00}}
+			writer := boundControllerConfig{poller: poller, target: target, authority: witness.IdentityAuthority}
+			if err := writer.set(ctx, bus, "set_system_config", nil, "room_humidity_limit_maximum", "55"); err != nil {
+				t.Fatal(err)
+			}
+			want := []byte{0x02, 0x01, 0x00, 0x00, 0x0e, 0x00, 0x37, 0x00}
+			if len(bus.write) != 1 || !bytes.Equal(bus.write[0].Data, want) {
+				t.Fatalf("writes = %+v, want one write with payload %x", bus.write, want)
+			}
+		})
+	}
+}
+
 func TestControllerSystemSwitchSeparatesForwardWriteFromReadback(t *testing.T) {
 	const target, source = byte(0x15), byte(0x31)
 	ctx := context.Background()

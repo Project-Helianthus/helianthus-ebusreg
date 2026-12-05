@@ -186,8 +186,7 @@ func exactControllerReply(selector input.B524Selector, reply []byte) ([]byte, bo
 
 func (p *vaillantSemanticPoller) observeControllerWriteAccess(request protocol.Frame, selector input.B524Selector, witness registry.QualifiedIdentityWitness, reply []byte) {
 	value, ok := exactControllerReply(selector, reply)
-	// The documented attribute byte is in the four-byte reply header.
-	if !ok || len(reply)-len(value) != 4 || !witness.Current || witness.IdentityAuthority.Manufacturer != "VAILLANT" ||
+	if !ok || !witness.Current || witness.IdentityAuthority.Manufacturer != "VAILLANT" ||
 		p.nativeDeviceWitness(request.Target) != witness {
 		return
 	}
@@ -209,7 +208,9 @@ func (p *vaillantSemanticPoller) observeControllerWriteAccess(request protocol.F
 	if p.installationSession == nil || p.source != request.Source || p.controller != request.Target {
 		return
 	}
-	if reply[0]&0x02 == 0 {
+	// Only the four-byte header carries the documented attribute byte.
+	// The instance-echo layout is admitted without an attribute check.
+	if len(reply)-len(value) == 4 && reply[0]&0x02 == 0 {
 		delete(p.controllerWriteWitnesses, selector)
 		if isZoneSetpointSelector(selector) {
 			delete(p.controllerThermal.zoneLimits, selector.Instance)

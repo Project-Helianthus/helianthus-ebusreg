@@ -993,6 +993,17 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 		if i < 0 || !frozen.Outcomes[i].WriterResult.Success || frozen.Outcomes[i].WriterResult.Error != "" {
 			t.Fatal("expected recorded successful controller write outcome")
 		}
+		readback := slices.IndexFunc(frozen.Acquisitions, func(frame sessionExchange) bool {
+			frame.Request = frame.Data
+			return frame.Step == step && frame.key() == read
+		})
+		if readback < 0 || frozen.Acquisitions[readback].Reply == nil {
+			t.Fatal("expected recorded controller write readback")
+		}
+		reply := hexBytes(t, *frozen.Acquisitions[readback].Reply)
+		wire.mu.Lock()
+		wire.replies[read] = reply
+		wire.mu.Unlock()
 		result, err := invoke(ctx, []byte(`{"value":"55"}`))
 		if got := wire.writes()[initialWrites:]; !slices.Equal(got, []requestKey{send}) || err != nil ||
 			string(result) != `{"success":true}` {

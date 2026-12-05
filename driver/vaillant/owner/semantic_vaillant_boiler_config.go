@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 )
 
 // vaillantConfigWriteResult is the native outcome of a boiler or system
@@ -130,7 +131,15 @@ func (p *vaillantSemanticPoller) SetBoilerConfig(ctx context.Context, fieldName 
 }
 
 func (p *vaillantSemanticPoller) fenceB509WriteConfirmShadow(target byte, addr uint16) {
-	if p == nil || p.shadow == nil || target == 0 {
+	if p == nil || target == 0 {
+		return
+	}
+	p.mu.Lock()
+	if sample, exists := p.boilerCeilings[addr]; exists && sample.owner.route.target == target {
+		delete(p.boilerCeilings, addr)
+	}
+	p.mu.Unlock()
+	if p.shadow == nil {
 		return
 	}
 
@@ -144,30 +153,9 @@ func (p *vaillantSemanticPoller) fenceB509WriteConfirmShadow(target byte, addr u
 }
 
 func (p *vaillantSemanticPoller) writeBoilerPhoneBCD(ctx context.Context, rawValue string) vaillantConfigWriteResult {
-	// Strip formatting characters, keep only digits.
-	trimmed := strings.TrimSpace(rawValue)
-	var digits []byte
-	for _, b := range []byte(trimmed) {
-		if b >= '0' && b <= '9' {
-			digits = append(digits, b)
-		}
-	}
-	if len(digits) > 16 {
-		return vaillantConfigWriteResult{Success: false, Error: fmt.Sprintf("phone number has %d digits (max 16)", len(digits))}
-	}
-
-	// Encode digits to BCD (2 digits per byte, pad with 0xF).
-	payload := make([]byte, 8)
-	for i := range payload {
-		payload[i] = 0xFF
-	}
-	for i := 0; i < len(digits); i += 2 {
-		hi := digits[i] - '0'
-		var lo byte = 0x0F
-		if i+1 < len(digits) {
-			lo = digits[i+1] - '0'
-		}
-		payload[i/2] = (hi << 4) | lo
+	payload, decoded, err := native.EncodeBoilerPhoneNumber(rawValue)
+	if err != nil {
+		return vaillantConfigWriteResult{Success: false, Error: err.Error()}
 	}
 
 	p.mu.Lock()
@@ -184,7 +172,6 @@ func (p *vaillantSemanticPoller) writeBoilerPhoneBCD(ctx context.Context, rawVal
 		return vaillantConfigWriteResult{Success: false, Error: fmt.Sprintf("b509 write failed: %v", err)}
 	}
 
-	decoded := string(digits)
 	p.mu.Lock()
 	p.boiler = boilerSnapshotWithStringConfigValue(p.boiler, "installer_phone_number", decoded)
 	p.mu.Unlock()

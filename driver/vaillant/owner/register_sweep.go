@@ -21,6 +21,7 @@ type sweepSample struct {
 	raw       []byte
 	at        time.Time
 	freshness engine.WatchFreshnessProfile
+	witness   registry.QualifiedIdentityWitness
 }
 
 type sweepKey struct {
@@ -55,11 +56,15 @@ func (s *registerSweepState) markScheduled(key string) {
 }
 
 func (s *registerSweepState) snapshot(target byte) []native.RetainedRegister {
+	return s.snapshotForWitness(target, nil)
+}
+
+func (s *registerSweepState) snapshotForWitness(target byte, witness *registry.QualifiedIdentityWitness) []native.RetainedRegister {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var entries []native.RetainedRegister
 	for key, sample := range s.samples {
-		if key.target == target {
+		if key.target == target && (witness == nil || *witness == sample.witness) {
 			entries = append(entries, sample.read.Retain(sample.raw, sample.at))
 		}
 	}
@@ -266,6 +271,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 	}
 
 	var receivedAt time.Time
+	var witness registry.QualifiedIdentityWitness
 	cacheKey := fmt.Sprintf("sweep/%02x/%02x/%02x/%02x/%02x/%02x/%04x",
 		key.target, key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register)
 	value, err := p.scheduler.Get(ctx, cacheKey, maxAge, func(ctx context.Context) ([]byte, error) {
@@ -273,6 +279,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		request.FrameType = protocol.FrameTypeInitiatorTarget
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		witness = p.nativeDeviceWitness(key.target)
 		reply, err := p.sendSemanticFrame(reqCtx, request)
 		if err != nil {
 			return nil, err
@@ -280,13 +287,17 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		if reply != nil {
 			if payload, ok := sweepPayload(key.RegisterSelector, reply.Data); ok {
 				receivedAt = p.now()
+				p.observeSweptControllerRead(request, read, witness, reply.Data, receivedAt, maxAge)
 				return payload, nil
 			}
 		}
 		return nil, fmt.Errorf("register sweep: missing matching reply")
 	})
 	if err == nil && !receivedAt.IsZero() {
-		s.store(key, read, value, receivedAt, freshness)
+		if current := p.nativeDeviceWitness(key.target); current != witness {
+			witness = registry.QualifiedIdentityWitness{}
+		}
+		s.storeSample(key, sweepSample{read: read, raw: value, at: receivedAt, freshness: freshness, witness: witness})
 	}
 	return true
 }
@@ -310,12 +321,17 @@ func (p *vaillantSemanticPoller) sweepFreshness(watch engine.WatchKey, opcode by
 }
 
 func (s *registerSweepState) store(key sweepKey, read native.RegisterRead, raw []byte, at time.Time, freshness engine.WatchFreshnessProfile) {
+	s.storeSample(key, sweepSample{read: read, raw: raw, at: at, freshness: freshness})
+}
+
+func (s *registerSweepState) storeSample(key sweepKey, sample sweepSample) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.samples == nil {
 		s.samples = make(map[sweepKey]sweepSample)
 	}
-	s.samples[key] = sweepSample{read: read, raw: bytes.Clone(raw), at: at, freshness: freshness}
+	sample.raw = bytes.Clone(sample.raw)
+	s.samples[key] = sample
 }
 
 func (p *vaillantSemanticPoller) heatPumpServiceTask(key semanticTaskKey, interval time.Duration, read native.RegisterRead) semanticPollTask {

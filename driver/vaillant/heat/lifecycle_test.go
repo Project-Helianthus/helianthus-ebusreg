@@ -581,7 +581,7 @@ func publishedView(t *testing.T, batch semreg.PublicationBatch, spec lifecycleGr
 			t.Fatalf("relation endpoint missing %s -> %s", from, to)
 		}
 		view.Relations = append(view.Relations, lifecycleRelationView{
-			ID: string(relation.Definition.ID), Pack: string(relation.Definition.Pack.ID), Version: string(relation.Definition.Version),
+			ID: string(relation.Definition.ID), Pack: string(relation.Definition.Owner.Pack.ID), Version: string(relation.Definition.Version),
 			From: from, To: to, FromKind: kinds[from], ToKind: kinds[to], Basis: string(relation.BasisClass), State: string(relation.State),
 		})
 	}

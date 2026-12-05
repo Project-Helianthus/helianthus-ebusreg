@@ -167,6 +167,10 @@ func (p *vaillantSemanticPoller) readB555Frame(ctx context.Context, data []byte)
 	}
 
 	p.readMu.Lock()
+	if !p.scheduleDispatchCurrent(ctx, source, target) {
+		p.readMu.Unlock()
+		return nil, false
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	request := protocol.Frame{
 		FrameType: protocol.FrameTypeInitiatorTarget,
@@ -180,7 +184,7 @@ func (p *vaillantSemanticPoller) readB555Frame(ctx context.Context, data []byte)
 	cancel()
 	p.readMu.Unlock()
 
-	if err != nil || response == nil {
+	if err != nil || response == nil || !p.scheduleDispatchCurrent(ctx, source, target) {
 		return nil, false
 	}
 	return response.Data, true
@@ -208,6 +212,10 @@ func (p *vaillantSemanticPoller) writeB555Frame(ctx context.Context, data []byte
 	}
 
 	p.readMu.Lock()
+	if !p.scheduleDispatchCurrent(ctx, source, target) {
+		p.readMu.Unlock()
+		return nil, false
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	request := protocol.Frame{
 		FrameType: protocol.FrameTypeInitiatorTarget,
@@ -221,7 +229,7 @@ func (p *vaillantSemanticPoller) writeB555Frame(ctx context.Context, data []byte
 	cancel()
 	p.readMu.Unlock()
 
-	if err != nil || response == nil {
+	if err != nil || response == nil || !p.scheduleDispatchCurrent(ctx, source, target) {
 		return nil, false
 	}
 	return response.Data, true

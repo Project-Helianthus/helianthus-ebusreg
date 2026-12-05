@@ -80,8 +80,7 @@ func (p *vaillantSemanticPoller) probeCircuitInstances(ctx context.Context, cont
 			continue
 		}
 		probeSuccess = true
-		switch *circuitTypeRaw {
-		case 0x0000, 0x00FF, 0xFFFF:
+		if absentCircuitType(*circuitTypeRaw) {
 			if snapshot, known := p.readDhwPseudoCircuitEvidence(ctx, instance); snapshot != nil {
 				snapshot.Controller = controller
 				discovered[instance] = snapshot
@@ -90,7 +89,7 @@ func (p *vaillantSemanticPoller) probeCircuitInstances(ctx context.Context, cont
 				continue
 			}
 			inactive[instance] = struct{}{}
-		default:
+		} else {
 			discovered[instance] = &vaillantCircuitSnapshot{
 				Instance:       instance,
 				Active:         true,
@@ -340,4 +339,8 @@ func mergeCircuitSnapshotNonDestructive(existing, incoming *vaillantCircuitSnaps
 		merged.PumpStartsRaw = cloneUint32Ptr(incoming.PumpStartsRaw)
 	}
 	return merged
+}
+
+func absentCircuitType(value uint16) bool {
+	return value == 0x0000 || value == 0x00FF || value == 0xFFFF
 }

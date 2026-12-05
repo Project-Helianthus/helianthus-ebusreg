@@ -8,6 +8,7 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 )
 
 type catalogueReplyInput struct {
@@ -114,6 +115,18 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 		case 3, 6, 7:
 			result.Found = true
 			result.Decode, err = decodeModuleSensors(operation, logical)
+		}
+	case 0x55:
+		reply := thermal.EvaluateB555(thermal.B555Selector{Operation: operation, Direction: "reply"}, logical)
+		if reply.Row.Name != "" {
+			result.Found = true
+			result.Decode, err = json.Marshal(struct {
+				Name     string                `json:"name"`
+				Grade    string                `json:"grade"`
+				Fields   map[string]uint16     `json:"fields,omitempty"`
+				Channels []thermal.B555Channel `json:"channels,omitempty"`
+				Reason   string                `json:"reason,omitempty"`
+			}{reply.Row.Name, reply.Row.Level, reply.Fields, reply.Channels, string(reply.Reason)})
 		}
 	}
 	return result, err

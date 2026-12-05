@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -65,6 +66,89 @@ func TestZoneTemperatureExecutor(t *testing.T) {
 	wrong.Request.Arguments = append(wrong.Request.Arguments, wrong.Request.Arguments[0])
 	if completion, err = executor.Execute(context.Background(), wrong); err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
 		t.Fatalf("extra argument sent frames, completion %+v", completion)
+	}
+}
+
+func TestZoneOverridePreservesLegacyEncodingAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		operationID    semreg.DefinitionID
+		register       uint16
+		unit           semreg.DefinitionID
+		value, outside string
+		exponent       int32
+		wire           float32
+	}{
+		{"ebusreg.operation.zone_quick_veto_temperature", 0x0008, "unit.kelvin", "29565", "30316", -2, 22.5},
+		{"ebusreg.operation.zone_quick_veto_duration", 0x0026, "unit.second", "12600", "1799", 0, 3.5},
+		{"ebusreg.operation.zone_holiday_setpoint", 0x0005, "unit.kelvin", "28515", "27814", -2, 12},
+	} {
+		t.Run(string(tc.operationID), func(t *testing.T) {
+			payload := float32Bytes(tc.wire)
+			bus := &scriptedBus{group: 3, register: tc.register, readValue: payload}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{})
+			dispatch.Request.Operation.ID = tc.operationID
+			dispatch.Request.Arguments[0] = semreg.TypedField{ID: tc.operationID, Value: quantityValue(tc.unit, tc.value, tc.exponent)}
+			completion, err := executor.Execute(context.Background(), dispatch)
+			frames := bus.snapshot()
+			if err != nil || completion.Outcome != operation.OutcomeApplied || len(frames) != 2 {
+				t.Fatalf("completion = %+v, frames = %d, error = %v", completion, len(frames), err)
+			}
+			assertLocalFrame(t, frames[0], 0x10, 0x08, 1, 3, 0x17, tc.register, payload)
+			assertLocalFrame(t, frames[1], 0x10, 0x08, 0, 3, 0x17, tc.register, nil)
+			bus.reset()
+			dispatch.Request.Arguments[0].Value = quantityValue(tc.unit, tc.outside, tc.exponent)
+			completion, err = executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+				t.Fatalf("outside legacy bounds: %+v, error %v", completion, err)
+			}
+		})
+	}
+}
+
+func TestMaintenanceDateUsesLegacyEncoding(t *testing.T) {
+	bus := &scriptedBus{group: 0, register: 0x002c, readValue: []byte{14, 3, 27}}
+	executor := NewScalar(bus, liveOwner)
+	dispatch := zoneDispatch("", "4", "epoch-r", semreg.Decimal{})
+	date := "2027-03-14"
+	dispatch.Request.Operation.ID = "ebusreg.operation.maintenance_date"
+	dispatch.Request.Arguments = []semreg.TypedField{{
+		ID: dispatch.Request.Operation.ID, Value: semreg.Value{Kind: semreg.ValueText, Text: &date},
+	}}
+	completion, err := executor.Execute(context.Background(), dispatch)
+	frames := bus.snapshot()
+	if err != nil || completion.Outcome != operation.OutcomeApplied || len(frames) != 2 {
+		t.Fatalf("maintenance date completion = %+v, %v, frames = %v", completion, err, frames)
+	}
+	assertLocalFrame(t, frames[0], 0x10, 0x08, 0x01, 0, 0, 0x002c, []byte{14, 3, 27})
+	assertLocalFrame(t, frames[1], 0x10, 0x08, 0x00, 0, 0, 0x002c, nil)
+
+	bus.reset()
+	date = "2015-01-01"
+	completion, err = executor.Execute(context.Background(), dispatch)
+	if err != nil || completion.Outcome != operation.OutcomeFailedNoContact || len(bus.snapshot()) != 0 {
+		t.Fatalf("sentinel date completion = %+v, %v", completion, err)
+	}
+}
+
+func TestScalarReadbackRequiresMatchingAddressedReply(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		instance byte
+		want     operation.Outcome
+	}{
+		{"matching instance", 0x17, operation.OutcomeApplied},
+		{"different instance", 0x18, operation.OutcomeIndeterminate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptedBus{group: 3, register: 0x0022, readValue: float32Bytes(21), readInstance: &tc.instance}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != tc.want || len(bus.snapshot()) != 2 {
+				t.Fatalf("completion = %+v, frames %d, error %v", completion, len(bus.snapshot()), err)
+			}
+		})
 	}
 }
 
@@ -202,6 +286,85 @@ func TestNotAdmittedSendsNothing(t *testing.T) {
 	})
 }
 
+func TestScalarAcknowledgementDistinguishesRejectionAndMissingStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response *protocol.Frame
+		sendErr  error
+		want     operation.Outcome
+		ack      operation.AckState
+		frames   int
+	}{
+		{"transport rejection", nil, ebuserrors.ErrNACK, operation.OutcomeNoEffect, operation.AckRejected, 1},
+		{"unqualified native status", &protocol.Frame{Data: []byte{2, 1}}, nil, operation.OutcomeIndeterminate, "", 2},
+		{"invalid status", &protocol.Frame{}, nil, operation.OutcomeIndeterminate, "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptReply{respond: func(frame protocol.Frame) (bool, *protocol.Frame, error) {
+				if frame.Data[1] == 1 {
+					return true, tc.response, tc.sendErr
+				}
+				return true, nil, context.DeadlineExceeded
+			}}
+			executor := NewScalar(bus, liveOwner)
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			var state operation.AckState
+			if completion.Acknowledgement != nil {
+				state = completion.Acknowledgement.State
+			}
+			if err != nil || completion.Outcome != tc.want || state != tc.ack || len(bus.snapshot()) != tc.frames {
+				t.Fatalf("completion = %+v, ack %q, frames %d, error %v", completion, state, len(bus.snapshot()), err)
+			}
+			if err := completion.Validate(); err != nil {
+				t.Fatalf("invalid completion evidence: %v", err)
+			}
+		})
+	}
+}
+
+func TestUnknownScalarDeliveryDoesNotReadBack(t *testing.T) {
+	bus := &scriptReply{unknown: true}
+	executor := NewScalar(bus, liveOwner)
+	dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+	completion, err := executor.Execute(context.Background(), dispatch)
+	if proof := completion.Dispatch; proof == nil || proof.Delivery != operation.DeliveryUnknown || !proof.PossibleSideEffect {
+		t.Fatalf("dispatch evidence=%+v", proof)
+	}
+	if err := completion.Validate(); err != nil {
+		t.Fatalf("invalid completion evidence: %v", err)
+	}
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeIndeterminate || completion.Readback != nil {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+}
+
+func TestScalarReadbackRequiresCurrentOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		frameCount int
+	}{
+		{name: "before readback", frameCount: 1},
+		{name: "after readback", frameCount: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptedBus{group: 0x03, register: 0x0022, readValue: float32Bytes(21)}
+			executor := NewScalar(bus, func() Owner {
+				owner := liveOwner()
+				if len(bus.snapshot()) >= tc.frameCount {
+					owner.Epoch = "next-epoch"
+				}
+				return owner
+			})
+			dispatch := zoneDispatch("zone-r", "4", "epoch-r", semreg.Decimal{Coefficient: "29415", Exponent10: -2})
+			completion, err := executor.Execute(context.Background(), dispatch)
+			if err != nil || completion.Outcome != operation.OutcomeIndeterminate || completion.Readback != nil || len(bus.snapshot()) != tc.frameCount {
+				t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+			}
+		})
+	}
+}
+
 func TestScalarCodecFrames(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -298,25 +461,38 @@ func TestScalarCodecFrames(t *testing.T) {
 }
 
 type scriptedBus struct {
-	mu        sync.Mutex
-	frames    []protocol.Frame
-	group     byte
-	register  uint16
-	readValue []byte
+	mu           sync.Mutex
+	frames       []protocol.Frame
+	group        byte
+	register     uint16
+	readValue    []byte
+	readInstance *byte
 }
 
-func (s *scriptedBus) Send(_ context.Context, frame protocol.Frame) (bool, *protocol.Frame, error) {
+func (s *scriptedBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	delivery, response, err := s.SendOnce(ctx, frame)
+	if delivery != protocol.RequestSent {
+		return nil, err
+	}
+	return response, err
+}
+
+func (s *scriptedBus) SendOnce(_ context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	copied := frame
 	copied.Data = append([]byte(nil), frame.Data...)
 	s.frames = append(s.frames, copied)
 	if len(frame.Data) > 1 && frame.Data[1] == 0x00 {
-		payload := []byte{0x03, s.group, byte(s.register), byte(s.register >> 8)}
+		payload := []byte{0x03}
+		if s.readInstance != nil {
+			payload = append(payload, *s.readInstance)
+		}
+		payload = append(payload, s.group, byte(s.register), byte(s.register>>8))
 		payload = append(payload, s.readValue...)
-		return true, &protocol.Frame{Data: payload}, nil
+		return protocol.RequestSent, &protocol.Frame{Data: payload}, nil
 	}
-	return true, &protocol.Frame{Data: []byte{0x00}}, nil
+	return protocol.RequestSent, &protocol.Frame{Data: []byte{0x00}}, nil
 }
 
 func (s *scriptedBus) snapshot() []protocol.Frame {

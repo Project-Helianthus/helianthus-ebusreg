@@ -96,6 +96,30 @@ func (l *Limits) Populate(ctx context.Context) error {
 	return nil
 }
 
+// QueryZoneSetpointLimits describes the selected zone's manual setpoint.
+func QueryZoneSetpointLimits(ctx context.Context, transport Transport, live Owner, instance byte) (*semdriver.ValueLimits, error) {
+	const id = "thermal.operation.set_temperature"
+	row, ok := Operation(id)
+	if !ok {
+		return nil, nil
+	}
+	numbers, ok := parseSelector(row.Selector)
+	if !ok {
+		return nil, nil
+	}
+	response, err := transport.Send(ctx, describeFrame(live, numbers, instance, numbers.register))
+	if err != nil || response == nil {
+		return nil, err
+	}
+	codec, _ := codecOf(row)
+	staged := make(map[limitKey]semdriver.ValueLimits)
+	storeDescription(staged, id, instance, numbers.group, numbers.register, codec, response.Data)
+	if limits, ok := staged[limitKey{id, instance}]; ok {
+		return &limits, nil
+	}
+	return nil, nil
+}
+
 // Published returns the queried limits for one operation and instance.
 func (l *Limits) Published(operation string, instance byte) (semdriver.ValueLimits, bool) {
 	if l == nil {
@@ -221,11 +245,11 @@ func (l *Limits) sendQuery(ctx context.Context, live Owner, frame protocol.Frame
 	if ctx.Err() != nil || !ownerSnapshotEqual(live, l.owner()) {
 		return nil, fateStop
 	}
-	sent, response, err := l.transport.Send(ctx, frame)
+	response, err := l.transport.Send(ctx, frame)
 	if ctx.Err() != nil {
 		return nil, fateStop
 	}
-	if err != nil || !sent || response == nil {
+	if err != nil || response == nil {
 		return nil, fateContinue
 	}
 	return append([]byte(nil), response.Data...), fateContinue

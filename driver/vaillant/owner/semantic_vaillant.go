@@ -10,6 +10,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 )
@@ -64,6 +65,12 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 		return
 	}
 	p.mu.Lock()
+	if p.source != source {
+		clear(p.dhwThermal.samples)
+		p.controllerThermal = controllerThermalState{}
+		clear(p.controllerWriteWitnesses)
+		clear(p.thermalBindingWitnesses)
+	}
 	p.source, p.companion = source, companion
 	p.mu.Unlock()
 }
@@ -96,7 +103,8 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 // pollMu is the outermost of these locks. The publication owner's
 // boilerPublishMu, reached through boilerPublishLock, is taken before mu.
 type vaillantSemanticPoller struct {
-	registerSweep registerSweepState
+	registerSweep        registerSweepState
+	registerNativeDevice func(NativeDevice) error
 
 	scheduler *engine.SemanticReadScheduler
 	tasks     *semanticTaskScheduler
@@ -148,9 +156,15 @@ type vaillantSemanticPoller struct {
 	// solarCylinders, the installation session, context and thermal publisher
 	// after the startup barrier, and source and companion above.
 	mu                                    sync.Mutex
+	dhwThermal                            dhwThermalState
+	controllerThermal                     controllerThermalState
+	controllerWriteWitnesses              map[input.B524Selector]controllerWriteWitness
+	thermalBindingWitnesses               map[thermalBindingPosition]registry.QualifiedIdentityWitness
 	controller                            byte
 	boilerAddress                         byte
 	boilerThermal                         *boilerThermalPublisher
+	boilerCeilings                        map[uint16]boilerCeilingSample
+	boilerCeilingClock                    time.Time
 	regulatorCapability                   productids.ControllerCapability
 	regAbsenceState                       regulatorAbsenceState
 	discoveryFallbackSuspended            bool

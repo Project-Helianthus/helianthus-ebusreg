@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -29,6 +30,65 @@ func TestTimeProgramExecutorSlots(t *testing.T) {
 	assertTimerSilent(t, true, false)
 	assertInexactSlotTemperature(t)
 	assertExactHundredthsTemperature(t)
+}
+
+func TestCompoundReadbackRequiresCurrentOwner(t *testing.T) {
+	owner := compoundOwner(map[semreg.NativeBindingID]byte{"hot-water": 0x01})
+	bus := &scriptReply{respond: dhwTimerReply(false)}
+	bus.onSend = func() {
+		if len(bus.snapshot()) == 2 {
+			owner.Epoch = "next-epoch"
+		}
+	}
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	dispatch := programDispatch("ebusreg.operation.dhw_time_program", "hot-water", 3, 1, []slotSpec{
+		{6, 10, 12, 20, decimalPtr("40", 0)},
+	})
+	completion, err := executor.Execute(context.Background(), dispatch)
+	if err != nil || len(bus.snapshot()) != 2 || completion.Outcome != operation.OutcomeAcknowledgedUnverified ||
+		completion.CompoundExecution == nil || len(completion.CompoundExecution.Steps) != 1 {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+	if step := completion.CompoundExecution.Steps[0]; step.ReadbackRelation != operation.ReadbackInconclusive {
+		t.Fatalf("stale readback was promoted: %+v", step)
+	}
+}
+
+func TestUnknownCompoundDeliveryStopsTheWrite(t *testing.T) {
+	bus := &scriptReply{unknown: true}
+	owner := compoundOwner(nil)
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	completion, err := executor.Execute(context.Background(), textDispatch("ebusreg.operation.installer_name", "Helianthus"))
+	if proof := completion.Dispatch; proof == nil || proof.Delivery != operation.DeliveryUnknown || !proof.PossibleSideEffect {
+		t.Fatalf("dispatch evidence=%+v", proof)
+	}
+	if err := completion.Validate(); err != nil {
+		t.Fatalf("invalid completion evidence: %v", err)
+	}
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeIndeterminate ||
+		completion.CompoundExecution == nil || !completion.CompoundExecution.Partial {
+		t.Fatalf("completion=%+v err=%v frames=%d", completion, err, len(bus.snapshot()))
+	}
+	steps := completion.CompoundExecution.Steps
+	if len(steps) != 2 || !steps[0].Attempted || steps[0].Delivery != operation.DeliveryUnknown || steps[1].Attempted {
+		t.Fatalf("steps=%+v", steps)
+	}
+}
+
+func TestCStringPairStopsAfterTransportRejection(t *testing.T) {
+	bus := &scriptReply{respond: func(protocol.Frame) (bool, *protocol.Frame, error) {
+		return true, nil, ebuserrors.ErrNACK
+	}}
+	owner := compoundOwner(nil)
+	executor := NewCompound(bus, ownerSource(&owner), nil)
+	completion, err := executor.Execute(context.Background(), textDispatch("ebusreg.operation.installer_name", "Helianthus"))
+	if err != nil || len(bus.snapshot()) != 1 || completion.Outcome != operation.OutcomeNoEffect || completion.CompoundExecution == nil {
+		t.Fatalf("completion = %+v, frames %d, error %v", completion, len(bus.snapshot()), err)
+	}
+	steps := completion.CompoundExecution.Steps
+	if len(steps) != 2 || steps[0].Acknowledgement != operation.AckRejected || steps[1].Attempted {
+		t.Fatalf("steps = %+v", steps)
+	}
 }
 
 func TestCStringPairExecutor(t *testing.T) {
@@ -299,8 +359,8 @@ func assertNamePair(t *testing.T, tweak bool) {
 		t.Fatalf("steps = %+v", completion.CompoundExecution.Steps)
 	}
 	for _, step := range completion.CompoundExecution.Steps {
-		if step.Acknowledgement != operation.AckAccepted {
-			t.Fatalf("acknowledgement = %+v", step)
+		if step.Acknowledgement != "" {
+			t.Fatalf("unqualified OP02 acknowledgement = %+v", step)
 		}
 	}
 }
@@ -323,8 +383,8 @@ func assertStatusFirstName(t *testing.T) {
 	}
 	assertCompoundOutcome(t, completion, operation.OutcomeApplied, operation.ReadbackConfirms, false, "system")
 	for _, step := range completion.CompoundExecution.Steps {
-		if step.Acknowledgement != operation.AckAccepted {
-			t.Fatalf("acknowledgement = %+v", step)
+		if step.Acknowledgement != "" {
+			t.Fatalf("unqualified OP02 acknowledgement = %+v", step)
 		}
 	}
 }
@@ -476,12 +536,10 @@ func assertLongStatusWritesSecond(t *testing.T) {
 		t.Fatalf("frames = %d", len(frames))
 	}
 	assertLocalFrame(t, frames[1], 0x31, 0x15, 0x01, 0x00, 0x00, 0x006d, payloads[0x006d])
-	if completion.Outcome == operation.OutcomeApplied || completion.CompoundExecution == nil {
-		t.Fatalf("completion = %+v", completion)
-	}
+	assertCompoundOutcome(t, completion, operation.OutcomeApplied, operation.ReadbackConfirms, false, "system")
 	steps := completion.CompoundExecution.Steps
-	if len(steps) != 2 || steps[0].Acknowledgement != operation.AckRejected || steps[1].Acknowledgement != operation.AckAccepted {
-		t.Fatalf("steps = %+v", steps)
+	if len(steps) != 2 || steps[0].Acknowledgement != "" || steps[1].Acknowledgement != "" {
+		t.Fatalf("unqualified OP02 statuses = %+v", steps)
 	}
 }
 
@@ -497,11 +555,20 @@ type scriptReply struct {
 	frames  []protocol.Frame
 	respond func(protocol.Frame) (bool, *protocol.Frame, error)
 	onSend  func()
+	unknown bool
 }
 
-func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (bool, *protocol.Frame, error) {
+func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	delivery, response, err := s.SendOnce(ctx, frame)
+	if delivery != protocol.RequestSent {
+		return nil, err
+	}
+	return response, err
+}
+
+func (s *scriptReply) SendOnce(ctx context.Context, frame protocol.Frame) (protocol.RequestDelivery, *protocol.Frame, error) {
 	if ctx.Err() != nil {
-		return false, nil, ctx.Err()
+		return protocol.RequestNotSent, nil, ctx.Err()
 	}
 	s.mu.Lock()
 	s.frames = append(s.frames, frame)
@@ -511,10 +578,17 @@ func (s *scriptReply) Send(ctx context.Context, frame protocol.Frame) (bool, *pr
 	if hook != nil {
 		hook()
 	}
-	if respond == nil {
-		return true, &protocol.Frame{Data: []byte{0x00}}, nil
+	if s.unknown {
+		return protocol.RequestDeliveryUnknown, nil, context.DeadlineExceeded
 	}
-	return respond(frame)
+	if respond == nil {
+		return protocol.RequestSent, &protocol.Frame{Data: []byte{0x00}}, nil
+	}
+	sent, reply, err := respond(frame)
+	if sent {
+		return protocol.RequestSent, reply, err
+	}
+	return protocol.RequestNotSent, reply, err
 }
 
 func (s *scriptReply) snapshot() []protocol.Frame {

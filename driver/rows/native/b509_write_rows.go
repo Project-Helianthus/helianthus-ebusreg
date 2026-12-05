@@ -47,6 +47,75 @@ func DeclareBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.N
 	})
 }
 
+// EncodeBoilerPhoneNumber encodes the pre-port B509 installer phone value.
+func EncodeBoilerPhoneNumber(text string) ([]byte, string, error) {
+	var digits []byte
+	for _, value := range []byte(text) {
+		if value >= '0' && value <= '9' {
+			digits = append(digits, value)
+		}
+	}
+	if len(digits) > 16 {
+		return nil, "", fmt.Errorf("phone number has %d digits (max 16)", len(digits))
+	}
+	payload := bytes.Repeat([]byte{0xff}, 8)
+	for i, digit := range digits {
+		if i%2 == 0 {
+			payload[i/2] = (digit-'0')<<4 | 0x0f
+		} else {
+			payload[i/2] = payload[i/2]&0xf0 | (digit - '0')
+		}
+	}
+	return payload, string(digits), nil
+}
+
+// DeclareQualifiedBoilerPhoneWrite preserves the pre-port text argument on a resolved boiler.
+func DeclareQualifiedBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
+	resolve func(context.Context) (BoilerConfigAccess, error)) error {
+	return registry.Method(node, semdriver.MethodSpec{
+		Local: "set_installer_phone_number", Schema: "ebusreg.boiler_phone_number", Scope: scope,
+	}, func(ctx context.Context, input []byte) ([]byte, error) {
+		var phone *string
+		if err := json.Unmarshal(input, &phone); err != nil {
+			return nil, err
+		}
+		if phone == nil {
+			return nil, fmt.Errorf("B509: installer phone number requires text")
+		}
+		payload, normalized, err := EncodeBoilerPhoneNumber(*phone)
+		if err != nil {
+			return nil, err
+		}
+		access, err := resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		frame := protocol.Frame{
+			FrameType: protocol.FrameTypeInitiatorTarget, Source: access.Source, Target: access.Target,
+			Primary: 0xb5, Secondary: 9, Data: append([]byte{0x0e, 0x81, 0x04}, payload...),
+		}
+		reply, err := access.Send(ctx, frame)
+		if err != nil {
+			return nil, err
+		}
+		if !BoilerConfigWriteAcknowledged(reply, 0x8104) {
+			return nil, fmt.Errorf("B509: write sent, acknowledgement invalid, outcome unverified")
+		}
+		frame.Data = []byte{0x0d, 0x81, 0x04}
+		reply, err = access.Send(ctx, frame)
+		if err != nil {
+			return nil, fmt.Errorf("B509: installer phone readback unverified: %w", err)
+		}
+		if reply == nil || boilerRegisterReply(reply.Data, 0x8104, len(payload)) == nil {
+			return nil, fmt.Errorf("B509: installer phone readback unverified")
+		}
+		if !matchesBoilerPhoneReply(reply.Data, payload) {
+			return nil, fmt.Errorf("B509: installer phone readback mismatch")
+		}
+		return json.Marshal(normalized)
+	})
+}
+
 func matchesBoilerPhoneReply(reply, expected []byte) bool {
 	switch len(reply) - len(expected) {
 	case 3:
@@ -64,21 +133,61 @@ func matchesBoilerPhoneReply(reply, expected []byte) bool {
 // The 0x4904 alias requires a resolved device contract before it can be exposed.
 func DeclareBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
-	for _, row := range []boilerConfigWriteRow{
-		{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
-		{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
-		{"heating_partial_load_power", 0x0704, 0, 0, 40, 1},
-		{"dhw_partial_load_power", 0x0804, 0, 0, 40, 1},
-	} {
+	return DeclareQualifiedBoilerConfigWrites(registry, node, scope, func(context.Context) (BoilerConfigAccess, error) {
+		return BoilerConfigAccess{Source: source, Target: target, Send: send}, nil
+	})
+}
+
+// BoilerConfigAccess is one resolved source and boiler target for a numeric setting exchange.
+type BoilerConfigAccess struct {
+	Source, Target byte
+	Send           func(context.Context, protocol.Frame) (*protocol.Frame, error)
+}
+
+// DeclareQualifiedBoilerConfigWrites resolves the qualified target for each invocation.
+func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
+	resolve func(context.Context) (BoilerConfigAccess, error)) error {
+	for _, row := range boilerConfigWriteRows {
 		if err := registry.Method(node, semdriver.MethodSpec{
 			Local: semdriver.MemberID(row.name), Schema: "ebusreg.boiler_config_write", Scope: scope,
 		}, func(ctx context.Context, input []byte) ([]byte, error) {
-			return row.invoke(ctx, input, source, target, send)
+			access, err := resolve(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return row.invoke(ctx, input, access.Source, access.Target, access.Send)
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+var boilerConfigWriteRows = [...]boilerConfigWriteRow{
+	{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
+	{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
+	{"heating_partial_load_power", 0x0704, 0, 0, 40, 1},
+	{"dhw_partial_load_power", 0x0804, 0, 0, 40, 1},
+}
+
+// BoilerTemperatureBounds returns the Celsius bounds of a primary DATA2c write row.
+func BoilerTemperatureBounds(address uint16) (min, max int64, ok bool) {
+	for _, row := range boilerConfigWriteRows {
+		if row.address == address && row.width == 2 {
+			return int64(row.min), int64(row.max), true
+		}
+	}
+	return 0, 0, false
+}
+
+// BoilerTemperatureReadback decodes the addressed DATA2c reply in sixteenths of a degree Celsius.
+func BoilerTemperatureReadback(reply []byte, address uint16) (int16, bool) {
+	raw := boilerRegisterReply(reply, address, 2)
+	if raw == nil {
+		return 0, false
+	}
+	value := int16(binary.LittleEndian.Uint16(raw))
+	return value, value != -32768
 }
 
 type boilerConfigWriteRow struct {
@@ -132,14 +241,21 @@ func (row boilerConfigWriteRow) invoke(ctx context.Context, input []byte, source
 	if err != nil {
 		return nil, err
 	}
-	if reply == nil || !boilerRegisterAck(reply.Data, addr) {
-		return nil, fmt.Errorf("%s: write acknowledgement missing", row.name)
+	if !BoilerConfigWriteAcknowledged(reply, addr) {
+		return nil, fmt.Errorf("%s: write sent, acknowledgement invalid, outcome unverified", row.name)
 	}
 	reply, err = transfer(0x0d, addr, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified: %w", row.name, err)
 	}
-	if reply == nil || !bytes.Equal(boilerRegisterReply(reply.Data, addr, row.width), wire) {
+	if reply == nil {
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified", row.name)
+	}
+	readback := boilerRegisterReply(reply.Data, addr, row.width)
+	if readback == nil {
+		return nil, fmt.Errorf("%s: write acknowledgement received, readback unverified", row.name)
+	}
+	if !bytes.Equal(readback, wire) {
 		return nil, fmt.Errorf("%s: readback mismatch", row.name)
 	}
 	return json.Marshal(normalized)
@@ -170,4 +286,9 @@ func boilerRegisterAck(reply []byte, addr uint16) bool {
 		reply = reply[1:]
 	}
 	return bytes.HasPrefix(reply, selector) && (len(reply) == 2 || (len(reply) == 3 && reply[2] != 0))
+}
+
+// BoilerConfigWriteAcknowledged checks the same acknowledgement as the native write hook.
+func BoilerConfigWriteAcknowledged(reply *protocol.Frame, address uint16) bool {
+	return reply != nil && boilerRegisterAck(reply.Data, address)
 }

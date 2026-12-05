@@ -122,7 +122,10 @@ func TestThermalZoneFeed(t *testing.T) {
 		setbackCode := Apply(heatingMode, codeAt(heatingMode, 3, "zone-east", "controller-700", 1))
 		mustProjection(t, setbackCode, "Setback")
 		timed := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-720", 1))
-		mustProjection(t, timed, "TimeControlled")
+		mustSymbol(t, timed, "thermal.mode.zone", "auto", "thermal.dimension.zone", "zone-east")
+		if timed.NativeText != "TimeControlled" {
+			t.Fatalf("family 720 code 1 native label = %q", timed.NativeText)
+		}
 		manualCode := Apply(heatingMode, codeAt(heatingMode, 2, "zone-east", "controller-720", 1))
 		mustProjection(t, manualCode, "Manual")
 		if manualCode.Value != nil {
@@ -134,10 +137,6 @@ func TestThermalZoneFeed(t *testing.T) {
 		mustProjection(t, coolingTimed, "TimeControlled")
 		coolingAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
 		mustNamespace(t, coolingAuto, "Auto")
-		swapped := Apply(heatingMode, codeAt(heatingMode, 1, "zone-east", "controller-720", 1))
-		if swapped.Status == StatusFed {
-			t.Fatal("family 720 code 1 used the other family table")
-		}
 	})
 
 	t.Run("setpoints that stay native", func(t *testing.T) {

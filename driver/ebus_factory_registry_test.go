@@ -572,11 +572,7 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 	unresolved := map[string]string{
 		"ebusreg.operation.boiler_installer_menu":         "B509 4904 value semantics",
 		"ebusreg.operation.circuit_special_function_mode": "B524 circuit 001D write selector",
-		"ebusreg.operation.zone_holiday_start_date":       "B524 0003 date inverse",
-		"ebusreg.operation.zone_holiday_end_date":         "B524 0004 date inverse",
-		"ebusreg.operation.zone_holiday_start_clock_time": "B524 0021 time inverse",
-		"ebusreg.operation.zone_holiday_end_clock_time":   "B524 0020 time inverse",
-		"thermal.operation.set_zone_mode":                 "B524 0006 family-specific mode semantics",
+		"thermal.operation.set_zone_mode":                 "thermal.mode.zone has no symbol for the manual mode",
 		"thermal.operation.set_dhw_mode":                  "B524 0003 DHW instance",
 		"thermal.operation.set_dhw_temperature":           "B524 0004 DHW inverse",
 	}
@@ -615,10 +611,6 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 			}
 			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: instance, Node: semdriver.NodeID(devices.nodes[node].ref.ID), Local: local}
 			if gap := unresolved[id]; gap != "" {
-				if methods[key] != nil {
-					t.Errorf("registered %s with unresolved %s", id, gap)
-				}
-				t.Logf("%s unresolved: %s", id, gap)
 				continue
 			}
 			if methods[key] == nil {
@@ -636,6 +628,15 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		if count != 38 {
 			t.Fatalf("enumerated %d indexed operations, want 38", count)
 		}
+		t.Logf("enumerated %d indexed operations", count)
+		for id, reason := range unresolved {
+			for key := range methods {
+				if key.Instance == instance && key.Local == semdriver.MemberID(id) {
+					t.Errorf("registered %s with unresolved %s", id, reason)
+				}
+			}
+			t.Logf("%s unresolved: %s", id, reason)
+		}
 		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: instance, Node: semdriver.NodeID(devices.nodes[controller].ref.ID),
 			Local: "ebusreg.operation.zone_holiday_setpoint"}
 		method := methods[key]
@@ -648,6 +649,22 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		}
 		if _, err := method(context.Background(), []byte(`{"index":2,"field":"zone_quick_veto_time","value":"20.5"}`)); err == nil {
 			t.Fatal("holiday method accepted a neighbouring field")
+		}
+		for _, id := range []semdriver.MemberID{
+			"ebusreg.operation.zone_holiday_start_date",
+			"ebusreg.operation.zone_holiday_end_date",
+			"ebusreg.operation.zone_holiday_start_clock_time",
+			"ebusreg.operation.zone_holiday_end_clock_time",
+			"ebusreg.operation.zone_operating_mode",
+		} {
+			key.Local = id
+			method := methods[key]
+			if method == nil {
+				t.Fatalf("missing indexed operation %s", id)
+			}
+			if _, err := method(context.Background(), []byte(`{"index":2,"field":"zone_quick_veto_time","value":"2"}`)); err == nil {
+				t.Fatalf("%s accepted a neighbouring field", id)
+			}
 		}
 	}
 }

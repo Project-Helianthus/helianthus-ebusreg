@@ -280,7 +280,11 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 				Secondary: vaillantB509Secondary,
 				Data:      buildB509ReadSelector(addr),
 			}
+			ceiling, observed := p.boilerCeilingOwner(reqCtx, request, addr)
 			response, err := p.sendSemanticFrame(reqCtx, request)
+			if observed && err == nil {
+				ceiling.retain(response)
+			}
 			cancel()
 			p.readMu.Unlock()
 			if addr == boilerB509FlowTemperature {

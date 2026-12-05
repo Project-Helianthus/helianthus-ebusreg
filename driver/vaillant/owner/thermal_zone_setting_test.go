@@ -153,6 +153,7 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 type zoneTestFactory struct {
 	poller  *vaillantSemanticPoller
 	started chan semdriver.Session
+	acquire func(context.Context)
 }
 
 func (f *zoneTestFactory) Descriptor() semdriver.Descriptor {
@@ -169,7 +170,11 @@ func (f *zoneTestFactory) Construct(context.Context, semdriver.InstancePlan) (se
 
 func (f *zoneTestFactory) Start(ctx context.Context, session semdriver.Session) error {
 	f.poller.installationCtx, f.poller.installationSession = context.WithoutCancel(ctx), session
-	f.poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, selectedZone, zoneTargetTemp)
+	if f.acquire != nil {
+		f.acquire(ctx)
+	} else {
+		f.poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, selectedZone, zoneTargetTemp)
+	}
 	if !f.poller.publishThermalGraph() {
 		return fmt.Errorf("publish thermal acquisition")
 	}
@@ -193,6 +198,7 @@ type zoneWire struct {
 	value     uint32
 	wrongZone bool
 	unchanged bool
+	respond   func([]byte) []byte
 }
 
 func (w *zoneWire) BytesAreUnescaped() bool      { return true }
@@ -245,6 +251,9 @@ func (w *zoneWire) Write(data []byte) (int, error) {
 }
 
 func (w *zoneWire) reply(frame []byte) []byte {
+	if w.respond != nil {
+		return w.respond(frame)
+	}
 	const group, register = 3, 0x22
 	if !bytes.HasPrefix(frame, []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24}) {
 		return nil

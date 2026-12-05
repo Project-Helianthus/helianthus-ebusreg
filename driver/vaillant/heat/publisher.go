@@ -18,16 +18,17 @@ import (
 // Publisher owns one thermal batch sequence and the bindings whose committed
 // link is an operator link. Publish is safe for concurrent use.
 type Publisher struct {
-	publishMu        sync.Mutex
-	dhw              map[semreg.CandidateID]publishedDHW
-	controllerFacts  map[semreg.CandidateID]publishedDHW
-	zoneExecutors    map[semreg.CapabilityInstanceID]zoneExecutorRegistration
-	zoneCapabilities map[semreg.ResourceID]semreg.CapabilityInstance
-	qualifiedZones   map[semreg.NativeBindingID]semreg.Uint64
-	zoneSources      map[semreg.ResourceID]bool
-	mu               sync.Mutex
-	next             uint64
-	operator         map[semreg.NativeBindingID]semreg.ResourceID
+	publishMu         sync.Mutex
+	dhw               map[semreg.CandidateID]publishedDHW
+	controllerFacts   map[semreg.CandidateID]publishedDHW
+	zoneExecutors     map[semreg.CapabilityInstanceID]settingExecutorRegistration
+	zoneCapabilities  map[semreg.ResourceID]semreg.CapabilityInstance
+	qualifiedSettings map[semreg.NativeBindingID]semreg.Uint64
+	zoneSources       map[semreg.ResourceID]bool
+	boiler            boilerSettingState
+	mu                sync.Mutex
+	next              uint64
+	operator          map[semreg.NativeBindingID]semreg.ResourceID
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -65,7 +66,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.boiler.facts) == 0 {
 		return false, nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
@@ -73,8 +74,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		return false, err
 	}
 	committed := false
+	var boiler boilerSettingBatch
 	defer func() {
 		if !committed {
+			boiler.abort()
 			_ = tx.Abort(ctx)
 		}
 	}()
@@ -82,10 +85,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
 	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
-	var settings map[byte]zoneSetting
+	var settings map[byte]managedSetting
 	var capabilities map[semreg.ResourceID]semreg.CapabilityInstance
-	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedZones))
-	maps.Copy(qualified, p.qualifiedZones)
+	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedSettings))
+	maps.Copy(qualified, p.qualifiedSettings)
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
 		if batch.Sequence == "" {
 			batch.Sequence = p.nextSequence()
@@ -97,6 +100,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			dhw = p.stageDHW(batch, index, "", statement.DHWReadings)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
+			boiler = p.boiler.stage(batch, nil, nil, "", "")
+			sortSettingChanges(batch)
 			return
 		}
 		if batch.Sequence == "1" {
@@ -133,6 +138,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
 			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
 		})
@@ -140,6 +146,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
 		committedLinks := p.committedOperatorLinks()
 		settings = p.zoneSettings(batch, session.Native(), index, statement, links, pending, committedLinks, qualified)
+		if boilerBinding != "" && !qualifySettingBinding(links, pending, committedLinks, boilerBinding, generator, qualified) {
+			boilerBinding = ""
+		}
 		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, committedLinks)
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
@@ -150,6 +159,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		dhw = p.stageDHW(batch, index, dhwBinding, readings)
 		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
 		capabilities = p.stageZoneCapabilities(batch, settings)
+		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
+		sortSettingChanges(batch)
 	})
 	if err != nil {
 		return false, err
@@ -170,6 +181,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if err := p.declareZoneSettings(session, tx, batch.FactUpserts, settings); err != nil {
 		return false, err
 	}
+	if err := boiler.declare(p.boiler, session, tx, batch.FactUpserts); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		if operatorLinkRejected(err) {
 			return p.noteReplacements(upserts, pending), err
@@ -187,7 +201,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	for resource := range capabilities {
 		p.zoneSources[resource] = true
 	}
-	p.qualifiedZones = qualified
+	p.qualifiedSettings = qualified
+	boiler.commit(&p.boiler)
 	committed = true
 	return false, nil
 }

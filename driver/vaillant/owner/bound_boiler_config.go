@@ -21,7 +21,15 @@ type boundBoilerConfig struct {
 
 var errBoilerConfigRoute = errors.New("boiler config device route is no longer admitted")
 
-func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAccess, error) {
+type boilerConfigRoute struct {
+	poller         *vaillantSemanticPoller
+	source, target byte
+	installation   context.Context
+	timeout        time.Duration
+	witness        registry.QualifiedIdentityWitness
+}
+
+func (b boundBoilerConfig) route(ctx context.Context) (boilerConfigRoute, bool) {
 	p := b.poller
 	p.mu.Lock()
 	source, target, installation, timeout := p.source, p.boilerAddress, p.installationCtx, p.requestTimeout
@@ -29,23 +37,35 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 	witness := p.nativeDeviceWitness(target)
 	if source == 0 || target != b.target || !witness.Current || witness.IdentityAuthority != b.authority ||
 		p.bus == nil || installation == nil || installation.Err() != nil || ctx.Err() != nil {
-		return native.BoilerConfigAccess{}, errBoilerConfigRoute
+		return boilerConfigRoute{}, false
 	}
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	current := func() bool {
-		p.mu.Lock()
-		routed := p.source == source && p.boilerAddress == target && p.installationCtx == installation
-		p.mu.Unlock()
-		return routed && installation.Err() == nil && p.nativeDeviceWitness(target) == witness
+	return boilerConfigRoute{p, source, target, installation, timeout, witness}, true
+}
+
+func (r boilerConfigRoute) current() bool {
+	p := r.poller
+	p.mu.Lock()
+	routed := p.source == r.source && p.boilerAddress == r.target && p.installationCtx == r.installation
+	p.mu.Unlock()
+	return routed && r.installation.Err() == nil && p.nativeDeviceWitness(r.target) == r.witness
+}
+
+func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAccess, error) {
+	route, ok := b.route(ctx)
+	if !ok {
+		return native.BoilerConfigAccess{}, errBoilerConfigRoute
 	}
+	p := route.poller
+	source, target, installation, timeout := route.source, route.target, route.installation, route.timeout
 	return native.BoilerConfigAccess{
 		Source: source, Target: target,
 		Send: func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 			p.readMu.Lock()
 			defer p.readMu.Unlock()
-			if ctx.Err() != nil || !current() || frame.Source != source || frame.Target != target ||
+			if ctx.Err() != nil || !route.current() || frame.Source != source || frame.Target != target ||
 				frame.Primary != 0xb5 || frame.Secondary != 0x09 || len(frame.Data) < 3 ||
 				(frame.Data[0] != 0x0d && frame.Data[0] != 0x0e) {
 				return nil, errBoilerConfigRoute
@@ -56,7 +76,7 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 			defer cancel()
 			if frame.Data[0] != 0x0e {
 				reply, err := p.bus.Send(reqCtx, frame)
-				if err == nil && !current() {
+				if err == nil && !route.current() {
 					return nil, errBoilerConfigRoute
 				}
 				return reply, err
@@ -74,7 +94,7 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 				if errors.Is(err, ebuserrors.ErrNACK) {
 					return nil, fmt.Errorf("B509 configuration write rejected by target: %w", err)
 				}
-				if !current() {
+				if !route.current() {
 					err = errBoilerConfigRoute
 				}
 				if err != nil {

@@ -131,7 +131,15 @@ func (p *vaillantSemanticPoller) SetBoilerConfig(ctx context.Context, fieldName 
 }
 
 func (p *vaillantSemanticPoller) fenceB509WriteConfirmShadow(target byte, addr uint16) {
-	if p == nil || p.shadow == nil || target == 0 {
+	if p == nil || target == 0 {
+		return
+	}
+	p.mu.Lock()
+	if sample, exists := p.boilerCeilings[addr]; exists && sample.owner.route.target == target {
+		delete(p.boilerCeilings, addr)
+	}
+	p.mu.Unlock()
+	if p.shadow == nil {
 		return
 	}
 

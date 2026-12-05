@@ -64,6 +64,7 @@ func (p *vaillantSemanticPoller) publishThermalGraph() bool {
 	}
 	statement.ZoneBindings, statement.CircuitBindings = p.thermalBoundPositions(draft.controller, statement)
 	statement.ZoneSetpoints = p.thermalZoneSetpoints(ctx, session, draft.controller, statement)
+	statement.BoilerCeilings = p.thermalBoilerCeilings(session, draft, statement)
 	if err := publisher.Publish(ctx, session, statement); err != nil {
 		return false
 	}

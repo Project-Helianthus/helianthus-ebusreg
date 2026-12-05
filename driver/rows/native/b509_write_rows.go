@@ -98,7 +98,7 @@ func DeclareQualifiedBoilerPhoneWrite(registry semdriver.NativeRegistry, node se
 		if err != nil {
 			return nil, err
 		}
-		if reply == nil || !boilerRegisterAck(reply.Data, 0x8104) {
+		if !BoilerConfigWriteAcknowledged(reply, 0x8104) {
 			return nil, fmt.Errorf("B509: write sent, acknowledgement invalid, outcome unverified")
 		}
 		frame.Data = []byte{0x0d, 0x81, 0x04}
@@ -147,12 +147,7 @@ type BoilerConfigAccess struct {
 // DeclareQualifiedBoilerConfigWrites resolves the qualified target for each invocation.
 func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	resolve func(context.Context) (BoilerConfigAccess, error)) error {
-	for _, row := range []boilerConfigWriteRow{
-		{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
-		{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
-		{"heating_partial_load_power", 0x0704, 0, 0, 40, 1},
-		{"dhw_partial_load_power", 0x0804, 0, 0, 40, 1},
-	} {
+	for _, row := range boilerConfigWriteRows {
 		if err := registry.Method(node, semdriver.MethodSpec{
 			Local: semdriver.MemberID(row.name), Schema: "ebusreg.boiler_config_write", Scope: scope,
 		}, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -166,6 +161,33 @@ func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node 
 		}
 	}
 	return nil
+}
+
+var boilerConfigWriteRows = [...]boilerConfigWriteRow{
+	{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
+	{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
+	{"heating_partial_load_power", 0x0704, 0, 0, 40, 1},
+	{"dhw_partial_load_power", 0x0804, 0, 0, 40, 1},
+}
+
+// BoilerTemperatureBounds returns the Celsius bounds of a primary DATA2c write row.
+func BoilerTemperatureBounds(address uint16) (min, max int64, ok bool) {
+	for _, row := range boilerConfigWriteRows {
+		if row.address == address && row.width == 2 {
+			return int64(row.min), int64(row.max), true
+		}
+	}
+	return 0, 0, false
+}
+
+// BoilerTemperatureReadback decodes the addressed DATA2c reply in sixteenths of a degree Celsius.
+func BoilerTemperatureReadback(reply []byte, address uint16) (int16, bool) {
+	raw := boilerRegisterReply(reply, address, 2)
+	if raw == nil {
+		return 0, false
+	}
+	value := int16(binary.LittleEndian.Uint16(raw))
+	return value, value != -32768
 }
 
 type boilerConfigWriteRow struct {
@@ -219,7 +241,7 @@ func (row boilerConfigWriteRow) invoke(ctx context.Context, input []byte, source
 	if err != nil {
 		return nil, err
 	}
-	if reply == nil || !boilerRegisterAck(reply.Data, addr) {
+	if !BoilerConfigWriteAcknowledged(reply, addr) {
 		return nil, fmt.Errorf("%s: write sent, acknowledgement invalid, outcome unverified", row.name)
 	}
 	reply, err = transfer(0x0d, addr, nil)
@@ -264,4 +286,9 @@ func boilerRegisterAck(reply []byte, addr uint16) bool {
 		reply = reply[1:]
 	}
 	return bytes.HasPrefix(reply, selector) && (len(reply) == 2 || (len(reply) == 3 && reply[2] != 0))
+}
+
+// BoilerConfigWriteAcknowledged checks the same acknowledgement as the native write hook.
+func BoilerConfigWriteAcknowledged(reply *protocol.Frame, address uint16) bool {
+	return reply != nil && boilerRegisterAck(reply.Data, address)
 }

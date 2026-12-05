@@ -163,6 +163,8 @@ type vaillantSemanticPoller struct {
 	controller                            byte
 	boilerAddress                         byte
 	boilerThermal                         *boilerThermalPublisher
+	boilerCeilings                        map[uint16]boilerCeilingSample
+	boilerCeilingClock                    time.Time
 	regulatorCapability                   productids.ControllerCapability
 	regAbsenceState                       regulatorAbsenceState
 	discoveryFallbackSuspended            bool

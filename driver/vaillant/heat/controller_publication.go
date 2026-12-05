@@ -90,7 +90,7 @@ func controllerReadingBound(feed Feed, instance byte, index graphIndex, batch *s
 	})
 }
 
-func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID, settings map[byte]zoneSetting) map[semreg.CandidateID]publishedDHW {
+func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID, settings map[byte]managedSetting) map[semreg.CandidateID]publishedDHW {
 	current := make(map[semreg.CandidateID]publishedDHW)
 	for _, reading := range readings {
 		for _, feed := range controllerFeeds {

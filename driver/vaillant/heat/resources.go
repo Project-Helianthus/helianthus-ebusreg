@@ -26,6 +26,7 @@ type Statement struct {
 	ControllerReadings []DHWReading
 	ZoneBindings       []byte
 	ZoneSetpoints      map[byte]ZoneSetpoint
+	BoilerCeilings     []BoilerCeiling
 	CircuitBindings    []byte
 	Zones              []Zone
 	Circuits           []Circuit

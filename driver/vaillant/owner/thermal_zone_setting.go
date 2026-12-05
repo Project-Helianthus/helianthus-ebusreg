@@ -115,7 +115,7 @@ func (z zoneSetpointOwner) Execute(ctx context.Context, dispatch semdriver.Dispa
 	// The scalar exchange only observes bytes. The operation takes its effect
 	// from a new committed candidate, even when the bytes contradict the write.
 	if at.IsZero() || !z.current(reqCtx, false) || !p.publishThermalGraph() ||
-		!z.attachReadback(reqCtx, dispatch, &completion, at) || !z.current(reqCtx, false) {
+		!attachSettingReadback(reqCtx, z.session, dispatch, &completion, at, p.now) || !z.current(reqCtx, false) {
 		return unverifiedZoneWrite(completion), nil
 	}
 	return completion, nil
@@ -125,7 +125,7 @@ func (z zoneSetpointOwner) exchange(ctx context.Context, dispatch semdriver.Disp
 	p := z.route.poller
 	p.readMu.Lock()
 	defer p.readMu.Unlock()
-	if !z.dispatchCurrent(ctx, dispatch) {
+	if !settingDispatchCurrent(ctx, z.session, dispatch) {
 		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, time.Time{}
 	}
 	read := z.route.frame(buildB524ReadSelector(z.selector.Opcode, z.selector.Group, z.selector.Instance, z.selector.Register))
@@ -156,8 +156,8 @@ func (z zoneSetpointOwner) exchange(ctx context.Context, dispatch semdriver.Disp
 	return completion, at
 }
 
-func (z zoneSetpointOwner) dispatchCurrent(ctx context.Context, dispatch semdriver.Dispatch) bool {
-	port := z.session.SemanticInput()
+func settingDispatchCurrent(ctx context.Context, session semdriver.Session, dispatch semdriver.Dispatch) bool {
+	port := session.SemanticInput()
 	if port == nil {
 		return false
 	}
@@ -171,8 +171,8 @@ func (z zoneSetpointOwner) dispatchCurrent(ctx context.Context, dispatch semdriv
 	})
 }
 
-func (z zoneSetpointOwner) attachReadback(ctx context.Context, dispatch semdriver.Dispatch, completion *semdriver.Completion, at time.Time) bool {
-	inputPort := z.session.SemanticInput()
+func attachSettingReadback(ctx context.Context, session semdriver.Session, dispatch semdriver.Dispatch, completion *semdriver.Completion, at time.Time, clock func() time.Time) bool {
+	inputPort := session.SemanticInput()
 	if inputPort == nil {
 		return false
 	}
@@ -198,7 +198,7 @@ func (z zoneSetpointOwner) attachReadback(ctx context.Context, dispatch semdrive
 			readback.SnapshotID, readback.Revisions = snapshot.SnapshotID, snapshot.Revisions
 			readback.CandidateID, readback.CandidateRevision = candidate.CandidateID, candidate.Revision
 			readback.Evidence = candidate.Evidence
-			now := z.route.poller.now()
+			now := clock()
 			elapsed := now.Sub(at)
 			mono, err := strconv.ParseUint(string(candidate.Times.ReceiptMonotonic.Nanoseconds), 10, 64)
 			if err != nil || elapsed < 0 {

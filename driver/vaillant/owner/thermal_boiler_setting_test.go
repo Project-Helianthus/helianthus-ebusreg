@@ -1,0 +1,211 @@
+package owner
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+)
+
+func TestThermalBoilerCeilingsConfirmAddressedReadback(t *testing.T) {
+	for _, setting := range []struct {
+		name     string
+		suffix   string
+		register byte
+	}{
+		{"heating", "heat_generator_heating_flow_temperature_maximum", 0x0e},
+		{"dhw charging", "heat_generator_dhw_charging_flow_temperature_maximum", 0x0f},
+	} {
+		for _, c := range []struct {
+			name     string
+			want     operation.Outcome
+			relation operation.ReadbackRelation
+		}{
+			{"matching", operation.OutcomeApplied, operation.ReadbackConfirms},
+			{"mismatching", operation.OutcomeConflict, operation.ReadbackContradicts},
+			{"neighbour selector", operation.OutcomeAcknowledgedUnverified, ""},
+			{"unavailable sentinel", operation.OutcomeAcknowledgedUnverified, ""},
+		} {
+			t.Run(setting.name+"/"+c.name, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				t.Cleanup(cancel)
+				wire := boilerCeilingWire(setting.register, c.name)
+				session, poller := startBoilerCeilingSession(t, ctx, wire)
+				request := boilerCeilingRequest(t, ctx, session, setting.suffix)
+				checkBoilerCeilingRefusals(t, ctx, session, request, wire)
+				result, err := session.ScopedOperations().Invoke(ctx, request)
+				if err != nil || result.KernelOutcome != c.want || result.Delivery != operation.DeliverySent ||
+					result.Acknowledgement != operation.AckAccepted || result.ReadbackRelation != c.relation {
+					t.Fatalf("boiler result = %+v, %v, frames %x", result, err, wire.sentFrames())
+				}
+				frames := wire.sentFrames()
+				wantWrite := []byte{0x31, 0x08, 0xb5, 0x09, 5, 0x0e, setting.register, 0x04, 0x71, 0x03}
+				wantRead := []byte{0x31, 0x08, 0xb5, 0x09, 3, 0x0d, setting.register, 0x04}
+				if len(frames) != 4 || !bytes.Equal(frames[2], wantWrite) || !bytes.Equal(frames[3], wantRead) {
+					t.Fatalf("frames %x, want a single write %x followed by %x", frames, wantWrite, wantRead)
+				}
+				if c.want == operation.OutcomeApplied {
+					updated := boilerCeilingRequest(t, ctx, session, setting.suffix)
+					if updated.CapabilityInstanceID != request.CapabilityInstanceID || updated.ExpectedSemanticRevision == request.ExpectedSemanticRevision {
+						t.Fatalf("readback did not advance the existing device setting: before %+v, after %+v", request, updated)
+					}
+					poller.reg.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "replacement-boiler"})
+					assertBoilerCeilingNotSent(t, ctx, session, updated)
+					if len(wire.sentFrames()) != len(frames) {
+						t.Fatal("an admitted route sent to the replacement boiler")
+					}
+				}
+			})
+		}
+	}
+}
+
+func startBoilerCeilingSession(t *testing.T, ctx context.Context, wire *zoneWire) (semdriver.Session, *vaillantSemanticPoller) {
+	t.Helper()
+	bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
+	bus.Run(ctx)
+	poller := &vaillantSemanticPoller{
+		reg: newTestRegistry(
+			registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "synthetic-boiler"},
+			registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"},
+		),
+		controller:    0x15,
+		boilerAddress: 0x08, source: 0x31, bus: bus, scheduler: engine.NewSemanticReadScheduler(),
+		requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
+		thermalGraph: &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}},
+	}
+	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1), acquire: func(ctx context.Context) {
+		poller.readB509Value(ctx, 0x08, 0x0e04)
+		poller.readB509Value(ctx, 0x08, 0x0f04)
+	}}
+	host, err := runtime.OpenHost(ctx, life.Installation{
+		Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
+		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
+	}, runtime.HostOptions{}, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	if err := host.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.WaitInitial(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case session := <-factory.started:
+		return session, poller
+	default:
+		t.Fatal("boiler acquisition did not publish")
+		return nil, nil
+	}
+}
+
+func boilerCeilingRequest(t *testing.T, ctx context.Context, session semdriver.Session, suffix string) semdriver.OperationRequest {
+	t.Helper()
+	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+	if err != nil || len(cut.SettingRoutes) != 2 {
+		t.Fatalf("capture boiler limits: routes %v, snapshots %d, error %v", cut.SettingRoutes, len(cut.Snapshots), err)
+	}
+	var snap semreg.Snapshot
+	for _, candidate := range cut.Snapshots {
+		if len(candidate.Capabilities) != 0 {
+			snap = candidate
+		}
+	}
+	for _, route := range cut.SettingRoutes {
+		if route.Operation.ID != semreg.DefinitionID("thermal.operation.set_"+suffix) {
+			continue
+		}
+		for _, capability := range snap.Capabilities {
+			if capability.InstanceID == route.Route.CapabilityInstance {
+				generator := false
+				for _, resource := range snap.Resources {
+					generator = generator || (resource.ResourceID == route.For.Subject.ID && resource.Kind == "resource.heat_generator")
+				}
+				if !generator || capability.Definition.ID != semreg.DefinitionID("thermal.capability.set_"+suffix) ||
+					route.For.Key.FactID != semreg.DefinitionID("thermal.limit."+suffix) {
+					t.Fatalf("route did not bind %s to the generator: %+v", suffix, route)
+				}
+				return semdriver.OperationRequest{
+					AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: capability.InstanceID,
+					Operation: route.Operation, Timeout: 3 * time.Second, Preconditions: []operation.Precondition{},
+					ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
+					ExpectedCapabilityInstanceRevision: capability.Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
+					ExpectedSourceEpochID: route.Route.SourceEpochID,
+					Arguments: []semreg.TypedField{{ID: semreg.DefinitionID("thermal.limit." + suffix), Value: semreg.Value{
+						Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "3282125", Exponent10: -4}},
+					}}},
+				}
+			}
+		}
+	}
+	t.Fatalf("missing boiler setting %s", suffix)
+	return semdriver.OperationRequest{}
+}
+
+func checkBoilerCeilingRefusals(t *testing.T, ctx context.Context, session semdriver.Session, request semdriver.OperationRequest, wire *zoneWire) {
+	t.Helper()
+	stale := request
+	stale.ExpectedDriverGeneration = "999"
+	assertBoilerCeilingNotSent(t, ctx, session, stale)
+	wrong := request
+	wrong.BindingID = "binding.other-boiler"
+	assertBoilerCeilingNotSent(t, ctx, session, wrong)
+	for _, number := range []semreg.Decimal{{Coefficient: "32821", Exponent10: -2}, {Coefficient: "37315", Exponent10: -2}} {
+		invalid := request
+		invalid.Arguments = []semreg.TypedField{{ID: request.Arguments[0].ID, Value: semreg.Value{
+			Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Unit: "unit.kelvin", Number: number},
+		}}}
+		assertBoilerCeilingNotSent(t, ctx, session, invalid)
+	}
+	if len(wire.sentFrames()) != 2 {
+		t.Fatalf("refused operations reached the bus: %x", wire.sentFrames())
+	}
+}
+
+func assertBoilerCeilingNotSent(t *testing.T, ctx context.Context, session semdriver.Session, request semdriver.OperationRequest) {
+	t.Helper()
+	result, err := session.ScopedOperations().Invoke(ctx, request)
+	if err != nil || result.Delivery != operation.DeliveryNotSent {
+		t.Fatalf("unowned boiler dispatch = %+v, %v", result, err)
+	}
+}
+
+func boilerCeilingWire(register byte, mode string) *zoneWire {
+	wrote := false
+	return &zoneWire{respond: func(frame []byte) []byte {
+		if !bytes.HasPrefix(frame, []byte{0x31, 0x08, 0xb5, 0x09}) || len(frame) < 8 || frame[7] != 4 {
+			return nil
+		}
+		opcode, selector := frame[5], frame[6]
+		if opcode == 0x0e && selector == register {
+			wrote = true
+			return []byte{0x0e, selector, 4}
+		}
+		if opcode != 0x0d || (selector != 0x0e && selector != 0x0f) {
+			return nil
+		}
+		if wrote && selector == register {
+			switch mode {
+			case "matching":
+				return []byte{0x0d, selector, 4, 0x71, 0x03}
+			case "neighbour selector":
+				return []byte{0x0d, selector ^ 1, 4, 0x71, 0x03}
+			case "unavailable sentinel":
+				return []byte{0x0d, selector, 4, 0, 0x80}
+			}
+		}
+		return []byte{0x0d, selector, 4, 0x20, 0x03}
+	}}
+}

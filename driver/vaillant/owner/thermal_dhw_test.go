@@ -111,7 +111,9 @@ func TestVaillantDHWModeFeedsSharedSymbols(t *testing.T) {
 			if _, ok := p.readDhwUint16(ctx, dhwOperationMode); !ok {
 				t.Fatal("DHW mode read failed")
 			}
-			p.publishThermalGraph()
+			if published, err := p.publishThermalGraph(); err != nil || !published {
+				t.Fatalf("publish thermal graph: published=%v, err=%v", published, err)
+			}
 			if len(captured.statements) != 1 || len(captured.statements[0].DHWReadings) != 1 {
 				t.Fatalf("DHW mode did not reach the thermal publisher: %+v", captured.statements)
 			}

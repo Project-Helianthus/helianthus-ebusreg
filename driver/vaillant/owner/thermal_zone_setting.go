@@ -114,9 +114,12 @@ func (z zoneSetpointOwner) Execute(ctx context.Context, dispatch semdriver.Dispa
 	}
 	// The scalar exchange only observes bytes. The operation takes its effect
 	// from a new committed candidate, even when the bytes contradict the write.
-	if at.IsZero() || !z.current(reqCtx, false) || !p.publishThermalGraph() ||
-		!attachSettingReadback(reqCtx, z.session, dispatch, &completion, at, p.now) || !z.current(reqCtx, false) {
+	if at.IsZero() || !z.current(reqCtx, false) {
 		return unverifiedZoneWrite(completion), nil
+	}
+	published, err := p.publishThermalGraph()
+	if !published || !attachSettingReadback(reqCtx, z.session, dispatch, &completion, at, p.now) || !z.current(reqCtx, false) {
+		return unverifiedZoneWrite(completion), err
 	}
 	return completion, nil
 }

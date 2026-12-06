@@ -11,29 +11,28 @@ import (
 
 type heldRecords struct {
 	seeded    bool
-	err       error
 	resources map[semreg.ResourceID]semreg.Resource
 }
 
 func (h *heldRecords) seed(ctx context.Context, input semdriver.SemanticInput, asset semreg.AssetID) error {
 	if h.seeded {
-		return h.err
-	}
-	h.seeded = true
-	h.resources = make(map[semreg.ResourceID]semreg.Resource)
-	if input == nil {
 		return nil
 	}
-	cut, err := input.Capture(ctx, semdriver.Filter{Assets: []semreg.AssetID{asset}})
-	if err != nil {
-		h.err = err
-		return err
+	var snapshots []semreg.Snapshot
+	if input != nil {
+		cut, err := input.Capture(ctx, semdriver.Filter{Assets: []semreg.AssetID{asset}})
+		if err != nil {
+			return err
+		}
+		snapshots = cut.Snapshots
 	}
-	for _, snapshot := range cut.Snapshots {
+	h.resources = make(map[semreg.ResourceID]semreg.Resource)
+	for _, snapshot := range snapshots {
 		if snapshot.AssetID == asset {
 			h.remember(snapshot.Resources)
 		}
 	}
+	h.seeded = true
 	return nil
 }
 

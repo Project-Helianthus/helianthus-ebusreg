@@ -65,12 +65,30 @@ func TestThermalPublisherReturnsHeldResourceReadFailure(t *testing.T) {
 	input := &heldCapture{err: refusal}
 	session := &heldCaptureSession{input: input}
 	publisher := &Publisher{}
+	ctx := context.Background()
+	statement := baseStatement()
 	for range 2 {
-		if err := publisher.Publish(context.Background(), session, baseStatement()); err != refusal {
+		if err := publisher.Publish(ctx, session, statement); err != refusal {
 			t.Fatalf("publish returned %v, want the capture error", err)
 		}
 	}
-	if input.calls != 1 || len(session.staged) != 0 {
+	if len(session.staged) != 0 {
+		t.Fatalf("staged batches during failed captures = %d, want 0", len(session.staged))
+	}
+
+	input.err = nil
+	if err := publisher.Publish(ctx, session, statement); err != nil {
+		t.Fatalf("publish after capture recovered: %v", err)
+	}
+	if input.calls != 3 || len(session.staged) != 1 {
+		t.Fatalf("capture calls=%d staged batches=%d", input.calls, len(session.staged))
+	}
+
+	input.err = refusal
+	if err := publisher.Publish(ctx, session, statement); err != nil {
+		t.Fatalf("publish after successful capture: %v", err)
+	}
+	if input.calls != 3 || len(session.staged) != 2 {
 		t.Fatalf("capture calls=%d staged batches=%d", input.calls, len(session.staged))
 	}
 }

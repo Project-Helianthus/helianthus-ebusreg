@@ -59,7 +59,9 @@ func TestThermalRegistration(t *testing.T) {
 	}
 	captured := &captureThermalPublisher{}
 	poller.RegisterThermalPublisher(&recordingThermalPublisher{capture: captured})
-	poller.publishThermalGraph()
+	if published, err := poller.publishThermalGraph(); !published || err != nil {
+		t.Fatalf("registration returned published=%t, error=%v", published, err)
+	}
 	if len(captured.statements) != 1 {
 		t.Fatalf("statements = %d", len(captured.statements))
 	}
@@ -80,11 +82,15 @@ func TestThermalRegistration(t *testing.T) {
 		t.Fatalf("heat pumps = %+v", got.HeatPumps)
 	}
 	poller.thermalGraph = nil
-	poller.publishThermalGraph()
+	if published, err := poller.publishThermalGraph(); published || err != nil {
+		t.Fatalf("registration without publisher returned published=%t, error=%v", published, err)
+	}
 	if len(captured.statements) != 1 {
 		t.Fatal("nil publisher published another statement")
 	}
-	(&vaillantSemanticPoller{}).publishThermalGraph()
+	if published, err := (&vaillantSemanticPoller{}).publishThermalGraph(); published || err != nil {
+		t.Fatalf("empty poller returned published=%t, error=%v", published, err)
+	}
 }
 
 type recordingThermalPublisher struct {

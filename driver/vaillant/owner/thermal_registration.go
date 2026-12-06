@@ -59,6 +59,7 @@ func (p *vaillantSemanticPoller) publishThermalGraph() bool {
 	}
 	statement := p.thermalStatement(draft)
 	statement.DHWReadings = p.thermalDHWReadings(draft.controller, statement)
+	p.attachDHWModeExecutor(ctx, session, draft.controller, statement.DHWReadings)
 	if draft.controller != 0 {
 		statement.ControllerReadings = p.thermalControllerReadings(draft.controller, statement.ControllerSerial)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,8 @@ func controllerWriteAccessRead(selector input.B524Selector) bool {
 			return true
 		}
 		fields = controllerSystemFields
+	case 1:
+		return selector.Instance == dhwInstance && (selector.Register == dhwOperationMode || selector.Register == dhwTargetTemp)
 	case 2:
 		fields = controllerCircuitFields
 	case 3:
@@ -95,6 +98,17 @@ func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *b
 		if field == "heating_zone_room_setback_temperature_setpoint" {
 			return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
 		}
+		if field == "dhw_temperature_setpoint" && index == nil {
+			return encodeDHWTargetConfig(raw)
+		}
+		if field == "dhw_operating_mode" && index == nil {
+			spec := systemconfig.ConfigFieldSpec{RegisterGroup: localDHW.group, RegisterAddr: dhwOperationMode, ValueType: systemconfig.ValueDHWOperatingMode}
+			payload, err := systemconfig.EncodeValue(spec, raw)
+			if err != nil {
+				return nil, err
+			}
+			return []controllerConfigWrite{newControllerConfigWrite(spec, dhwInstance, payload)}, nil
+		}
 		return nil, fmt.Errorf("unqualified controller setting %q", field)
 	case "set_zone_config":
 		return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)
@@ -106,6 +120,20 @@ func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *b
 	default:
 		return nil, fmt.Errorf("unknown controller configuration surface %q", surface)
 	}
+}
+
+func encodeDHWTargetConfig(raw string) ([]controllerConfigWrite, error) {
+	kelvin, ok := new(big.Rat).SetString(strings.TrimSpace(raw))
+	if !ok {
+		return nil, fmt.Errorf("invalid DHW target temperature in kelvin")
+	}
+	celsius, _ := kelvin.Sub(kelvin, big.NewRat(27315, 100)).Float32()
+	if math.IsInf(float64(celsius), 0) {
+		return nil, fmt.Errorf("invalid DHW target temperature in kelvin")
+	}
+	spec := systemconfig.ConfigFieldSpec{RegisterGroup: localDHW.group, RegisterAddr: dhwTargetTemp, ValueType: systemconfig.ValueFloat32}
+	payload := binary.LittleEndian.AppendUint32(nil, math.Float32bits(celsius))
+	return []controllerConfigWrite{newControllerConfigWrite(spec, dhwInstance, payload)}, nil
 }
 
 func encodeIndexedControllerConfig(fields map[string]systemconfig.ConfigFieldSpec, index *byte, field, raw string) ([]controllerConfigWrite, error) {

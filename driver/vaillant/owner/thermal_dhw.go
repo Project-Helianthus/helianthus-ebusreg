@@ -33,9 +33,9 @@ func (p *vaillantSemanticPoller) dhwThermalRead(opcode, group, instance byte, re
 	return p.installationSession != nil
 }
 
-func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, register uint16, witness registry.QualifiedIdentityWitness, reply []byte, fresh time.Duration) {
+func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, register uint16, witness registry.QualifiedIdentityWitness, reply []byte, fresh time.Duration) time.Time {
 	if !witness.Current || witness.IdentityAuthority.Manufacturer != "VAILLANT" || witness != p.nativeDeviceWitness(request.Target) {
-		return
+		return time.Time{}
 	}
 	record := input.Record{
 		Selector: input.B524Selector{Opcode: localDHW.opcode, Group: localDHW.group, Instance: dhwInstance, Register: register, Operation: input.OperationRead},
@@ -44,12 +44,12 @@ func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, regist
 	}
 	result := decodeThermalRegister(record)
 	if result.Outcome != input.OutcomeValue {
-		return
+		return time.Time{}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.controller != request.Target || p.source != request.Source {
-		return
+		return time.Time{}
 	}
 	state := &p.dhwThermal
 	if state.samples == nil {
@@ -57,6 +57,7 @@ func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, regist
 		state.samples = make(map[uint16]dhwThermalSample)
 	}
 	state.samples[register] = dhwThermalSample{witness: witness, source: request.Source, result: result, fresh: fresh}
+	return result.AcquiredAt
 }
 
 func decodeThermalRegister(record input.Record) input.Result {

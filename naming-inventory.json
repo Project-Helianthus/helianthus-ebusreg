@@ -7662,8 +7662,8 @@
         "lexical_location": 63,
         "occurrence": 0
       },
-      "current_name": "thermal.operation.set_dhw_temperature",
-      "target": "thermal.operation.set_dhw_temperature",
+      "current_name": "ebusreg.operation.dhw_temperature_setpoint",
+      "target": "ebusreg.operation.dhw_temperature_setpoint",
       "kind": "string_candidate",
       "roles": [],
       "public_evidence": [

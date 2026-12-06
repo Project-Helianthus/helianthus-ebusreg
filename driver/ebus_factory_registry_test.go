@@ -573,8 +573,7 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		"ebusreg.operation.boiler_installer_menu":         "B509 4904 value semantics",
 		"ebusreg.operation.circuit_special_function_mode": "B524 circuit 001D write selector",
 		"thermal.operation.set_zone_mode":                 "thermal.mode.zone has no symbol for the manual mode",
-		"thermal.operation.set_dhw_mode":                  "B524 0003 DHW instance",
-		"thermal.operation.set_dhw_temperature":           "B524 0004 DHW inverse",
+		"thermal.operation.set_dhw_temperature":           "the Session admits a caller-selected target only on a route with source-qualified limits, and none is established for the hot water target",
 	}
 	const controller, boiler = semreg.ResourceID("controller"), semreg.ResourceID("boiler")
 	methods := make(map[semdriver.MemberKey]semdriver.NativeMethod)
@@ -584,6 +583,9 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		testIndexedOperationRoutes(t, devices, map[semreg.ResourceID]func(*owner.NativeDevice){
 			controller: func(device *owner.NativeDevice) {
 				device.ControllerConfig = func(_ context.Context, surface string, position *byte, field, value string) error {
+					if surface == "ebusreg" && position == nil && field == "dhw_temperature_setpoint" && value == "323.15" {
+						return nil
+					}
 					if surface != "set_zone_config" || position == nil || *position != 2 || field != "zone_room_temperature_setpoint_at_holiday" || value != "20.5" {
 						t.Fatalf("changed indexed arguments: %q, %v, %q, %q", surface, position, field, value)
 					}
@@ -649,6 +651,14 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		}
 		if _, err := method(context.Background(), []byte(`{"index":2,"field":"zone_quick_veto_time","value":"20.5"}`)); err == nil {
 			t.Fatal("holiday method accepted a neighbouring field")
+		}
+		key.Local = "ebusreg.operation.dhw_temperature_setpoint"
+		target := methods[key]
+		if target == nil {
+			t.Fatal("missing DHW target operation")
+		}
+		if result, err := target(context.Background(), []byte(`{"value":"323.15"}`)); err != nil || string(result) != `{"success":true}` {
+			t.Fatalf("indexed DHW target = %q, %v", result, err)
 		}
 		for _, id := range []semdriver.MemberID{
 			"ebusreg.operation.zone_holiday_start_date",

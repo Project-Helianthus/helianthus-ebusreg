@@ -248,11 +248,11 @@ func (replaySession) Prepare(mutate func(*semreg.PublicationBatch)) (semreg.Publ
 	return batch, nil
 }
 func (replaySession) RegisterExecutor(semdriver.SettingRoute, semdriver.Executor) (func(), error) {
-	return nil, fmt.Errorf("no executor registration in this session")
+	return func() {}, nil
 }
 
-// Acknowledge native publications so the owner can register its device
-// methods. No operator links or setting authority are supplied.
+// Acknowledge publications so the owner can register its native methods.
+// Scoped operations are exercised by the owner tests.
 type replayPublisher struct{}
 
 func (replayPublisher) Begin(context.Context) (semdriver.PublicationTransaction, error) {
@@ -265,6 +265,9 @@ type replayTransaction struct {
 
 func (replayTransaction) OperatorLinks([]semreg.NativeBinding) []semreg.IdentityLink { return nil }
 func (replayTransaction) Stage(semreg.PublicationBatch) error                        { return nil }
+func (replayTransaction) DeclareSource(semdriver.Source) error                       { return nil }
+func (replayTransaction) StageSample(semdriver.Sample) error                         { return nil }
+func (replayTransaction) DeclareSettingRoute(semdriver.SettingRoute) error           { return nil }
 func (replayTransaction) Commit(context.Context) error                               { return nil }
 func (replayTransaction) Abort(context.Context) error                                { return nil }
 

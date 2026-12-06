@@ -78,7 +78,7 @@ func TestVaillantDHWFeedUsesCurrentQualifiedRead(t *testing.T) {
 	}
 }
 
-func TestVaillantDHWModeFeedsOnlyDocumentedFamilySymbols(t *testing.T) {
+func TestVaillantDHWModeFeedsSharedSymbols(t *testing.T) {
 	for _, tc := range []struct {
 		family string
 		code   byte
@@ -86,8 +86,8 @@ func TestVaillantDHWModeFeedsOnlyDocumentedFamilySymbols(t *testing.T) {
 	}{
 		{family: "controller-700", code: 1, token: "auto"},
 		{family: "controller-720", code: 2, token: "manual"},
-		{family: "controller-720", code: 1},
-		{family: "controller-700", code: 2},
+		{family: "controller-720", code: 1, token: "auto"},
+		{family: "controller-700", code: 2, token: "manual"},
 	} {
 		t.Run(tc.family+"/"+strconv.Itoa(int(tc.code)), func(t *testing.T) {
 			const target, source = byte(0x15), byte(0x31)

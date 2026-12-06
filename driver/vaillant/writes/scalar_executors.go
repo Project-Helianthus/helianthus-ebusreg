@@ -280,6 +280,13 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 		return encodeSystemSwitch(field)
 	case "room_control":
 		return encodeRoomControl(field)
+	case "dhw_mode_codes":
+		token, ok := symbolToken(field, "thermal.mode.dhw")
+		if !ok {
+			return nil, false
+		}
+		payload, err := systemconfig.EncodeValue(systemconfig.ConfigFieldSpec{ValueType: systemconfig.ValueDHWOperatingMode}, token)
+		return payload, err == nil
 	case "zone_holiday_date":
 		return encodeConfigText(field, systemconfig.ValueHolidayDate)
 	case "zone_holiday_clock_time":

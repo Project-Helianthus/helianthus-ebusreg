@@ -74,9 +74,9 @@ func (z zoneSetpointOwner) queryLimits(ctx context.Context) *semdriver.ValueLimi
 		return nil
 	}
 	p.mu.Lock()
-	cached := p.controllerThermal.zoneLimits[z.selector.Instance]
+	cached, found := p.controllerThermal.zoneLimits[z.selector.Instance]
 	p.mu.Unlock()
-	if cached.limits != nil && reflect.DeepEqual(cached.owner, z) {
+	if found && reflect.DeepEqual(cached.owner, z) {
 		return cached.limits
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, z.route.timeout())
@@ -84,8 +84,8 @@ func (z zoneSetpointOwner) queryLimits(ctx context.Context) *semdriver.ValueLimi
 	defer stop()
 	defer cancel()
 	live := writes.Owner{Origin: z.route.source, Controller: z.route.target}
-	limits, err := writes.QueryZoneSetpointLimits(reqCtx, p.bus, live, z.selector.Instance)
-	if err != nil || limits == nil || !z.current(ctx, true) {
+	limits, replied, err := writes.QueryZoneSetpointLimits(reqCtx, p.bus, live, z.selector.Instance)
+	if err != nil || !replied || !z.current(ctx, true) {
 		return nil
 	}
 	p.mu.Lock()

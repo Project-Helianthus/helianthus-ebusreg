@@ -2,8 +2,12 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +21,221 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
+
+func TestFactoryPreloadsSemanticCacheBeforeDiscovery(t *testing.T) {
+	seed, err := os.ReadFile("vaillant/owner/testdata/semantic_cache_seed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "semantic.json")
+	if err := os.WriteFile(path, seed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	steps, wire := startSemanticCacheFixture(t, semanticCacheOptions(t, path), nil)
+	view := steps.acquired.RetainedView()
+	assertSeededSemanticView(t, view)
+	if requests := wire.drainRequests(); len(requests) != 0 {
+		t.Fatalf("Start sent requests before discovery: %v", requests)
+	}
+	runCacheDiscovery(t, steps, wire)
+	assertSeededSemanticView(t, view)
+}
+
+func assertSeededSemanticView(t *testing.T, view output.ViewSource) {
+	t.Helper()
+	water := view.DHW()
+	if water == nil || water.State.CurrentTempC == nil || *water.State.CurrentTempC != 45.5 {
+		t.Fatalf("retained hot water: %+v", water)
+	}
+	zones := view.Zones()
+	if len(zones) != 2 || zones[0].ID != "zone-1" || zones[1].ID != "zone-2" ||
+		zones[0].State.CurrentTempC == nil || *zones[0].State.CurrentTempC != 19.25 ||
+		zones[1].State.CurrentTempC == nil || *zones[1].State.CurrentTempC != 18.5 {
+		t.Fatalf("retained zones: %+v", zones)
+	}
+	boiler := view.BoilerStatus()
+	if boiler == nil || boiler.State.FlowTemperatureC == nil || *boiler.State.FlowTemperatureC != 36 ||
+		boiler.State.ReturnTemperatureC == nil || *boiler.State.ReturnTemperatureC != 31.5 {
+		t.Fatalf("retained boiler: %+v", boiler)
+	}
+}
+
+type cacheDiscoveryObserver struct {
+	kinds    []string
+	payloads []any
+	saves    []output.SemanticCacheSnapshot
+}
+
+func (o *cacheDiscoveryObserver) ObservePublication(kind string, payload any) {
+	o.kinds = append(o.kinds, kind)
+	o.payloads = append(o.payloads, payload)
+}
+
+func (o *cacheDiscoveryObserver) Save(snapshot output.SemanticCacheSnapshot) error {
+	o.kinds = append(o.kinds, "save")
+	o.saves = append(o.saves, snapshot)
+	return nil
+}
+
+func TestFactoryObservesDiscoveryWithoutCacheFile(t *testing.T) {
+	before := cacheFixtureDirectory(t)
+	observer := &cacheDiscoveryObserver{}
+	steps, wire := startSemanticCacheFixture(t, nil, observer)
+	if len(observer.kinds) != 0 {
+		t.Fatalf("Start emitted observer events: %v", observer.kinds)
+	}
+	runCacheDiscovery(t, steps, wire)
+	assertObservedCacheDiscovery(t, observer)
+	if got := cacheFixtureDirectory(t); !reflect.DeepEqual(got, before) {
+		t.Fatalf("discovery changed files: before %v, after %v", before, got)
+	}
+}
+
+func assertObservedCacheDiscovery(t *testing.T, observer *cacheDiscoveryObserver) {
+	t.Helper()
+	wantOrder := []string{"dhw", "save", "save", "boiler", "save", "zone", "zone", "zone", "zone", "zone", "zone", "zone", "zone", "zone", "save", "save"}
+	if !reflect.DeepEqual(observer.kinds, wantOrder) {
+		t.Fatalf("discovery observer order = %v, want %v", observer.kinds, wantOrder)
+	}
+	water, ok := observer.payloads[0].(*output.DhwStatus)
+	if !ok || water == nil || water.State.CurrentTempC == nil || *water.State.CurrentTempC != 0 {
+		t.Fatalf("discovery hot water payload: %+v", observer.payloads[0])
+	}
+	boiler, ok := observer.payloads[1].(*output.BoilerStatus)
+	if !ok || boiler == nil || boiler.State.DhwTemperatureC == nil || *boiler.State.DhwTemperatureC != 0 {
+		t.Fatalf("discovery boiler payload: %+v", observer.payloads[1])
+	}
+	var zones []output.Zone
+	for i, payload := range observer.payloads[2:] {
+		zone, ok := payload.(output.Zone)
+		if !ok || zone.ID != fmt.Sprintf("zone-%d", i+1) {
+			t.Fatalf("discovery zone payload %d: %+v", i, payload)
+		}
+		zones = append(zones, zone)
+	}
+	for i, save := range observer.saves {
+		var wantZones []output.Zone
+		var wantBoiler *output.BoilerStatus
+		if i >= 2 {
+			wantBoiler = boiler
+		}
+		if i >= 3 {
+			wantZones = zones
+		}
+		if !output.DhwEquals(save.DHW, water) || !output.BoilerStatusEquals(save.Boiler, wantBoiler) ||
+			len(save.Zones) != len(wantZones) {
+			t.Fatalf("discovery snapshot %d: %+v", i, save)
+		}
+		for j, zone := range save.Zones {
+			if !output.ZoneEquals(zone, wantZones[j]) {
+				t.Fatalf("discovery snapshot %d zone %d: %+v", i, j, zone)
+			}
+		}
+	}
+}
+
+func TestFactorySavesSemanticCacheForNextInstance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "semantic.json")
+	options := semanticCacheOptions(t, path)
+	steps, wire := startSemanticCacheFixture(t, options, nil)
+	assertEmptySemanticCacheView(t, steps)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache path before live discovery: %v", err)
+	}
+	runCacheDiscovery(t, steps, wire)
+	saved, ok := output.NewSemanticCacheStore(path, t.Logf).Load()
+	if !ok || len(saved.Zones) == 0 || saved.DHW == nil || saved.Boiler == nil {
+		t.Fatalf("live discovery saved an incomplete cache: %+v", saved)
+	}
+	restarted, restartWire := startSemanticCacheFixture(t, options, nil)
+	view := restarted.acquired.RetainedView()
+	if !reflect.DeepEqual(view.Zones(), saved.Zones) || !reflect.DeepEqual(view.DHW(), saved.DHW) ||
+		!reflect.DeepEqual(view.BoilerStatus(), saved.Boiler) {
+		t.Fatal("second instance did not preload the saved view")
+	}
+	if requests := restartWire.drainRequests(); len(requests) != 0 {
+		t.Fatalf("second instance polled before its first step: %v", requests)
+	}
+}
+
+func TestFactoryLeavesSemanticCacheDisabledByDefault(t *testing.T) {
+	before := cacheFixtureDirectory(t)
+	for _, options := range []json.RawMessage{nil, semanticCacheOptions(t, "")} {
+		steps, wire := startSemanticCacheFixture(t, options, nil)
+		assertEmptySemanticCacheView(t, steps)
+		runCacheDiscovery(t, steps, wire)
+		if steps.acquired.RetainedView().DHW() == nil {
+			t.Fatal("discovery did not publish live hot water")
+		}
+	}
+	if got := cacheFixtureDirectory(t); !reflect.DeepEqual(got, before) {
+		t.Fatalf("discovery changed files: before %v, after %v", before, got)
+	}
+}
+
+func assertEmptySemanticCacheView(t *testing.T, steps *instance) {
+	t.Helper()
+	view := steps.acquired.RetainedView()
+	if len(view.Zones()) != 0 || view.DHW() != nil || view.BoilerStatus() != nil {
+		t.Fatal("Start preloaded an unexpected cache")
+	}
+}
+
+func startSemanticCacheFixture(t *testing.T, options json.RawMessage, observer steppedPassObserver) (*instance, *steppedPassWire) {
+	t.Helper()
+	built, session, wire := constructSteppedPassFixtureWithOptions(t, options)
+	steps := built.(interface {
+		HoldPolling()
+		SetPollTiming(func() time.Time, func(context.Context, time.Duration) bool)
+		SetSteppedPassObserver(interface {
+			ObservePublication(kind string, payload any)
+			output.SemanticCachePersister
+		})
+	})
+	now := time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC)
+	steps.HoldPolling()
+	steps.SetPollTiming(func() time.Time { return now }, func(_ context.Context, d time.Duration) bool {
+		now = now.Add(d)
+		return true
+	})
+	if observer != nil {
+		steps.SetSteppedPassObserver(observer)
+	}
+	startSteppedPassFixture(t, built, session)
+	return built.(*instance), wire
+}
+
+func runCacheDiscovery(t *testing.T, steps *instance, wire *steppedPassWire) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := steps.RunRefreshStep(ctx, "discovery"); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedPassRequests(t, "discovery", "b524:020000000100", wire.drainRequests())
+}
+
+func semanticCacheOptions(t *testing.T, path string) json.RawMessage {
+	t.Helper()
+	options, err := json.Marshal(map[string]string{"semantic_cache_path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return options
+}
+
+func cacheFixtureDirectory(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
 
 func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 	built, session, wire := constructSteppedPassFixture(t)
@@ -265,6 +484,11 @@ func TestStopCancelsPausedRefreshStep(t *testing.T) {
 
 func constructSteppedPassFixture(t *testing.T) (semdriver.Instance, *indexedSession, *steppedPassWire) {
 	t.Helper()
+	return constructSteppedPassFixtureWithOptions(t, json.RawMessage(`{"state_interval":"1h"}`))
+}
+
+func constructSteppedPassFixtureWithOptions(t *testing.T, options json.RawMessage) (semdriver.Instance, *indexedSession, *steppedPassWire) {
+	t.Helper()
 	wire := &steppedPassWire{requested: make(chan struct{})}
 	busCtx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -275,7 +499,13 @@ func constructSteppedPassFixture(t *testing.T) (semdriver.Instance, *indexedSess
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices}, nil
 	})
-	plan := planInstance(t, factory, "stepped", 0x31, time.Hour)
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "stepped", Enabled: true, Transport: json.RawMessage(`{"scan_source":49}`), Options: options,
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("plan stepped fixture: %v, %v", plans, err)
+	}
+	plan := plans[0]
 	built, err := factory.Construct(context.Background(), plan)
 	if err != nil {
 		t.Fatal(err)

@@ -5,13 +5,26 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 )
 
+type steppedPassObserver = interface {
+	ObservePublication(kind string, payload any)
+	output.SemanticCachePersister
+}
+
 type steppedPass struct {
-	enabled bool
-	now     func() time.Time
-	pause   func(context.Context, time.Duration) bool
+	enabled  bool
+	now      func() time.Time
+	pause    func(context.Context, time.Duration) bool
+	observer steppedPassObserver
+}
+
+func (i *instance) SetSteppedPassObserver(observer steppedPassObserver) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.stepped.observer = observer
 }
 
 // HoldPolling selects one-at-a-time refreshes before Start.

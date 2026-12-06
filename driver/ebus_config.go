@@ -62,6 +62,7 @@ type optionsDocument struct {
 	PassiveState      bool         `json:"passive_state_direct_apply"`
 	PassiveConfig     bool         `json:"passive_config_direct_apply"`
 	ExternalWrite     string       `json:"external_write_policy"`
+	SemanticCachePath string       `json:"semantic_cache_path"`
 }
 
 func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (owner.Config, error) {
@@ -120,6 +121,7 @@ func ownerConfig(transportDoc transportDocument, optionsDoc optionsDocument) own
 		PassiveStateDirectApply:               optionsDoc.PassiveState,
 		PassiveConfigDirectApply:              optionsDoc.PassiveConfig,
 		ExternalWritePolicy:                   engine.ObserveFirstExternalWritePolicy(optionsDoc.ExternalWrite),
+		SemanticCachePath:                     optionsDoc.SemanticCachePath,
 	}
 	return cfg
 }

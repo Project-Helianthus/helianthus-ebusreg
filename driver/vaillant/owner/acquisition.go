@@ -11,6 +11,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 )
 
@@ -62,8 +63,19 @@ type AcquisitionView struct {
 
 // NewAcquisition returns an owner for cfg and substrate, tied to its own history session.
 func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
+	state := newRetainedSemanticState()
+	store := output.NewSemanticCacheStore(cfg.SemanticCachePath, nil)
+	hydration, loaded := preloadSemanticCache(state, store)
+	hub := newPublicationHub()
+	if cfg.SteppedPassObserver != nil {
+		hub.observe = cfg.SteppedPassObserver.ObservePublication
+	}
+	poller := newVaillantSemanticPoller(cfg, substrate, state, hub, acquisitionCachePersister(store, cfg.SteppedPassObserver))
+	if loaded {
+		poller.HydrateFromCache(hydration)
+	}
 	acquired := &Acquisition{
-		poller:    newVaillantSemanticPoller(cfg, substrate, newRetainedSemanticState(), newPublicationHub(), nil),
+		poller:    poller,
 		substrate: substrate,
 	}
 	acquired.manager = newHistorySession(acquired)

@@ -101,7 +101,7 @@ func (z zoneSetpointOwner) Execute(ctx context.Context, dispatch semdriver.Dispa
 	p := z.route.poller
 	p.pollMu.Lock()
 	defer p.pollMu.Unlock()
-	if !z.current(ctx, true) || dispatch.Request.Operation.ID != "thermal.operation.set_temperature" {
+	if !z.current(ctx, false) || dispatch.Request.Operation.ID != "thermal.operation.set_temperature" {
 		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, nil
 	}
 	reqCtx, cancel := context.WithCancel(ctx)
@@ -125,7 +125,7 @@ func (z zoneSetpointOwner) exchange(ctx context.Context, dispatch semdriver.Disp
 	p := z.route.poller
 	p.readMu.Lock()
 	defer p.readMu.Unlock()
-	if !settingDispatchCurrent(ctx, z.session, dispatch) {
+	if !settingDispatchCurrent(ctx, z.session, dispatch) || !z.route.refreshWriteWitness(ctx, p.bus, z.selector) {
 		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, time.Time{}
 	}
 	read := z.route.frame(buildB524ReadSelector(z.selector.Opcode, z.selector.Group, z.selector.Instance, z.selector.Register))

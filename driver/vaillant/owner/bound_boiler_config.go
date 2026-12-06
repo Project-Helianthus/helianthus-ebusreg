@@ -1,10 +1,12 @@
 package owner
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
@@ -64,11 +66,20 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 	}
 	p := route.poller
 	source, target, installation, timeout := route.source, route.target, route.installation, route.timeout
+	var pending []byte
 	return native.BoilerConfigAccess{
 		Source: source, Target: target,
 		Send: func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			publish := false
 			p.readMu.Lock()
-			defer p.readMu.Unlock()
+			defer func() {
+				p.readMu.Unlock()
+				if publish {
+					p.publishBoilerStatus(semanticSnapshotSourceLive)
+				}
+			}()
+			write := pending
+			pending = nil
 			if ctx.Err() != nil || !route.current() || frame.Source != source || frame.Target != target ||
 				frame.Primary != 0xb5 || frame.Secondary != 0x09 || len(frame.Data) < 3 ||
 				(frame.Data[0] != 0x0d && frame.Data[0] != 0x0e) {
@@ -83,11 +94,15 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 				if err == nil && !route.current() {
 					return nil, errBoilerConfigRoute
 				}
+				if err == nil && reply != nil {
+					publish = p.retainBoundBoilerReadback(frame.Data, write, reply.Data)
+				}
 				return reply, err
 			}
+			addr := binary.BigEndian.Uint16(frame.Data[1:3])
 			delivery, reply, err := p.bus.SendOnce(reqCtx, frame)
 			if delivery != protocol.RequestNotSent {
-				p.fenceB509WriteConfirmShadow(target, binary.BigEndian.Uint16(frame.Data[1:3]))
+				p.fenceB509WriteConfirmShadow(target, addr)
 			}
 			switch delivery {
 			case protocol.RequestNotSent:
@@ -104,10 +119,40 @@ func (b boundBoilerConfig) resolve(ctx context.Context) (native.BoilerConfigAcce
 				if err != nil {
 					return nil, fmt.Errorf("B509 configuration write sent, acknowledgement unverified: %w", err)
 				}
+				if native.BoilerConfigWriteAcknowledged(reply, addr) {
+					pending = slices.Clone(frame.Data)
+				}
 				return reply, nil
 			default:
 				return nil, errors.New("B509 configuration write delivery unknown")
 			}
 		},
 	}, nil
+}
+
+func (p *vaillantSemanticPoller) retainBoundBoilerReadback(read, write, reply []byte) bool {
+	if len(write) <= 3 || !bytes.Equal(read[1:], write[1:3]) {
+		return false
+	}
+	addr := binary.BigEndian.Uint16(read[1:])
+	if len(reply) != len(write)-3 {
+		reply, _ = parseB509ReadPayload(reply, addr)
+	}
+	if !bytes.Equal(reply, write[3:]) {
+		return false
+	}
+	if addr == boilerB509PhoneNumber {
+		p.retainConfirmedBoilerPhone(decodeBCDPhone(reply))
+		return true
+	}
+	for field, spec := range boilerConfigFieldSpecs {
+		if !slices.Contains(spec.addrs, addr) {
+			continue
+		}
+		if value, ok := decodeBoilerConfigRaw(spec, reply); ok {
+			p.retainConfirmedBoilerConfig(field, value)
+			return true
+		}
+	}
+	return false
 }

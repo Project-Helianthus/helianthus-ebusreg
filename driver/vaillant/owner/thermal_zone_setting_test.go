@@ -9,12 +9,14 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
@@ -31,18 +33,23 @@ func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 		wrongZone   bool
 		unchanged   bool
 		expireSetup bool
+		expired     bool
 		want        operation.Outcome
 	}{
 		{name: "same zone", want: operation.OutcomeApplied},
 		{name: "setup expires after readback commit", expireSetup: true, want: operation.OutcomeApplied},
 		{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
 		{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
+		{name: "expired witness renewed", expired: true, want: operation.OutcomeApplied},
+		{name: "expired witness read-only", expired: true, want: operation.OutcomeFailedNoContact},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.want) })
+		t.Run(tc.name, func(t *testing.T) {
+			testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.expired, tc.want)
+		})
 	}
 }
 
-func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool, want operation.Outcome) {
+func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, expired bool, want operation.Outcome) {
 	t.Helper()
 	fixtureCtx, cancelFixture := context.WithCancel(context.Background())
 	t.Cleanup(cancelFixture)
@@ -51,9 +58,11 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 	bus.Run(fixtureCtx)
 	identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
 	publisher := &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
+	var clock writeWitnessClock
 	poller := &vaillantSemanticPoller{
 		reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
-		bus: bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
+		nowFn: clock.Now,
+		bus:   bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
 		thermalGraph: publisher, zones: map[byte]*vaillantZoneSnapshot{
 			selectedZone: {Instance: selectedZone, Present: true}, selectedZone + 1: {Instance: selectedZone + 1, Present: true},
 		},
@@ -122,6 +131,17 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 		// Schedule setup expiry after the real commit, before receipt capture.
 		publisher.afterCommit = cancelSetup
 	}
+	if expired {
+		clock.observeExpiredWitness(poller, zoneTestTarget,
+			input.B524Selector{Opcode: 2, Group: 3, Instance: selectedZone, Register: 0x22, Operation: input.OperationRead},
+			binary.LittleEndian.AppendUint32([]byte{2, 3, 0x22, 0}, math.Float32bits(20)))
+	}
+	if want == operation.OutcomeFailedNoContact {
+		wire.mu.Lock()
+		wire.readOnly = true
+		wire.mu.Unlock()
+	}
+	before := len(wire.sentFrames())
 	// The request supplies its own timeout. Setup can be canceled during the
 	// committed readback while the operation continues on the fixture context.
 	result, err := session.ScopedOperations().Invoke(fixtureCtx, request)
@@ -140,11 +160,37 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup bool
 			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
 		}
 	}
-	writes := wire.sentWrites()
-	wantBytes := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 10, 0x02, 0x01, 0x03, selectedZone, 0x22, 0x00, 0x00, 0x00, 0xac, 0x41}
-	if len(writes) != 1 || !bytes.Equal(writes[0], wantBytes) {
-		t.Fatalf("native writes = %x, want %x", writes, wantBytes)
+	checkZoneSettingFrames(t, wire.sentFrames()[before:], expired, want)
+}
+
+func checkZoneSettingFrames(t *testing.T, got [][]byte, expired bool, outcome operation.Outcome) {
+	t.Helper()
+	read := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 6, 2, 0, 3, selectedZone, 0x22, 0}
+	write := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 10, 2, 1, 3, selectedZone, 0x22, 0, 0, 0, 0xac, 0x41}
+	want := [][]byte{write, read}
+	if expired {
+		want = [][]byte{read, write, read}
 	}
+	if outcome == operation.OutcomeFailedNoContact {
+		want = [][]byte{read}
+	}
+	if !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("setting frames = %x, want %x", got, want)
+	}
+}
+
+type writeWitnessClock struct {
+	offset atomic.Int64
+}
+
+func (c *writeWitnessClock) Now() time.Time {
+	return time.Now().Add(time.Duration(c.offset.Load()))
+}
+
+func (c *writeWitnessClock) observeExpiredWitness(p *vaillantSemanticPoller, target byte, selector input.B524Selector, reply []byte) {
+	c.offset.Store(int64(-5 * time.Minute))
+	defer c.offset.Store(0)
+	p.observeControllerWriteAccess(protocol.Frame{Source: p.source, Target: target}, selector, p.nativeDeviceWitness(target), reply)
 }
 
 type zoneTestFactory struct {
@@ -195,6 +241,7 @@ type zoneWire struct {
 	value     uint32
 	wrongZone bool
 	unchanged bool
+	readOnly  bool
 	respond   func([]byte) []byte
 }
 
@@ -264,6 +311,9 @@ func (w *zoneWire) reply(frame []byte) []byte {
 		return reply
 	case bytes.Equal(body, []byte{0x02, 0x00, group, selectedZone, register, 0}):
 		reply := []byte{2, group, register, 0}
+		if w.readOnly {
+			reply[0] = 0
+		}
 		if w.wrongZone && len(w.writes) > 0 {
 			reply = []byte{0, selectedZone + 1, group, register, 0}
 		}

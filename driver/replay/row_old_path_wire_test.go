@@ -3,6 +3,7 @@ package replay
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,10 @@ type requestKey struct {
 
 func (e rowExchange) key() requestKey {
 	return requestKey{e.Source, e.Target, e.Primary, e.Secondary, e.Request}
+}
+
+func (k requestKey) result() string {
+	return fmt.Sprintf("%02x%02x%02x%02x%s", k.source, k.target, k.primary, k.secondary, k.data)
 }
 
 func sessionBus(t *testing.T, frozen frozenSession) *replayWire {

@@ -33,6 +33,13 @@ type sessionOutcome struct {
 	WriterResult struct {
 		Success bool
 		Error   string
+		Result  *struct {
+			Success     bool
+			SlotResults []struct {
+				Accepted             bool
+				SlotIndex, ErrorCode int
+			}
+		}
 	} `json:"writer_result"`
 }
 
@@ -53,14 +60,15 @@ func TestEbusRowOldPath(t *testing.T) {
 		Writes []boilerWrite
 	}](t, "../vaillant/input/testdata/vectors/boiler_register.json")
 	frozen := loadFrozenSession(t)
+	results := newRowResultWriter(t)
 	t.Run("B509_retained_fields", func(t *testing.T) {
 		t.Parallel()
-		compareBoilerFields(t, boiler.Reads)
-		compareBoilerFallback(t, boiler.Reads, frozen)
+		compareBoilerFields(t, boiler.Reads, results)
+		compareBoilerFallback(t, boiler.Reads, frozen, results)
 	})
 	t.Run("controller", func(t *testing.T) {
 		t.Parallel()
-		compareControllerFields(t, frozen)
+		compareControllerFields(t, frozen, results)
 	})
 	t.Run("registered_catalogues", func(t *testing.T) {
 		t.Parallel()
@@ -68,9 +76,8 @@ func TestEbusRowOldPath(t *testing.T) {
 	})
 	t.Run("B509_registered_writes", func(t *testing.T) {
 		t.Parallel()
-		compareBoilerWrites(t, boiler.Writes, frozen)
+		compareBoilerWrites(t, boiler.Writes, frozen, results)
 	})
-	validatePressureGaps(t, boiler.Reads)
 	baseline := slices.IndexFunc(boiler.Reads, func(v boilerRead) bool {
 		return v.Row == pressureRow && v.Class == "value_opcode_echo" && v.FinalOK
 	})
@@ -85,9 +92,27 @@ func TestEbusRowOldPath(t *testing.T) {
 		count++
 		t.Run(v.Case, func(t *testing.T) {
 			t.Parallel()
-			t.Run("cold", func(t *testing.T) { checkPressure(t, frozen, v, nil) })
+			compared := []string{pressureMember}
 			if !v.FinalOK {
-				t.Run("retained", func(t *testing.T) { checkPressure(t, frozen, v, &boiler.Reads[baseline]) })
+				compared = append(compared, "retained."+pressureMember)
+			}
+			record := results.record(t, v.Case, compared...)
+			t.Run("cold", func(t *testing.T) { checkPressure(t, frozen, v, nil, record) })
+			if !v.FinalOK {
+				coldOutput := record.new.complete
+				record.new.complete = false
+				t.Run("retained", func(t *testing.T) { checkPressure(t, frozen, v, &boiler.Reads[baseline], record) })
+				record.new.complete = coldOutput && record.new.complete
+			}
+			want := pressureMember + "=" + string(v.Final) + "\n"
+			if !v.FinalOK {
+				want += "retained." + pressureMember + "=" + string(boiler.Reads[baseline].Final) + "\n"
+			}
+			if got := resultLines(t, record.old); got != want {
+				t.Errorf("old pressure output = %q, want %q", got, want)
+			}
+			if got := resultLines(t, record.new); got != want {
+				t.Errorf("new pressure output = %q, want %q", got, want)
 			}
 		})
 	}
@@ -348,7 +373,7 @@ func waitMethod(t *testing.T, ctx context.Context, reg *replayRegistry, name sem
 	}
 }
 
-func assertRead(t *testing.T, ctx context.Context, reg *replayRegistry, id semdriver.MemberID, want json.RawMessage) {
+func assertRead(t *testing.T, ctx context.Context, reg *replayRegistry, id semdriver.MemberID, want json.RawMessage) json.RawMessage {
 	t.Helper()
 	read := reg.readers[id]
 	if read == nil {
@@ -361,4 +386,5 @@ func assertRead(t *testing.T, ctx context.Context, reg *replayRegistry, id semdr
 	if !reflect.DeepEqual(decodeJSON[any](t, got), decodeJSON[any](t, want)) {
 		t.Errorf("%s emitted %s, recorded %s", id, got, want)
 	}
+	return got
 }

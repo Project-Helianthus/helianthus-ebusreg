@@ -1,8 +1,29 @@
 package owner
 
 import (
+	"errors"
+
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
+
+type combinedCachePersister struct {
+	store    *output.SemanticCacheStore
+	observer output.SemanticCachePersister
+}
+
+func (p combinedCachePersister) Save(snapshot output.SemanticCacheSnapshot) error {
+	return errors.Join(p.store.Save(snapshot), p.observer.Save(snapshot))
+}
+
+func acquisitionCachePersister(store *output.SemanticCacheStore, observer output.SemanticCachePersister) output.SemanticCachePersister {
+	if store == nil {
+		return observer
+	}
+	if observer == nil {
+		return store
+	}
+	return combinedCachePersister{store: store, observer: observer}
+}
 
 func preloadSemanticCache(state *retainedSemanticState, cacheStore *output.SemanticCacheStore) (VaillantCacheHydration, bool) {
 	if state == nil || cacheStore == nil {

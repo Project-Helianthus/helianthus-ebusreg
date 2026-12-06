@@ -11,6 +11,54 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
+func TestSteppedObserverReceivesHubPayloadsInOrder(t *testing.T) {
+	type event struct {
+		kind    string
+		payload any
+	}
+	var got []event
+	observer := cacheFactoryObserver{observe: func(kind string, payload any) {
+		got = append(got, event{kind, payload})
+	}}
+	acquired := NewAcquisition(Config{SteppedPassObserver: observer}, Substrate{})
+	hub := publicationOwner(acquired.poller).events.(*publicationHub)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waterUpdates, err := hub.SubscribeDHW(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone := output.Zone{ID: "zone-2"}
+	waterTemp, boilerTemp := 45.5, 36.0
+	water := &output.DhwStatus{State: output.DhwState{CurrentTempC: &waterTemp}}
+	energy := &output.EnergyTotals{RegisterDirections: []output.EnergyDirection{{}}}
+	boiler := &output.BoilerStatus{State: output.BoilerState{FlowTemperatureC: &boilerTemp}}
+	radio := []output.RadioDevice{{Group: 3, Instance: 2}}
+	hub.PublishZoneUpdate(zone)
+	hub.PublishDHWUpdate(water)
+	hub.PublishEnergyUpdate(energy)
+	hub.PublishBoilerStatusUpdate(boiler)
+	hub.PublishRadioDevicesUpdate(radio)
+	hub.PublishDHWUpdate(nil)
+	want := []event{{"zone", zone}, {"dhw", water}, {"energy", energy}, {"boiler", boiler}, {"radio_devices", radio}, {"dhw", (*output.DhwStatus)(nil)}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("observer hub updates = %+v, want %+v", got, want)
+	}
+	select {
+	case update := <-waterUpdates:
+		if !reflect.DeepEqual(update, water) {
+			t.Fatalf("hot-water subscriber received %+v, want %+v", update, water)
+		}
+	default:
+		t.Fatal("hot-water subscriber missed the update")
+	}
+	select {
+	case update := <-waterUpdates:
+		t.Fatalf("hot-water subscriber received an extra update: %+v", update)
+	default:
+	}
+}
+
 func TestSteppedPassUsesSuppliedClock(t *testing.T) {
 	cfg := Config{ObserveFirstEnabled: true, PassiveStateDirectApply: true}
 	acquired := NewAcquisition(cfg, Substrate{})

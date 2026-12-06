@@ -58,10 +58,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if err != nil {
 		return err
 	}
-	acquired := owner.NewAcquisition(cfg, substrate)
-	if hold {
-		acquired.HoldStartup()
-	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	runCtx = owner.ContextWithInstallationSession(runCtx, session)
 	i.mu.Lock()
@@ -70,6 +66,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		cancel()
 		closeSubstrate(substrate)
 		return errors.New("instance already started")
+	}
+	if i.stepped.enabled {
+		cfg.SteppedPassObserver = i.stepped.observer
+	}
+	acquired := owner.NewAcquisition(cfg, substrate)
+	if hold {
+		acquired.HoldStartup()
 	}
 	if err := registerFactoryIndex(registry, i.key, acquired); err != nil {
 		cancel()

@@ -54,6 +54,8 @@ type Config struct {
 	SemanticDHWStaleTTL                   time.Duration
 	SemanticRegulatorRecheckInterval      time.Duration
 	SemanticRegulatorAbsenceGrace         time.Duration
+	SemanticCachePath                     string
+	SteppedPassObserver                   steppedPassObserver
 }
 
 // Substrate is the substrate type of the Vaillant owner.

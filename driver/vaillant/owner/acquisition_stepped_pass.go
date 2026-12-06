@@ -9,6 +9,11 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
+type steppedPassObserver interface {
+	ObservePublication(kind string, payload any)
+	output.SemanticCachePersister
+}
+
 // PrepareSteppedPass binds the installation, clock and pause before any refresh runs.
 func (a *Acquisition) PrepareSteppedPass(ctx context.Context, now func() time.Time, pause func(context.Context, time.Duration) bool) {
 	p := a.poller

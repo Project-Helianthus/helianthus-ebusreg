@@ -31,13 +31,14 @@ type publicationEvents interface {
 // publicationHub fans the published updates out to buffered subscribers; a
 // subscriber whose buffer is full misses the update.
 type publicationHub struct {
-	mu     sync.RWMutex
-	zones  map[uint64]*publicationHubSubscriber
-	dhw    map[uint64]*publicationHubSubscriber
-	energy map[uint64]*publicationHubSubscriber
-	boiler map[uint64]*publicationHubSubscriber
-	radio  map[uint64]*publicationHubSubscriber
-	nextID uint64
+	mu      sync.RWMutex
+	zones   map[uint64]*publicationHubSubscriber
+	dhw     map[uint64]*publicationHubSubscriber
+	energy  map[uint64]*publicationHubSubscriber
+	boiler  map[uint64]*publicationHubSubscriber
+	radio   map[uint64]*publicationHubSubscriber
+	nextID  uint64
+	observe func(kind string, payload any)
 }
 
 func newPublicationHub() *publicationHub {
@@ -71,10 +72,12 @@ func (hub *publicationHub) SubscribeRadioDevices(ctx context.Context) (chan inte
 }
 
 func (hub *publicationHub) PublishZoneUpdate(zone output.Zone) {
+	hub.observeUpdate("zone", zone)
 	hub.publish(hub.zones, zone)
 }
 
 func (hub *publicationHub) PublishDHWUpdate(status *output.DhwStatus) {
+	hub.observeUpdate("dhw", status)
 	if status == nil {
 		return
 	}
@@ -82,6 +85,7 @@ func (hub *publicationHub) PublishDHWUpdate(status *output.DhwStatus) {
 }
 
 func (hub *publicationHub) PublishEnergyUpdate(totals *output.EnergyTotals) {
+	hub.observeUpdate("energy", totals)
 	if totals == nil {
 		return
 	}
@@ -89,6 +93,7 @@ func (hub *publicationHub) PublishEnergyUpdate(totals *output.EnergyTotals) {
 }
 
 func (hub *publicationHub) PublishBoilerStatusUpdate(status *output.BoilerStatus) {
+	hub.observeUpdate("boiler", status)
 	if status == nil {
 		return
 	}
@@ -96,11 +101,18 @@ func (hub *publicationHub) PublishBoilerStatusUpdate(status *output.BoilerStatus
 }
 
 func (hub *publicationHub) PublishRadioDevicesUpdate(devices []output.RadioDevice) {
+	hub.observeUpdate("radio_devices", devices)
 	out := make([]output.RadioDevice, len(devices))
 	for i, device := range devices {
 		out[i] = cloneRadioDevice(device)
 	}
 	hub.publish(hub.radio, out)
+}
+
+func (hub *publicationHub) observeUpdate(kind string, payload any) {
+	if hub.observe != nil {
+		hub.observe(kind, payload)
+	}
 }
 
 func (hub *publicationHub) subscribe(ctx context.Context, subscribers map[uint64]*publicationHubSubscriber) (chan interface{}, error) {

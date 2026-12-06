@@ -64,5 +64,6 @@ type Substrate struct {
 	Registry            *registry.DeviceRegistry
 	Bus                 *protocol.Bus
 	Transport           transport.RawTransport
+	Lent                bool
 	RefreshRouterPlanes func() int
 }

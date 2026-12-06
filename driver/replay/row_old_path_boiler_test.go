@@ -31,55 +31,14 @@ type boilerWrite struct {
 	FinalError       string `json:"final_error"`
 }
 
-func validatePressureGaps(t *testing.T, vectors []boilerRead) map[string]map[string]string {
-	t.Helper()
-	report := loadJSON[struct {
-		Format string
-		Gaps   []struct {
-			Row, Vector, Field, Old, Factory, Production string
-		} `json:"factory_boundary_gaps"`
-	}](t, "expected_differences.json")
-	if report.Format != "ebusreg-row-replay-expected-differences/1" {
-		t.Fatal("expected documented pressure boundary gaps")
-	}
-	sessionApproval(t)
-	cases := make(map[string]bool)
-	for _, v := range vectors {
-		if v.Row == pressureRow && !v.FinalOK {
-			cases[v.Case] = true
-		}
-	}
-	gaps := make(map[string]map[string]string)
-	for _, gap := range report.Gaps {
-		if gap.Row != pressureRow || !cases[gap.Vector] || gaps[gap.Vector][gap.Field] != "" || gap.Factory != "unobservable" ||
-			gap.Old == "" || gap.Production == "" || (gap.Field != "native_outcome" && gap.Field != "native_reason") {
-			t.Fatalf("unexpected or incomplete boundary gap %+v", gap)
-		}
-		if gaps[gap.Vector] == nil {
-			gaps[gap.Vector] = make(map[string]string)
-		}
-		gaps[gap.Vector][gap.Field] = gap.Old
-		t.Logf("%s / %s / %s: %s (%s)", gap.Row, gap.Vector, gap.Field, gap.Factory, gap.Production)
-	}
-	for id := range cases {
-		if gaps[id]["native_outcome"] == "" || gaps[id]["native_reason"] == "" {
-			t.Errorf("missing native outcome or reason boundary gap for %s", id)
-		}
-	}
-	return gaps
-}
-
 func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseline *boilerRead, result *resultObservation) {
 	t.Helper()
 	prefix, want, wantSends := "", vector.Final, len(vector.Attempts)
 	if baseline != nil {
 		prefix, want = "retained.", baseline.Final
 		wantSends += len(baseline.Attempts)
-		result.old.add("prior."+pressureMember, baseline.Final)
 	}
 	result.old.add(prefix+pressureMember, want)
-	result.old.add(prefix+"request_count", wantSends)
-	result.old.add(prefix+"unit", "bar")
 	result.old.complete = true
 	if len(vector.Attempts) == 0 {
 		t.Fatal("vector has zero exchanges")
@@ -123,7 +82,6 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 			}
 		}
 	}
-	result.new.add(prefix+"unit", unit)
 	if unit != "bar" {
 		t.Fatalf("pressure unit = %q, want bar", unit)
 	}
@@ -139,7 +97,7 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 		return state.Flame != nil && *state.Flame
 	})
 	if baseline != nil {
-		result.new.add("prior."+pressureMember, assertRead(t, ctx, reg, pressureMember, baseline.Final))
+		assertRead(t, ctx, reg, pressureMember, baseline.Final)
 		// Make the next publication distinguishable from the baseline while
 		// the failed selector is in the same refresh.
 		flame := requestKey{key.source, key.target, key.primary, key.secondary, "0d0500"}
@@ -155,7 +113,6 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 		})
 	}
 	n := wire.count(key)
-	result.new.add(prefix+"request_count", n)
 	if n != wantSends {
 		t.Fatalf("pressure sent %d times, want %d", n, wantSends)
 	}

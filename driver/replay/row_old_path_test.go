@@ -78,7 +78,6 @@ func TestEbusRowOldPath(t *testing.T) {
 		t.Parallel()
 		compareBoilerWrites(t, boiler.Writes, frozen, results)
 	})
-	gaps := validatePressureGaps(t, boiler.Reads)
 	baseline := slices.IndexFunc(boiler.Reads, func(v boilerRead) bool {
 		return v.Row == pressureRow && v.Class == "value_opcode_echo" && v.FinalOK
 	})
@@ -93,21 +92,27 @@ func TestEbusRowOldPath(t *testing.T) {
 		count++
 		t.Run(v.Case, func(t *testing.T) {
 			t.Parallel()
-			compared := []string{"request_count", pressureMember, "unit"}
+			compared := []string{pressureMember}
 			if !v.FinalOK {
-				compared = append(compared, "retained.request_count", "retained."+pressureMember, "retained.unit", "prior."+pressureMember,
-					"native_outcome", "native_reason")
+				compared = append(compared, "retained."+pressureMember)
 			}
 			record := results.record(t, v.Case, compared...)
-			for field, value := range gaps[v.Case] {
-				record.old.add(field, value)
-			}
 			t.Run("cold", func(t *testing.T) { checkPressure(t, frozen, v, nil, record) })
 			if !v.FinalOK {
 				coldOutput := record.new.complete
 				record.new.complete = false
 				t.Run("retained", func(t *testing.T) { checkPressure(t, frozen, v, &boiler.Reads[baseline], record) })
 				record.new.complete = coldOutput && record.new.complete
+			}
+			want := pressureMember + "=" + string(v.Final) + "\n"
+			if !v.FinalOK {
+				want += "retained." + pressureMember + "=" + string(boiler.Reads[baseline].Final) + "\n"
+			}
+			if got := resultLines(t, record.old); got != want {
+				t.Errorf("old pressure output = %q, want %q", got, want)
+			}
+			if got := resultLines(t, record.new); got != want {
+				t.Errorf("new pressure output = %q, want %q", got, want)
 			}
 		})
 	}

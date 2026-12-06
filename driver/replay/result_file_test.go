@@ -96,12 +96,13 @@ func newRowResultWriter(t *testing.T) *rowResultWriter {
 
 func (w *rowResultWriter) record(t *testing.T, name string, compared ...string) *resultObservation {
 	t.Helper()
-	observation := &resultObservation{}
+	observation := &resultObservation{
+		old: resultSide{fields: make(map[string][]any)},
+		new: resultSide{fields: make(map[string][]any)},
+	}
 	if w == nil {
 		return observation
 	}
-	observation.old.fields = make(map[string][]any)
-	observation.new.fields = make(map[string][]any)
 	t.Cleanup(func() {
 		record := resultFile{
 			Repository: "ebusreg", Kind: "row", Case: name,

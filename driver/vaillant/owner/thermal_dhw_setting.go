@@ -55,7 +55,7 @@ func (d dhwModeOwner) Execute(ctx context.Context, dispatch semdriver.Dispatch) 
 	p := d.route.poller
 	p.pollMu.Lock()
 	defer p.pollMu.Unlock()
-	if dispatch.Request.Operation.ID != "thermal.operation.set_dhw_mode" || !d.current(ctx, true) {
+	if dispatch.Request.Operation.ID != "thermal.operation.set_dhw_mode" || !d.current(ctx, false) {
 		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, nil
 	}
 	reqCtx, cancel := context.WithCancel(ctx)
@@ -77,7 +77,7 @@ func (d dhwModeOwner) exchange(ctx context.Context, dispatch semdriver.Dispatch)
 	p := d.route.poller
 	p.readMu.Lock()
 	defer p.readMu.Unlock()
-	if !settingDispatchCurrent(ctx, d.session, dispatch) {
+	if !settingDispatchCurrent(ctx, d.session, dispatch) || !d.route.refreshWriteWitness(ctx, p.bus, dhwModeSelector) {
 		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, time.Time{}
 	}
 	p.mu.Lock()

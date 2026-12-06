@@ -122,12 +122,15 @@ func (p *vaillantSemanticPoller) SetBoilerConfig(ctx context.Context, fieldName 
 		return vaillantConfigWriteResult{Success: false, Error: "b509 write confirm failed: read-back mismatch"}
 	}
 
-	p.mu.Lock()
-	p.boiler = boilerSnapshotWithConfigValue(p.boiler, fieldName, normalizedValue)
-	p.mu.Unlock()
-
+	p.retainConfirmedBoilerConfig(fieldName, normalizedValue)
 	p.publishBoilerStatus(semanticSnapshotSourceLive)
 	return vaillantConfigWriteResult{Success: true}
+}
+
+func (p *vaillantSemanticPoller) retainConfirmedBoilerConfig(fieldName string, value float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.boiler = boilerSnapshotWithConfigValue(p.boiler, fieldName, value)
 }
 
 func (p *vaillantSemanticPoller) fenceB509WriteConfirmShadow(target byte, addr uint16) {
@@ -172,12 +175,15 @@ func (p *vaillantSemanticPoller) writeBoilerPhoneBCD(ctx context.Context, rawVal
 		return vaillantConfigWriteResult{Success: false, Error: fmt.Sprintf("b509 write failed: %v", err)}
 	}
 
-	p.mu.Lock()
-	p.boiler = boilerSnapshotWithStringConfigValue(p.boiler, "installer_phone_number", decoded)
-	p.mu.Unlock()
-
+	p.retainConfirmedBoilerPhone(decoded)
 	p.publishBoilerStatus(semanticSnapshotSourceLive)
 	return vaillantConfigWriteResult{Success: true}
+}
+
+func (p *vaillantSemanticPoller) retainConfirmedBoilerPhone(value string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.boiler = boilerSnapshotWithStringConfigValue(p.boiler, boilerConfigKeyInstallerPhoneNumber, value)
 }
 
 func (p *vaillantSemanticPoller) writeBoilerInstallerMenuCode(ctx context.Context, rawValue string) vaillantConfigWriteResult {

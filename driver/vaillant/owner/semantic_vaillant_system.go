@@ -399,11 +399,7 @@ func (p *vaillantSemanticPoller) writeSystemSingleRegister(ctx context.Context, 
 		return vaillantConfigWriteResult{Success: false, Error: "b524 write confirm failed: read-back mismatch"}
 	}
 
-	normalizedValue := strings.TrimSpace(rawValue)
-	p.mu.Lock()
-	p.updateSystemSnapshotLocked(systemSnapshotWithConfigValue(p.system, fieldName, normalizedValue))
-	p.mu.Unlock()
-
+	p.retainConfirmedSystemConfig(fieldName, rawValue, nil)
 	p.publishSystem(semanticSnapshotSourceLive)
 	return vaillantConfigWriteResult{Success: true}
 }
@@ -456,20 +452,48 @@ func (p *vaillantSemanticPoller) writeSystemCStringPair(ctx context.Context, fie
 		return vaillantConfigWriteResult{Success: false, Error: fmt.Sprintf("b524 write part2 failed: %v", err)}
 	}
 
-	p.mu.Lock()
-	p.updateSystemSnapshotLocked(systemSnapshotWithConfigValue(p.system, fieldName, trimmed))
-	p.mu.Unlock()
-
+	p.retainConfirmedSystemConfig(fieldName, trimmed, nil)
 	p.publishSystem(semanticSnapshotSourceLive)
 	return vaillantConfigWriteResult{Success: true}
 }
 
-func systemSnapshotWithConfigValue(existing *vaillantSystemSnapshot, fieldName, rawValue string) *vaillantSystemSnapshot {
+func (p *vaillantSemanticPoller) retainConfirmedSystemConfig(fieldName, rawValue string, readback []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.updateSystemSnapshotLocked(systemSnapshotWithConfigValue(p.system, fieldName, strings.TrimSpace(rawValue), readback))
+}
+
+func systemSnapshotWithConfigValue(existing *vaillantSystemSnapshot, fieldName, rawValue string, readback []byte) *vaillantSystemSnapshot {
 	snapshot := cloneSystemSnapshot(existing)
 	if snapshot == nil {
 		snapshot = &vaillantSystemSnapshot{}
 	}
 	switch fieldName {
+	case "room_humidity_limit_maximum":
+		if value, ok := decodeB524Uint16(readback); ok {
+			snapshot.MaxRoomHumidity = &value
+		}
+	case "adaptive_heating_curve_enabled":
+		if len(readback) != 0 {
+			value := readback[0] != 0
+			snapshot.AdaptiveHeatingCurve = &value
+		}
+	case "heating_outdoor_bivalence_temperature_limit":
+		if value := decodeB524Float32FromRaw(readback); value != nil {
+			snapshot.HeatingCircuitBivalencePoint = value
+		}
+	case "dhw_outdoor_bivalence_temperature_limit":
+		if value := decodeB524Float32FromRaw(readback); value != nil {
+			snapshot.DhwBivalencePoint = value
+		}
+	case "heating_flow_temperature_setpoint_maximum_at_heat_pump_fault":
+		if value := decodeB524Float32FromRaw(readback); value != nil {
+			snapshot.HcEmergencyTemperature = value
+		}
+	case "dhw_flow_temperature_setpoint_maximum":
+		if value := decodeB524Float32FromRaw(readback); value != nil {
+			snapshot.HwcMaxFlowTempDesired = value
+		}
 	case "maintenance_date":
 		snapshot.MaintenanceDate = &rawValue
 	case "installer_name":

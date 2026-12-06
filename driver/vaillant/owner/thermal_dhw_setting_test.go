@@ -45,7 +45,7 @@ func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
 				wire := dhwSettingWire(wantWrite, wantRead, []byte{startCode, 0}, tc.effect)
 				ctx, cancel := context.WithCancel(context.Background())
 				t.Cleanup(cancel)
-				session, poller := startDhwModeSession(t, ctx, wire, family)
+				session, poller := startDhwModeSession(t, ctx, wire, family, nil)
 				request := dhwModeRequest(t, ctx, session, tc.token)
 				if tc.effect == "matching" && tc.token == "manual" {
 					checkDhwModeRefusals(t, ctx, session, request, wire)
@@ -74,6 +74,50 @@ func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDhwModeSessionRenewsExpiredWriteWitness(t *testing.T) {
+	read := []byte{0x31, 0x15, 0xb5, 0x24, 6, 2, 0, 1, 0, 3, 0}
+	write := []byte{0x31, 0x15, 0xb5, 0x24, 8, 2, 1, 1, 0, 3, 0, 2, 0}
+	for _, readOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("read-only=%t", readOnly), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			wire := dhwSettingWire(write, read, []byte{0, 0}, "matching")
+			if readOnly {
+				respond := wire.respond
+				reads := 0
+				wire.respond = func(frame []byte) []byte {
+					reply := respond(frame)
+					if bytes.Equal(frame, read) {
+						reads++
+						if reads > 1 {
+							reply[0] = 0
+						}
+					}
+					return reply
+				}
+			}
+			var clock writeWitnessClock
+			session, poller := startDhwModeSession(t, ctx, wire, "controller-700", clock.Now)
+			request := dhwModeRequest(t, ctx, session, "manual")
+			clock.observeExpiredWitness(poller, 0x15, dhwModeSelector, []byte{2, 1, 3, 0, 0, 0})
+			before := len(wire.sentFrames())
+			result, err := session.ScopedOperations().Invoke(ctx, request)
+			wantOutcome, wantDelivery := operation.OutcomeApplied, operation.DeliverySent
+			wantFrames := [][]byte{read, write, read}
+			if readOnly {
+				wantOutcome, wantDelivery = operation.OutcomeFailedNoContact, ""
+				wantFrames = [][]byte{read}
+			}
+			if err != nil || result.KernelOutcome != wantOutcome || result.Delivery != wantDelivery {
+				t.Fatalf("mode result %+v, error %v, want %s and %s", result, err, wantOutcome, wantDelivery)
+			}
+			if got := wire.sentFrames()[before:]; !slices.EqualFunc(got, wantFrames, bytes.Equal) {
+				t.Fatalf("mode frames %x, want %x", got, wantFrames)
+			}
+		})
 	}
 }
 
@@ -123,9 +167,10 @@ func checkDhwModeRefusals(t *testing.T, ctx context.Context, session semdriver.S
 	}
 }
 
-func startDhwModeSession(t *testing.T, ctx context.Context, wire *zoneWire, family string) (semdriver.Session, *vaillantSemanticPoller) {
+func startDhwModeSession(t *testing.T, ctx context.Context, wire *zoneWire, family string, now func() time.Time) (semdriver.Session, *vaillantSemanticPoller) {
 	t.Helper()
 	poller := dhwSettingPoller(ctx, wire, family)
+	poller.nowFn = now
 	poller.thermalGraph = &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
 	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1), acquire: func(ctx context.Context) {
 		poller.readDhwUint16(ctx, dhwOperationMode)

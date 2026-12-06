@@ -180,7 +180,7 @@ func sessionResult(t *testing.T, old, destination sessionClasses, record resultF
 
 func sessionFieldSegment(name string) string {
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsFunc(name, func(c rune) bool {
-		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-')
+		return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-'
 	}) {
 		return "-" + hex.EncodeToString([]byte(name))
 	}

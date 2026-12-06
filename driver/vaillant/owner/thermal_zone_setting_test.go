@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"io"
 	"math"
 	"slices"
@@ -194,9 +194,10 @@ func (c *writeWitnessClock) observeExpiredWitness(p *vaillantSemanticPoller, tar
 }
 
 type zoneTestFactory struct {
-	poller  *vaillantSemanticPoller
-	started chan semdriver.Session
-	acquire func(context.Context)
+	poller      *vaillantSemanticPoller
+	started     chan semdriver.Session
+	acquire     func(context.Context)
+	wrapSession func(semdriver.Session) semdriver.Session
 }
 
 func (f *zoneTestFactory) Descriptor() semdriver.Descriptor {
@@ -212,14 +213,21 @@ func (f *zoneTestFactory) Construct(context.Context, semdriver.InstancePlan) (se
 }
 
 func (f *zoneTestFactory) Start(ctx context.Context, session semdriver.Session) error {
+	if f.wrapSession != nil {
+		session = f.wrapSession(session)
+	}
 	f.poller.installationCtx, f.poller.installationSession = context.WithoutCancel(ctx), session
 	if f.acquire != nil {
 		f.acquire(ctx)
 	} else {
 		f.poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, selectedZone, zoneTargetTemp)
 	}
-	if !f.poller.publishThermalGraph() {
-		return fmt.Errorf("publish thermal acquisition")
+	published, err := f.poller.publishThermalGraph()
+	if err != nil {
+		return err
+	}
+	if !published {
+		return errors.New("publish thermal acquisition")
 	}
 	f.started <- session
 	return nil

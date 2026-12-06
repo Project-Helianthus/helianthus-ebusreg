@@ -19,6 +19,7 @@ import (
 // link is an operator link. Publish is safe for concurrent use.
 type Publisher struct {
 	publishMu         sync.Mutex
+	held              heldRecords
 	dhw               map[semreg.CandidateID]publishedDHW
 	dhwMode           dhwModePublication
 	dhwModeSources    []semdriver.SourceRef
@@ -120,17 +121,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}
 		binding := semreg.NativeBindingID("binding.thermal." + digestParts("binding", string(index.root)))
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
-		resources, index, _ := buildResources(statement, stamp)
-		relations, err := buildRelations(statement, index, stamp)
-		if err != nil {
-			buildErr = err
+		index, buildErr = p.stageThermalGraph(ctx, session, statement, stamp, batch)
+		if buildErr != nil {
 			return
-		}
-		if len(resources) > 0 {
-			batch.ResourceUpserts = resources
-		}
-		if len(relations) > 0 {
-			batch.RelationUpserts = relations
 		}
 		batch.BindingUpserts = []semreg.NativeBinding{{
 			BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID,
@@ -200,6 +193,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}
 		return false, err
 	}
+	p.held.remember(batch.ResourceUpserts)
 	p.noteOperatorLinks(pending)
 	p.dhw = dhw
 	p.commitDHWMode(dhwMode)

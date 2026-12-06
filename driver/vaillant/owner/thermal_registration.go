@@ -44,9 +44,9 @@ type thermalDraft struct {
 	catalogErr    error
 }
 
-func (p *vaillantSemanticPoller) publishThermalGraph() bool {
+func (p *vaillantSemanticPoller) publishThermalGraph() (bool, error) {
 	if p == nil {
-		return false
+		return false, nil
 	}
 	p.mu.Lock()
 	publisher := p.thermalGraph
@@ -55,7 +55,7 @@ func (p *vaillantSemanticPoller) publishThermalGraph() bool {
 	draft := p.thermalDraftLocked()
 	p.mu.Unlock()
 	if publisher == nil || session == nil || ctx == nil {
-		return false
+		return false, nil
 	}
 	statement := p.thermalStatement(draft)
 	statement.DHWReadings = p.thermalDHWReadings(draft.controller, statement)
@@ -67,10 +67,10 @@ func (p *vaillantSemanticPoller) publishThermalGraph() bool {
 	statement.ZoneSetpoints = p.thermalZoneSetpoints(ctx, session, draft.controller, statement)
 	statement.BoilerCeilings = p.thermalBoilerCeilings(session, draft, statement)
 	if err := publisher.Publish(ctx, session, statement); err != nil {
-		return false
+		return false, err
 	}
 	p.registerNativeDevices(draft, statement)
-	return true
+	return true, nil
 }
 
 func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {

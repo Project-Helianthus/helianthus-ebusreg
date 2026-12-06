@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"log"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
@@ -112,7 +113,7 @@ func (p *vaillantSemanticPoller) publishZones(source semanticSnapshotSource) {
 
 	if p.publication.publishZoneViews(views, source) {
 		p.persistSemanticCache(source)
-		p.publishThermalGraph()
+		p.refreshThermalGraph()
 	}
 }
 
@@ -138,7 +139,7 @@ func (p *vaillantSemanticPoller) publishDHW(source semanticSnapshotSource) {
 	} else {
 		p.persistSemanticCache(source)
 	}
-	p.publishThermalGraph()
+	p.refreshThermalGraph()
 }
 
 // publishCircuits hands the native circuits view to the publication owner
@@ -155,7 +156,7 @@ func (p *vaillantSemanticPoller) publishCircuits(source semanticSnapshotSource) 
 
 	if p.publication.publishCircuitsView(view, source) {
 		p.persistSemanticCache(source)
-		p.publishThermalGraph()
+		p.refreshThermalGraph()
 	}
 }
 
@@ -186,7 +187,7 @@ func (p *vaillantSemanticPoller) publishBoilerStatus(source semanticSnapshotSour
 		p.reapplyBoilerCatalogue()
 	}()
 	if published {
-		p.publishThermalGraph()
+		p.refreshThermalGraph()
 	}
 }
 
@@ -203,7 +204,7 @@ func (p *vaillantSemanticPoller) publishRadioDevices(source semanticSnapshotSour
 
 	if p.publication.publishRadioDeviceViews(views, source) {
 		p.persistSemanticCache(source)
-		p.publishThermalGraph()
+		p.refreshThermalGraph()
 	}
 }
 
@@ -248,6 +249,12 @@ func (p *vaillantSemanticPoller) publishFunctionModuleSemantic(source semanticSn
 
 	p.publication.publishFunctionModuleView(view, source)
 	p.publishCircuits(source)
+}
+
+func (p *vaillantSemanticPoller) refreshThermalGraph() {
+	if _, err := p.publishThermalGraph(); err != nil {
+		log.Printf("semantic_thermal_graph_refresh_failed err=%v", err)
+	}
 }
 
 func (p *vaillantSemanticPoller) persistSemanticCache(source semanticSnapshotSource) {

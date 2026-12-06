@@ -66,9 +66,12 @@ func (d dhwModeOwner) Execute(ctx context.Context, dispatch semdriver.Dispatch) 
 	if completion.Readback == nil {
 		return completion, nil
 	}
-	if at.IsZero() || !d.current(reqCtx, false) || !p.publishThermalGraph() ||
-		!attachSettingReadback(reqCtx, d.session, dispatch, &completion, at, p.now) || !d.current(reqCtx, false) {
+	if at.IsZero() || !d.current(reqCtx, false) {
 		return unverifiedZoneWrite(completion), nil
+	}
+	published, err := p.publishThermalGraph()
+	if !published || !attachSettingReadback(reqCtx, d.session, dispatch, &completion, at, p.now) || !d.current(reqCtx, false) {
+		return unverifiedZoneWrite(completion), err
 	}
 	return completion, nil
 }

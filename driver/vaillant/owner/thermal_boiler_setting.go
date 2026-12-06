@@ -148,12 +148,17 @@ func (b boilerCeilingOwner) Execute(ctx context.Context, dispatch semdriver.Disp
 	completion, sample, observed := b.exchange(liveCtx, dispatch, payload)
 	if !observed {
 		if completion.Dispatch.PossibleSideEffect && completion.Outcome != operation.OutcomeNoEffect {
-			p.publishThermalGraph()
+			_, err := p.publishThermalGraph()
+			return completion, err
 		}
 		return completion, nil
 	}
-	if !b.current(true) || !p.publishThermalGraph() || !b.current(true) {
+	if !b.current(true) {
 		return completion, nil
+	}
+	published, err := p.publishThermalGraph()
+	if !published || !b.current(true) {
+		return completion, err
 	}
 	relation, outcome := operation.ReadbackContradicts, operation.OutcomeConflict
 	if uint16(sample.value) == binary.LittleEndian.Uint16(payload) {

@@ -115,7 +115,7 @@ func TestEbusWholeSessionReplay(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if status := replayCommand(t, ctx, root, "acceptance/oracle/check.py", "--index"); status != 0 {
+	if status, _ := replayCommand(t, ctx, root, "acceptance/oracle/check.py", "--index"); status != 0 {
 		t.Fatalf("acceptance index exit %d", status)
 	}
 	index := loadJSON[struct{ Vectors []indexedSessionVector }](t, filepath.Join(root, vectorPrefix, "index.json"))
@@ -136,14 +136,15 @@ func TestEbusWholeSessionReplay(t *testing.T) {
 		t.Fatalf("session %s is outside the required indexed pair", selected)
 	}
 	approval := sessionApproval(t)
+	writer := newRowResultWriter(t)
 	for _, name := range []string{fullSite, cacheSite} {
 		t.Run(name, func(t *testing.T) {
-			runWholeSession(t, ctx, root, work, name, sessions[name], index.Vectors, approval)
+			runWholeSession(t, ctx, root, work, name, sessions[name], index.Vectors, approval, writer)
 		})
 	}
 }
 
-func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector string, index []indexedSessionVector, approval sessionExpectations) {
+func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector string, index []indexedSessionVector, approval sessionExpectations, writer *rowResultWriter) {
 	if vector == "" {
 		t.Fatal("missing indexed session")
 	}
@@ -152,7 +153,7 @@ func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector
 	inputDigest := verifySessionDigest(t, index, "input", vector, inputBytes)
 	input := decodeJSON[sessionInput](t, inputBytes)
 	oldPath := filepath.Join(work, name+"-old.json")
-	oldStatus := replayCommand(t, ctx, root, "acceptance/oracle/replay_session.py", "--reference", "current", "--session", inputPath, "--output", oldPath)
+	oldStatus, oldError := replayCommand(t, ctx, root, "acceptance/oracle/replay_session.py", "--reference", "current", "--session", inputPath, "--output", oldPath)
 	var old, actual sessionClasses
 	if oldStatus == 0 {
 		oldBytes := readFile(t, oldPath)
@@ -186,29 +187,44 @@ func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector
 	comparison.compareValue("<session>", "execution_status", "", oldExecution, newExecution)
 	writeSessionArtifact(t, filepath.Join(work, name+"-execution.json"), map[string]any{"old": oldExecution, "destination": newExecution})
 	writeSessionArtifact(t, filepath.Join(work, name+"-destination.json"), actual)
+	if oldStatus == 0 || writer != nil {
+		members := approval.AbsentWhenEmpty.Members
+		old = projectSessionClasses(t, old, members)
+		actual = projectSessionClasses(t, decodeJSON[sessionClasses](t, []byte(sessionJSON(actual))), members)
+	}
+	if writer != nil {
+		result := resultFile{Kind: "whole-session", Case: name, Compared: outputClasses, OldStatus: oldStatus, NewStatus: newStatus}
+		path := writer.write(t, result, sessionResult(t, old, actual, result, oldError, newError))
+		assertSessionResultDifferences(t, loadJSON[resultFile](t, path))
+	}
 	if oldStatus != 0 {
 		t.Fatal("the indexed old replay did not produce actual output")
 	}
-	comparison.compareClasses(old, decodeJSON[sessionClasses](t, []byte(sessionJSON(actual))), beforeSend)
+	comparison.compareClasses(old, actual, beforeSend)
 	comparison.requireObserved()
 }
 
-func replayCommand(t *testing.T, ctx context.Context, root string, args ...string) int {
+func replayCommand(t *testing.T, ctx context.Context, root string, args ...string) (int, string) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, "python3", args...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
 	log, err := cmd.CombinedOutput()
-	status := 0
+	var status int
+	var message string
 	if err != nil {
 		status = -1
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			status = exit.ExitCode()
 		}
+		message = strings.TrimSpace(string(log))
+		if message == "" {
+			message = err.Error()
+		}
 	}
 	t.Logf("%s -> exit %d (%v)\n%s", cmd, status, err, log)
-	return status
+	return status, message
 }
 
 func verifySessionDigest(t *testing.T, index []indexedSessionVector, role, path string, data []byte) string {
@@ -992,12 +1008,9 @@ func (c sessionComparison) requireObserved() {
 func (c sessionComparison) compareClasses(old, destination sessionClasses, beforeSend []sessionRecord) {
 	t := c.t
 	t.Helper()
-	members := c.expectations.AbsentWhenEmpty.Members
-	old = projectSessionClasses(t, old, members)
-	destination = projectSessionClasses(t, destination, members)
 	for _, class := range outputClasses {
 		t.Logf("%s records old=%d destination=%d", class, len(old[class]), len(destination[class]))
-		if order := sessionRecordOrder(old[class]); (class == "publications" || class == "outcomes" || class == "public_outputs") && !slices.Equal(order, sessionRecordOrder(destination[class])) {
+		if order := sessionRecordOrder(old[class]); orderedSessionClass(class) && !slices.Equal(order, sessionRecordOrder(destination[class])) {
 			t.Errorf("DIFF\t%s\t%s\tsteps\t%s\t%s", "<session>", class, sessionJSON(order), sessionJSON(sessionRecordOrder(destination[class])))
 		}
 		a, b := groupSessionRecords(old[class]), groupSessionRecords(destination[class])

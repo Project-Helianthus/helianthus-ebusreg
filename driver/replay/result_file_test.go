@@ -2,7 +2,10 @@ package replay
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -105,18 +108,18 @@ func (w *rowResultWriter) record(t *testing.T, name string, compared ...string) 
 	}
 	t.Cleanup(func() {
 		record := resultFile{
-			Repository: "ebusreg", Kind: "row", Case: name,
-			Commit: w.commit, DestinationCommit: w.commit, DonorCommit: w.donor,
-			Compared: compared,
+			Kind: "row", Case: name, Compared: compared,
+			OldStatus: observation.old.status(), NewStatus: observation.new.status(),
 		}
-		writeResultFile(t, filepath.Join(w.dir, "EE05.row."+name+".json"), record, observation)
+		w.write(t, record, observation)
 	})
 	return observation
 }
 
-func writeResultFile(t *testing.T, path string, record resultFile, observations *resultObservation) {
+func (w *rowResultWriter) write(t *testing.T, record resultFile, observations *resultObservation) string {
 	t.Helper()
-	record.OldStatus, record.NewStatus = observations.old.status(), observations.new.status()
+	record.Repository = "ebusreg"
+	record.Commit, record.DestinationCommit, record.DonorCommit = w.commit, w.commit, w.donor
 	record.OldOutput = resultLines(t, observations.old)
 	record.NewOutput = resultLines(t, observations.new)
 	record.Differences = resultDifferences(record.Case, record.OldOutput, record.NewOutput)
@@ -124,8 +127,162 @@ func writeResultFile(t *testing.T, path string, record resultFile, observations 
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(w.dir, "EE05."+record.Kind+"."+record.Case+".json")
 	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	return path
+}
+
+func orderedSessionClass(class string) bool {
+	return class == "publications" || class == "outcomes" || class == "public_outputs"
+}
+
+func sessionResult(t *testing.T, old, destination sessionClasses, record resultFile, oldError, newError string) *resultObservation {
+	t.Helper()
+	result := &resultObservation{
+		old: resultSide{fields: make(map[string][]any)},
+		new: resultSide{fields: make(map[string][]any)},
+	}
+	result.old.add("execution_status", record.OldStatus)
+	result.new.add("execution_status", record.NewStatus)
+	if oldError != "" {
+		result.old.add("execution_error", oldError)
+	}
+	if newError != "" {
+		result.new.add("execution_error", newError)
+	}
+	for _, class := range outputClasses {
+		left, right := groupSessionRecords(old[class]), groupSessionRecords(destination[class])
+		if orderedSessionClass(class) {
+			result.old.add(class+".step_order", sessionRecordOrder(old[class]))
+			result.new.add(class+".step_order", sessionRecordOrder(destination[class]))
+		}
+		for step := range right {
+			if _, ok := left[step]; !ok {
+				left[step] = nil
+			}
+		}
+		for step, rows := range left {
+			field := class + ".step." + sessionFieldSegment(step)
+			switch class {
+			case "acquisitions", "sends":
+				result.addSessionFrames(field, rows, right[step])
+			default:
+				a := decodeJSON[any](t, []byte(sessionJSON(rows)))
+				b := decodeJSON[any](t, []byte(sessionJSON(right[step])))
+				result.addSessionMembers(field, a, b)
+			}
+		}
+	}
+	return result
+}
+
+func sessionFieldSegment(name string) string {
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsFunc(name, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-')
+	}) {
+		return "-" + hex.EncodeToString([]byte(name))
+	}
+	return name
+}
+
+func (result *resultObservation) addSessionMembers(field string, old, destination any) {
+	switch left := old.(type) {
+	case map[string]any:
+		if right, ok := destination.(map[string]any); ok && len(left)+len(right) > 0 {
+			for key, value := range left {
+				member := field + "." + sessionFieldSegment(key)
+				if other, ok := right[key]; ok {
+					result.addSessionMembers(member, value, other)
+				} else {
+					result.old.add(member, value)
+				}
+			}
+			for key, value := range right {
+				if _, ok := left[key]; !ok {
+					result.new.add(field+"."+sessionFieldSegment(key), value)
+				}
+			}
+			return
+		}
+	case []any:
+		if right, ok := destination.([]any); ok && len(left) > 0 && len(left) == len(right) {
+			for i, value := range left {
+				result.addSessionMembers(fmt.Sprintf("%s.%d", field, i), value, right[i])
+			}
+			return
+		}
+	}
+	result.old.add(field, old)
+	result.new.add(field, destination)
+}
+
+func (result *resultObservation) addSessionFrames(field string, old, destination []sessionRecord) {
+	oldOrder, oldCount := result.old.addFrames(field, old)
+	newOrder, newCount := result.new.addFrames(field, destination)
+	sharedOrder := func(order []string) []string {
+		left := maps.Clone(oldCount)
+		for key, count := range left {
+			left[key] = min(count, newCount[key])
+		}
+		shared := make([]string, 0, len(order))
+		for _, key := range order {
+			if left[key] > 0 {
+				shared = append(shared, key)
+				left[key]--
+			}
+		}
+		return shared
+	}
+	result.old.add(field+".frame_order", sharedOrder(oldOrder))
+	result.new.add(field+".frame_order", sharedOrder(newOrder))
+}
+
+func (side *resultSide) addFrames(field string, frames []sessionRecord) ([]string, map[string]int) {
+	order := make([]string, 0, len(frames))
+	counts := make(map[string]int)
+	for _, frame := range frames {
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(sessionJSON(frame))))
+		order = append(order, key)
+		counts[key]++
+		side.add(field+".frame."+key, frame)
+	}
+	return order, counts
+}
+
+func assertSessionResultDifferences(t *testing.T, record resultFile) {
+	t.Helper()
+	lines := make(map[string]int)
+	for _, line := range strings.Split(strings.TrimSuffix(record.OldOutput, "\n"), "\n") {
+		lines[line]--
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(record.NewOutput, "\n"), "\n") {
+		lines[line]++
+	}
+	for _, diff := range record.Differences {
+		if diff.Case != record.Case || diff.OldPresent != (diff.Old != nil) || diff.Old == nil && diff.New == nil {
+			t.Errorf("invalid difference for %q: %+v", record.Case, diff)
+		}
+		if diff.Old != nil {
+			line := diff.Field + "=" + *diff.Old
+			if lines[line] >= 0 {
+				t.Errorf("difference has no removed occurrence of %q", line)
+			}
+			lines[line]++
+		}
+		if diff.New != nil {
+			line := diff.Field + "=" + *diff.New
+			if lines[line] <= 0 {
+				t.Errorf("difference has no added occurrence of %q", line)
+			}
+			lines[line]--
+		}
+	}
+	for line, count := range lines {
+		if count != 0 {
+			t.Errorf("missing difference for %q: %d unmatched occurrences", line, count)
+		}
 	}
 }
 
@@ -259,5 +416,47 @@ func TestResultFileRecordsConfigurationBoundNullChanges(t *testing.T) {
 				t.Errorf("differences = %+v, want %+v", got, tc.differences)
 			}
 		})
+	}
+}
+
+func TestWholeSessionResultRecordsFrameAndExecutionChanges(t *testing.T) {
+	first := sessionRecord{"step": "refresh", "value": "first"}
+	second := sessionRecord{"step": "refresh", "value": "second"}
+	third := sessionRecord{"step": "refresh", "value": "third"}
+	old := sessionClasses{"acquisitions": {first, third, second, third}}
+	current := sessionClasses{"acquisitions": {second, third, first}}
+	const failure = "failed write\nreason=unbound"
+	writer := &rowResultWriter{dir: t.TempDir(), commit: "destination", donor: "gateway"}
+	record := resultFile{Kind: "whole-session", Case: "partial", OldStatus: 0, NewStatus: 1, Compared: outputClasses}
+	path := writer.write(t, record, sessionResult(t, old, current, record, "", failure))
+	actual := loadJSON[resultFile](t, path)
+	assertSessionResultDifferences(t, actual)
+	if actual.OldStatus != 0 || actual.NewStatus != 1 {
+		t.Fatalf("got execution statuses %d/%d, want 0/1", actual.OldStatus, actual.NewStatus)
+	}
+	var removed, reordered, status, message int
+	for _, diff := range actual.Differences {
+		switch {
+		case strings.HasPrefix(diff.Field, "acquisitions.step.refresh.frame."):
+			if diff.Old == nil || *diff.Old != sessionJSON(third) || diff.New != nil {
+				t.Fatalf("frame difference = %+v, want one removed third frame", diff)
+			}
+			removed++
+		case diff.Field == "acquisitions.step.refresh.frame_order":
+			reordered++
+		case diff.Field == "execution_status":
+			status++
+		case diff.Field == "execution_error":
+			if diff.Old != nil || diff.New == nil || *diff.New != sessionJSON(failure) {
+				t.Fatalf("error difference = %+v, want the failed side's error text", diff)
+			}
+			message++
+		default:
+			t.Errorf("unexpected difference %q", diff.Field)
+		}
+	}
+	if removed != 1 || reordered != 1 || status != 1 || message != 1 {
+		t.Errorf("got %d removed frames, %d order changes, %d status changes, %d errors, want one each",
+			removed, reordered, status, message)
 	}
 }

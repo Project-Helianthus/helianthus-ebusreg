@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let a host start an eBUS instance with polling suspended, admit an
+  initiator and companion, withdraw polling at a task boundary, and admit
+  again. The host can lend a transport and retain responsibility for closing
+  it. Closes #637.
+
 - Let a host attach a sink before an eBUS instance starts. The sink receives
   retained-state calls from cache preload onward and publication hub calls
   during normal and stepped polling. Closes #636.

@@ -18,14 +18,15 @@ type instance struct {
 	open    openFunc
 	factory *Factory
 
-	mu          sync.Mutex
-	started     bool
-	holdPolling bool
-	stepped     steppedPass
-	cancel      context.CancelFunc
-	runCtx      context.Context
-	acquired    *owner.Acquisition
-	substrate   owner.Substrate
+	mu             sync.Mutex
+	started        bool
+	awaitAdmission bool
+	holdPolling    bool
+	stepped        steppedPass
+	cancel         context.CancelFunc
+	runCtx         context.Context
+	acquired       *owner.Acquisition
+	substrate      owner.Substrate
 }
 
 // Start opens the instance transport and starts its owner. It dials nothing itself.
@@ -65,7 +66,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	defer i.mu.Unlock()
 	if i.started {
 		cancel()
-		closeSubstrate(substrate)
+		_ = closeSubstrate(substrate)
 		return errors.New("instance already started")
 	}
 	if i.stepped.enabled {
@@ -78,8 +79,11 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	}
 	if err := registerFactoryIndex(registry, i.key, acquired); err != nil {
 		cancel()
-		closeSubstrate(substrate)
+		_ = closeSubstrate(substrate)
 		return err
+	}
+	if i.awaitAdmission {
+		acquired.SuspendForAdmission(runCtx)
 	}
 	if i.stepped.enabled {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
@@ -107,14 +111,14 @@ func (i *instance) FenceWithdrawal() {
 	}
 }
 
-// Stop cancels the owner and closes its transport.
+// Stop cancels the owner and closes a transport it owns.
 func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	if i == nil {
 		return semdriver.CloseReport{Confirmed: false, Err: errors.New("nil instance")}
 	}
 	i.mu.Lock()
 	cancel := i.cancel
-	transport := i.substrate.Transport
+	substrate := i.substrate
 	acquired := i.acquired
 	acquired.StopHostSink()
 	i.cancel = nil
@@ -125,10 +129,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	if acquired != nil {
 		acquired.ReleaseCatalogueState()
 	}
-	if transport == nil {
-		return semdriver.CloseReport{Confirmed: true}
-	}
-	if err := transport.Close(); err != nil {
+	if err := closeSubstrate(substrate); err != nil {
 		return semdriver.CloseReport{Err: err}
 	}
 	return semdriver.CloseReport{Confirmed: true}
@@ -143,8 +144,9 @@ func (i *instance) running() bool {
 	return i.runCtx != nil && i.runCtx.Err() == nil
 }
 
-func closeSubstrate(substrate owner.Substrate) {
-	if substrate.Transport != nil {
-		_ = substrate.Transport.Close()
+func closeSubstrate(substrate owner.Substrate) error {
+	if !substrate.Lent && substrate.Transport != nil {
+		return substrate.Transport.Close()
 	}
+	return nil
 }

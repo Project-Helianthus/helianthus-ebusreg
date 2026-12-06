@@ -4,6 +4,11 @@
   "repositories": {
     "ebusreg": {
       "source_files": [
+        "driver/ebus_admission.go",
+        "driver/ebus_admission_test.go",
+        "driver/vaillant/owner/acquisition_admission.go",
+        "driver/vaillant/owner/acquisition_admission_test.go",
+        "driver/vaillant/owner/owner_config.go",
         "driver/ebus_host_sink.go",
         "driver/vaillant/owner/host_sink.go",
         "driver/ebus_factory_index.go",
@@ -20,6 +25,12 @@
       ],
       "missing_files": [],
       "textual_hit_files": [
+        "driver/ebus_admission.go",
+        "driver/ebus_admission_test.go",
+        "driver/ebus_instance.go",
+        "driver/vaillant/owner/acquisition_admission.go",
+        "driver/vaillant/owner/acquisition_admission_test.go",
+        "driver/vaillant/owner/owner_config.go",
         "driver/ebus_host_sink.go",
         "driver/vaillant/owner/host_sink.go",
         "driver/ebus_factory_index.go",

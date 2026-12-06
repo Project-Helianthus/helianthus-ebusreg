@@ -24,6 +24,7 @@ const (
 type Factory struct {
 	mu        sync.Mutex
 	planned   map[semdriver.InstanceKey]owner.Config
+	instances map[semdriver.InstanceKey]*instance
 	open      openFunc
 	hostSinks map[semdriver.InstanceKey]hostSinkRegistration
 }
@@ -41,6 +42,7 @@ func NewFactory() *Factory {
 func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
 		planned:   map[semdriver.InstanceKey]owner.Config{},
+		instances: make(map[semdriver.InstanceKey]*instance),
 		hostSinks: make(map[semdriver.InstanceKey]hostSinkRegistration),
 		open:      open,
 	}
@@ -101,11 +103,12 @@ func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 		return nil, fmt.Errorf("plan is for driver %q, not %q", plan.Driver, Kind)
 	}
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	cfg, ok := f.planned[plan.Instance]
-	open := f.open
-	f.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("instance %q was not planned by this factory", plan.Instance)
 	}
-	return &instance{key: plan.Instance, cfg: cfg, open: open, factory: f}, nil
+	built := &instance{key: plan.Instance, cfg: cfg, open: f.open, factory: f}
+	f.instances[plan.Instance] = built
+	return built, nil
 }

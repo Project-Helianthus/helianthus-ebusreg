@@ -422,6 +422,8 @@
     "catalog/vaillant/testdata/ab82_b525_spectrum_blocks.json",
     "catalog/vaillant/tunnel.go",
     "catalog/vaillant/tunnel_test.go",
+    "driver/ebus_admission.go",
+    "driver/ebus_admission_test.go",
     "driver/ebus_factory_index.go",
     "driver/ebus_factory_index_test.go",
     "driver/ebus_factory_registry.go",
@@ -432,6 +434,9 @@
     "driver/ebus_instance.go",
     "driver/vaillant/output/descriptors.go",
     "driver/vaillant/output/view_registration.go",
+    "driver/vaillant/owner/acquisition_admission.go",
+    "driver/vaillant/owner/acquisition_admission_test.go",
+    "driver/vaillant/owner/owner_config.go",
     "driver/vaillant/owner/host_sink.go",
     "driver/vaillant/owner/host_sink_test.go",
     "driver/vaillant/owner/retained_view.go",
@@ -6881,6 +6886,135 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_factory_index.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_admission.go",
+      "identity": {
+        "lexical_location": 10,
+        "declaration": "AwaitAdmission"
+      },
+      "current_name": "AwaitAdmission",
+      "target": "AwaitAdmission",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_admission_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_admission.go",
+      "identity": {
+        "lexical_location": 25,
+        "declaration": "Admit"
+      },
+      "current_name": "Admit",
+      "target": "Admit",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_admission_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_admission.go",
+      "identity": {
+        "lexical_location": 40,
+        "declaration": "Withdraw"
+      },
+      "current_name": "Withdraw",
+      "target": "Withdraw",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_admission_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_admission.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "SuspendForAdmission"
+      },
+      "current_name": "SuspendForAdmission",
+      "target": "SuspendForAdmission",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go",
+        "driver/vaillant/owner/acquisition_admission_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_admission.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "Admit"
+      },
+      "current_name": "Admit",
+      "target": "Admit",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_admission.go",
+        "driver/vaillant/owner/acquisition_admission_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 67,
+        "declaration": "Lent"
+      },
+      "current_name": "Lent",
+      "target": "Lent",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_admission_test.go",
+        "driver/ebus_instance.go"
       ]
     },
     {

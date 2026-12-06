@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"math/big"
-	"strings"
 	"time"
 
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
@@ -286,16 +285,8 @@ func encodeArgument(row Row, arguments []semreg.TypedField) ([]byte, bool) {
 		if !ok {
 			return nil, false
 		}
-		switch strings.TrimPrefix(token, "thermal.mode.dhw.") {
-		case "off":
-			return []byte{0, 0}, true
-		case "auto":
-			return []byte{1, 0}, true
-		case "manual":
-			return []byte{2, 0}, true
-		default:
-			return nil, false
-		}
+		payload, err := systemconfig.EncodeValue(systemconfig.ConfigFieldSpec{ValueType: systemconfig.ValueDHWOperatingMode}, token)
+		return payload, err == nil
 	case "zone_holiday_date":
 		return encodeConfigText(field, systemconfig.ValueHolidayDate)
 	case "zone_holiday_clock_time":

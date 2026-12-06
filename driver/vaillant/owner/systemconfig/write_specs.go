@@ -41,6 +41,8 @@ const (
 	ValueHolidayClockTime
 	// ValueZoneOperatingMode encodes the driver zone mode as an unsigned word.
 	ValueZoneOperatingMode
+	// ValueDHWOperatingMode encodes the hot water mode as an unsigned word.
+	ValueDHWOperatingMode
 )
 
 // ConfigFieldSpec describes a B524 register for config mutations.
@@ -176,6 +178,8 @@ func EncodeValue(spec ConfigFieldSpec, raw string) ([]byte, error) {
 		return encodeHolidayClockTime(raw)
 	case ValueZoneOperatingMode:
 		return encodeZoneOperatingMode(raw)
+	case ValueDHWOperatingMode:
+		return encodeDHWOperatingMode(raw)
 	default:
 		return nil, fmt.Errorf("unsupported value encoding: %w", ebuserrors.ErrInvalidPayload)
 	}
@@ -236,6 +240,21 @@ func encodeZoneOperatingMode(raw string) ([]byte, error) {
 		return []byte{2, 0}, nil
 	default:
 		return nil, fmt.Errorf("invalid zone operating mode %q (expected off, auto or manual): %w", raw, ebuserrors.ErrInvalidPayload)
+	}
+}
+
+func encodeDHWOperatingMode(raw string) ([]byte, error) {
+	// Native labels for codes 0, 1, and 2 are Off, Auto, and Day on
+	// controller-700 and Off, TimeControlled, and Manual on controller-720.
+	switch strings.TrimPrefix(raw, "thermal.mode.dhw.") {
+	case "off":
+		return []byte{0, 0}, nil
+	case "auto":
+		return []byte{1, 0}, nil
+	case "manual":
+		return []byte{2, 0}, nil
+	default:
+		return nil, fmt.Errorf("invalid DHW operating mode %q (expected off, auto or manual): %w", raw, ebuserrors.ErrInvalidPayload)
 	}
 }
 
@@ -320,6 +339,11 @@ func ConfirmDecodableReadback(spec ConfigFieldSpec, payload []byte) error {
 			return fmt.Errorf("zone operating mode payload too short: %w", ebuserrors.ErrInvalidPayload)
 		}
 		return nil
+	case ValueDHWOperatingMode:
+		if len(payload) < 2 {
+			return fmt.Errorf("DHW operating mode payload too short: %w", ebuserrors.ErrInvalidPayload)
+		}
+		return nil
 	case ValueEnumUint16:
 		value, ok := decodePayloadUint16(payload)
 		if !ok {
@@ -359,7 +383,7 @@ func ConfigReadbackMatchesWrite(spec ConfigFieldSpec, written, readback []byte) 
 			return false
 		}
 		return bytes.Equal(written[:3], readback[:3])
-	case ValueZoneOperatingMode:
+	case ValueZoneOperatingMode, ValueDHWOperatingMode:
 		return len(written) >= 2 && len(readback) >= 2 && bytes.Equal(written[:2], readback[:2])
 	default:
 		return false

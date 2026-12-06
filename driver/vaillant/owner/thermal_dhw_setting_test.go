@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -57,6 +58,9 @@ func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
 				if len(frames) != 3 || !bytes.Equal(frames[0], wantRead) || !bytes.Equal(frames[1], wantWrite) || !bytes.Equal(frames[2], wantRead) {
 					t.Fatalf("frames %x, want initial read %x, one write %x, and same-register read", frames, wantRead, wantWrite)
 				}
+				if tc.effect == "matching" {
+					checkDhwModeNativeMethod(t, family, tc.token, []byte{startCode, 0}, frames)
+				}
 				if tc.effect == "matching" && tc.token == "manual" {
 					updated := dhwModeRequest(t, ctx, session, "manual")
 					if updated.CapabilityInstanceID != request.CapabilityInstanceID || updated.ExpectedSemanticRevision == request.ExpectedSemanticRevision {
@@ -70,6 +74,37 @@ func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func checkDhwModeNativeMethod(t *testing.T, family, token string, initial []byte, sessionFrames [][]byte) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wire := dhwSettingWire(sessionFrames[1], sessionFrames[2], initial, "matching")
+	poller := dhwSettingPoller(ctx, wire, family)
+	poller.installationCtx, poller.installationSession = ctx, &energyCatalogueSession{}
+	poller.readDhwUint16(ctx, dhwOperationMode)
+	witness := poller.nativeDeviceWitness(0x15)
+	writer := boundControllerConfig{poller: poller, target: 0x15, authority: witness.IdentityAuthority}
+	methods := writeMethodRegistry{methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
+	if err := output.DeclareControllerConfigMethods(methods, semdriver.NodeRef{}, "test-scope", writer); err != nil {
+		t.Fatal(err)
+	}
+	method := methods.methods["thermal.operation.set_dhw_mode"]
+	if method == nil {
+		t.Fatal("DHW mode method missing")
+	}
+	before := len(wire.sentFrames())
+	if _, err := method(ctx, []byte(`{"value":"eco"}`)); err == nil || len(wire.sentFrames()) != before {
+		t.Fatalf("unsupported native mode returned error %v and sent frames %x", err, wire.sentFrames()[before:])
+	}
+	result, err := method(ctx, []byte(fmt.Sprintf(`{"value":%q}`, token)))
+	if err != nil || string(result) != `{"success":true}` {
+		t.Fatalf("native mode %q: result %q, error %v", token, result, err)
+	}
+	if frames := wire.sentFrames(); !slices.EqualFunc(frames, sessionFrames, bytes.Equal) {
+		t.Fatalf("native frames %x differ from Session frames %x", frames, sessionFrames)
 	}
 }
 

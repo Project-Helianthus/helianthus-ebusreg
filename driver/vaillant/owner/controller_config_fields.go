@@ -101,6 +101,14 @@ func (p *vaillantSemanticPoller) encodeControllerConfig(surface string, index *b
 		if field == "dhw_temperature_setpoint" && index == nil {
 			return encodeDHWTargetConfig(raw)
 		}
+		if field == "dhw_operating_mode" && index == nil {
+			spec := systemconfig.ConfigFieldSpec{RegisterGroup: localDHW.group, RegisterAddr: dhwOperationMode, ValueType: systemconfig.ValueDHWOperatingMode}
+			payload, err := systemconfig.EncodeValue(spec, raw)
+			if err != nil {
+				return nil, err
+			}
+			return []controllerConfigWrite{newControllerConfigWrite(spec, dhwInstance, payload)}, nil
+		}
 		return nil, fmt.Errorf("unqualified controller setting %q", field)
 	case "set_zone_config":
 		return encodeIndexedControllerConfig(controllerZoneFields, index, field, raw)

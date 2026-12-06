@@ -44,6 +44,10 @@ func compareControllerFields(t *testing.T, frozen frozenSession) {
 	t.Run("indexed_write_gaps", func(t *testing.T) {
 		checkIndexedWriteGaps(t, ctx, reg)
 	})
+	t.Run("registered_dhw_writes", func(t *testing.T) {
+		waitMethod(t, ctx, reg, "thermal.operation.set_dhw_mode")
+		waitMethod(t, ctx, reg, "ebusreg.operation.dhw_temperature_setpoint")
+	})
 	t.Run("B555_registered_writes", func(t *testing.T) {
 		compareScheduleWrites(t, ctx, reg, wire, frozen)
 	})
@@ -194,25 +198,24 @@ func compareViewShape(t *testing.T, path string, shape semdriver.ViewType, got, 
 func checkIndexedWriteGaps(t *testing.T, ctx context.Context, reg *replayRegistry) {
 	t.Helper()
 	waitMethod(t, ctx, reg, "ebusreg.operation.room_humidity_limit_maximum")
-	gaps := map[semdriver.MemberID]string{
-		"ebusreg.operation.boiler_installer_menu":         "B509 value semantics",
-		"ebusreg.operation.circuit_special_function_mode": "B524 circuit write selector",
-		"thermal.operation.set_dhw_mode":                  "DHW instance",
-		"thermal.operation.set_dhw_temperature":           "DHW temperature inverse",
+	gaps := map[semdriver.MemberID]struct {
+		reason  string
+		indexed bool
+	}{
+		"ebusreg.operation.boiler_installer_menu":         {"B509 4904 value semantics", true},
+		"ebusreg.operation.circuit_special_function_mode": {"B524 circuit 001D write selector", true},
+		// The pre-port row indexes the driver operation for this register.
+		"thermal.operation.set_dhw_temperature": {"the Session admits a caller-selected target only on a route with source-qualified limits, and none is established for the hot water target", false},
 	}
-	index := string(readFile(t, "../ebus_factory_index.go"))
-	for _, name := range strings.Fields(index) {
-		id := semdriver.MemberID(name)
-		if reason := gaps[id]; reason != "" {
-			if reg.method(id) != nil {
-				t.Errorf("registered %s despite unresolved %s", id, reason)
-			}
-			t.Logf("%s: no registered method, #578 %s", id, reason)
-			delete(gaps, id)
+	index := strings.Fields(string(readFile(t, "../ebus_factory_index.go")))
+	for id, gap := range gaps {
+		if indexed := slices.Contains(index, string(id)); indexed != gap.indexed {
+			t.Errorf("%s in the source index = %v, want %v", id, indexed, gap.indexed)
 		}
-	}
-	if len(gaps) != 0 {
-		t.Errorf("expected gaps absent from the source index: %v", gaps)
+		if reg.method(id) != nil {
+			t.Errorf("registered %s despite unresolved %s", id, gap.reason)
+		}
+		t.Logf("%s: no registered method (%s)", id, gap.reason)
 	}
 }
 

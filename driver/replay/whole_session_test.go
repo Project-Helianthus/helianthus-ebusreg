@@ -23,9 +23,6 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
-	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
-	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/host"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -49,8 +46,11 @@ var outputClasses = []string{"acquisitions", "sends", "publications", "withdrawa
 
 type sessionInput struct {
 	Session, Scenario string
-	Fixtures          []struct{ Path, SHA256 string }
-	Clock             struct {
+	Fixtures          []struct {
+		Path   string
+		Digest string `json:"sha256"`
+	}
+	Clock struct {
 		Start     time.Time
 		StepGap   string `json:"step_gap"`
 		FrameCost string `json:"frame_cost"`
@@ -61,7 +61,10 @@ type sessionInput struct {
 	Input struct{ Steps []string }
 }
 
-type indexedSessionVector struct{ Path, Role, Reference, SHA256 string }
+type indexedSessionVector struct {
+	Path, Role, Reference string
+	Digest                string `json:"sha256"`
+}
 
 func TestEbusWholeSessionReplayRequiresOperands(t *testing.T) {
 	const missingOperands = "set QQ01_ROOT to the absolute reference root and QQ01_SESSION to the relative indexed Vaillant session"
@@ -213,7 +216,7 @@ func verifySessionDigest(t *testing.T, index []indexedSessionVector, role, path 
 	var digests []string
 	for _, entry := range index {
 		if entry.Path == path && entry.Role == role && entry.Reference == "current" {
-			digests = append(digests, entry.SHA256)
+			digests = append(digests, entry.Digest)
 		}
 	}
 	actual := fmt.Sprintf("%x", sha256.Sum256(data))
@@ -297,113 +300,13 @@ func writeSessionSeed(t *testing.T, root, path string, input sessionInput) error
 			return fmt.Errorf("read indexed seed fixture: %w", err)
 		}
 		for _, fixture := range input.Fixtures {
-			if fixture.Path == input.State.Seed && fixture.SHA256 == fmt.Sprintf("%x", sha256.Sum256(seed)) {
+			if fixture.Path == input.State.Seed && fixture.Digest == fmt.Sprintf("%x", sha256.Sum256(seed)) {
 				return os.WriteFile(path, seed, 0600)
 			}
 		}
 		return errors.New("cache seed differs from the indexed fixture")
 	}
 	return errors.New("missing gateway pin for cache seed")
-}
-
-type sessionControls interface {
-	HoldPolling()
-	SetPollTiming(func() time.Time, func(context.Context, time.Duration) bool)
-	SetSteppedPassObserver(interface {
-		ObservePublication(string, any)
-		output.SemanticCachePersister
-	})
-	RunRefreshStep(context.Context, string) error
-	DrainSteppedTasks(context.Context) error
-	SteppedPublicViews() (map[string]any, map[string]any, error)
-}
-
-type steppedFactory struct {
-	*driver.Factory
-	configure func(sessionControls)
-}
-
-func (f steppedFactory) Construct(ctx context.Context, plan semdriver.InstancePlan) (semdriver.Instance, error) {
-	instance, err := f.Factory.Construct(ctx, plan)
-	if err == nil {
-		f.configure(instance.(sessionControls))
-	}
-	return instance, err
-}
-
-func sessionInventory(t *testing.T) []registry.DeviceInfo {
-	t.Helper()
-	catalog, err := productids.LoadCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, record := range catalog.All {
-		part := strings.TrimSpace(record.PartNumber)
-		if strings.EqualFold(strings.TrimSpace(record.Role), "Regulator") && len(part) == 10 &&
-			strings.Trim(part, "0123456789") == "" && catalog.ControllerCapability(part) == productids.ControllerPresent {
-			return []registry.DeviceInfo{
-				{Address: sessionController, Manufacturer: "Vaillant", DeviceID: "CTLV2", SerialNumber: "00-00-00-" + part + "-0000-000000-N0"},
-				{Address: sessionBoiler, Manufacturer: "Vaillant", DeviceID: "BAI00"},
-				{Address: 0x26, Manufacturer: "Vaillant", DeviceID: "FM500"},
-			}
-		}
-	}
-	t.Fatal("synthetic regulator inventory cannot be constructed")
-	return nil
-}
-
-func openSessionHost(ctx context.Context, dir, cache string, wire *sessionWire, inventory []registry.DeviceInfo) (*host.Site, sessionControls, error) {
-	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observer.observeExchange)}, 0)
-	bus.Run(ctx)
-	devices := registry.NewDeviceRegistry(nil)
-	for _, device := range inventory {
-		devices.Register(device)
-	}
-	controls := make(chan sessionControls, 1)
-	factory := steppedFactory{
-		Factory: driver.NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-			return owner.Substrate{Registry: devices, Bus: bus, Transport: wire}, nil
-		}),
-		configure: func(c sessionControls) {
-			c.HoldPolling()
-			c.SetPollTiming(wire.site.clock.Now, wire.site.clock.pause)
-			c.SetSteppedPassObserver(wire.observer)
-			controls <- c
-		},
-	}
-	options, err := json.Marshal(map[string]any{
-		"semantic_cache_path": cache,
-		"state_interval":      "1m", "discovery_interval": "10m", "config_interval": "5m", "energy_interval": "5m",
-		"request_timeout": "2s", "dhw_stale_ttl": "15m", "zone_presence_miss_threshold": 3, "zone_presence_hit_threshold": 2,
-		"regulator_recheck_interval": "60s", "regulator_absence_grace": "5m",
-		"read_breaker_failure_budget": 2, "read_breaker_open_cooldown": "15s", "read_breaker_half_open_probe_limit": 1,
-		"passive_state_direct_apply": true,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	transport, err := json.Marshal(map[string]any{"scan_source": sessionSource, "protocol": "adapter-direct"})
-	if err != nil {
-		return nil, nil, err
-	}
-	site, err := host.Open(ctx, host.Config{StateDir: dir, Instances: []host.InstanceConfig{
-		{Kind: driver.Kind, Instance: "replay", Enabled: true, Transport: transport, Options: options},
-	}}, factory)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := site.Start(ctx); err != nil {
-		return nil, nil, errors.Join(err, site.Close(ctx))
-	}
-	if err := site.WaitInitial(ctx); err != nil {
-		return nil, nil, errors.Join(err, site.Close(ctx))
-	}
-	select {
-	case control := <-controls:
-		return site, control, nil
-	case <-ctx.Done():
-		return nil, nil, errors.Join(ctx.Err(), site.Close(ctx))
-	}
 }
 
 func runDestinationSession(t *testing.T, ctx context.Context, root string, input sessionInput, expectations sessionExpectations) (sessionClasses, []sessionRecord, error) {

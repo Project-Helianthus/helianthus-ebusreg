@@ -15,11 +15,7 @@ import (
 func newVaillantSemanticAcquisition(cfg Config, substrate Substrate, publication vaillantSemanticPublisher) *vaillantSemanticPoller {
 	catalog, catalogErr := productids.LoadCatalog()
 	observeFirstFlags := normalizeObserveFirstFeatureFlagsForPoller(cfg)
-	watchCatalog, _ := engine.NewWatchCatalog(nil, EngineCollaborator{})
-	shadow := engine.NewShadowCache(engine.ShadowCacheOptions{
-		FeatureFlags: observeFirstFlags,
-		Catalog:      watchCatalog,
-	})
+	shadow := newPollShadowCache(observeFirstFlags, nil)
 	poller := &vaillantSemanticPoller{
 		scheduler:       engine.NewSemanticReadScheduler(),
 		tasks:           newSemanticTaskScheduler(),
@@ -98,6 +94,11 @@ func newVaillantSemanticAcquisition(cfg Config, substrate Substrate, publication
 	}
 	poller.thermalGraph = newThermalGraphPublisher()
 	return poller
+}
+
+func newPollShadowCache(flags engine.ObserveFirstFeatureFlags, now func() time.Time) *engine.ShadowCache {
+	watchCatalog, _ := engine.NewWatchCatalog(nil, EngineCollaborator{})
+	return engine.NewShadowCache(engine.ShadowCacheOptions{FeatureFlags: flags, Catalog: watchCatalog, Now: now})
 }
 
 func normalizeObserveFirstFeatureFlagsForPoller(cfg Config) engine.ObserveFirstFeatureFlags {

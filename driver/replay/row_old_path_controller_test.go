@@ -16,7 +16,7 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-func compareControllerFields(t *testing.T, frozen frozenSession) {
+func compareControllerFields(t *testing.T, frozen frozenSession, results *rowResultWriter) {
 	t.Helper()
 	const source, target = 240, 21
 	inventory := []registry.DeviceInfo{
@@ -33,13 +33,13 @@ func compareControllerFields(t *testing.T, frozen frozenSession) {
 		if frozen.InputDigest == "" {
 			t.Skip("retained field comparison requires QQ01_ROOT and QQ01_SESSION")
 		}
-		compareControllerViews(t, ctx, reg, frozen)
+		compareControllerViews(t, ctx, reg, frozen, results)
 	})
 	t.Run("room_humidity_limit_maximum", func(t *testing.T) {
 		if frozen.InputDigest == "" {
 			t.Skip("recorded write comparison requires QQ01_ROOT and QQ01_SESSION")
 		}
-		compareControllerWrite(t, ctx, reg, wire, frozen, false)
+		compareControllerWrite(t, ctx, reg, wire, frozen, false, results)
 	})
 	t.Run("indexed_write_gaps", func(t *testing.T) {
 		checkIndexedWriteGaps(t, ctx, reg)
@@ -49,7 +49,7 @@ func compareControllerFields(t *testing.T, frozen frozenSession) {
 		waitMethod(t, ctx, reg, "ebusreg.operation.dhw_temperature_setpoint")
 	})
 	t.Run("B555_registered_writes", func(t *testing.T) {
-		compareScheduleWrites(t, ctx, reg, wire, frozen)
+		compareScheduleWrites(t, ctx, reg, wire, frozen, results)
 	})
 	t.Run("qualified_humidity_write", func(t *testing.T) {
 		t.Parallel()
@@ -60,11 +60,11 @@ func compareControllerFields(t *testing.T, frozen frozenSession) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		t.Cleanup(cancel)
 		reg := startFactory(t, ctx, source, wire, inventory...)
-		compareControllerWrite(t, ctx, reg, wire, frozen, true)
+		compareControllerWrite(t, ctx, reg, wire, frozen, true, nil)
 	})
 }
 
-func compareControllerViews(t *testing.T, ctx context.Context, reg *replayRegistry, frozen frozenSession) {
+func compareControllerViews(t *testing.T, ctx context.Context, reg *replayRegistry, frozen frozenSession, results *rowResultWriter) {
 	t.Helper()
 	fields := loadJSON[map[string]map[string]string](t, "../vaillant/output/testdata/graphql-go-fields.json")
 	// The polled native members have explicit matches in the frozen public
@@ -79,26 +79,31 @@ func compareControllerViews(t *testing.T, ctx context.Context, reg *replayRegist
 		{"dhw_status.config", "DHW", "dhw_config", "Config", "dhw_temperature_setpoint"},
 	} {
 		t.Run(plane.record, func(t *testing.T) {
+			result := results.record(t, plane.record, "retained_members")
 			step := "refresh_fm5"
 			if plane.root == "DHW" {
 				step = "startup_discovery"
 			}
 			old := frozen.record(t, plane.root, plane.field, step)
+			recordViewFields(&result.old, plane.record, nil, fields[plane.record], old, fields["system_config_bound"])
+			result.old.complete = true
 			var values map[string]json.RawMessage
 			waitMember(t, ctx, reg, plane.reader, func(raw []byte) bool {
 				values = decodeJSON[map[string]json.RawMessage](t, raw)
 				probe := values[plane.marker]
 				return len(probe) > 0 && !bytes.Equal(probe, []byte("null"))
 			})
+			recordViewFields(&result.new, plane.record, values, fields[plane.record], old, fields["system_config_bound"])
+			result.new.complete = true
 			compareViewFields(t, values, fields[plane.record], old, fields["system_config_bound"])
 		})
 	}
 	t.Run("retained_controller_records", func(t *testing.T) {
-		compareControllerRecords(t, ctx, reg, frozen, fields)
+		compareControllerRecords(t, ctx, reg, frozen, fields, results)
 	})
 }
 
-func compareControllerRecords(t *testing.T, ctx context.Context, reg *replayRegistry, frozen frozenSession, fields map[string]map[string]string) {
+func compareControllerRecords(t *testing.T, ctx context.Context, reg *replayRegistry, frozen frozenSession, fields map[string]map[string]string, results *rowResultWriter) {
 	t.Helper()
 	viewTypes := make(map[semdriver.MemberID]semdriver.ViewType)
 	for _, record := range reg.view.Records {
@@ -116,6 +121,7 @@ func compareControllerRecords(t *testing.T, ctx context.Context, reg *replayRegi
 		{"query.cylinders", "Cylinders", "startup_discovery", "max_setpoint_c"},
 	} {
 		t.Run(root.oldName, func(t *testing.T) {
+			result := results.record(t, root.oldName, "retained_members", "record_shape")
 			var observed, recorded json.RawMessage
 			for _, event := range frozen.PublicOutputs {
 				if event.Step == root.step {
@@ -125,6 +131,12 @@ func compareControllerRecords(t *testing.T, ctx context.Context, reg *replayRegi
 			if len(recorded) == 0 || bytes.Equal(recorded, []byte("null")) {
 				t.Fatal("frozen plane is absent")
 			}
+			result.old.complete = true
+			defer func() {
+				if result.old.fields != nil && !result.new.complete {
+					compareViewShape(t, string(root.reader), viewTypes[root.reader], nil, recorded, viewTypes, fields, result)
+				}
+			}()
 			waitMember(t, ctx, reg, root.reader, func(value []byte) bool {
 				observed = value
 				if bytes.Equal(value, []byte("null")) || bytes.Equal(value, []byte("[]")) {
@@ -143,34 +155,52 @@ func compareControllerRecords(t *testing.T, ctx context.Context, reg *replayRegi
 				marker := fields[root.ready]
 				return len(marker) > 0 && !bytes.Equal(marker, []byte("null"))
 			})
-			compareViewShape(t, string(root.reader), viewTypes[root.reader], observed, recorded, viewTypes, fields)
+			result.new.complete = true
+			compareViewShape(t, string(root.reader), viewTypes[root.reader], observed, recorded, viewTypes, fields, result)
 		})
 	}
 }
 
 func compareViewShape(t *testing.T, path string, shape semdriver.ViewType, got, want json.RawMessage,
-	types map[semdriver.MemberID]semdriver.ViewType, fields map[string]map[string]string) {
+	types map[semdriver.MemberID]semdriver.ViewType, fields map[string]map[string]string, result *resultObservation) {
 	t.Helper()
 	if bytes.Equal(got, []byte("null")) || bytes.Equal(want, []byte("null")) || (!shape.Record && !shape.List) {
+		result.old.add(path, want)
+		if got == nil {
+			return
+		}
+		result.new.add(path, got)
 		if !reflect.DeepEqual(decodeJSON[any](t, got), decodeJSON[any](t, want)) {
 			t.Errorf("%s emitted %s, recorded %s", path, got, want)
 		}
 		return
 	}
 	if shape.List {
-		current, old := decodeJSON[[]json.RawMessage](t, got), decodeJSON[[]json.RawMessage](t, want)
-		if len(current) != len(old) {
-			t.Errorf("%s has %d records, recorded %d", path, len(current), len(old))
-			return
+		old := decodeJSON[[]json.RawMessage](t, want)
+		result.old.add(path+".count", len(old))
+		var current []json.RawMessage
+		if got != nil {
+			current = decodeJSON[[]json.RawMessage](t, got)
+			result.new.add(path+".count", len(current))
+			if len(current) != len(old) {
+				t.Errorf("%s has %d records, recorded %d", path, len(current), len(old))
+				return
+			}
 		}
 		shape.List = false
 		for i := range current {
-			compareViewShape(t, fmt.Sprintf("%s[%d]", path, i), shape, current[i], old[i], types, fields)
+			compareViewShape(t, fmt.Sprintf("%s.%d", path, i), shape, current[i], old[i], types, fields, result)
+		}
+		for i := len(current); i < len(old); i++ {
+			compareViewShape(t, fmt.Sprintf("%s.%d", path, i), shape, nil, old[i], types, fields, result)
 		}
 		return
 	}
-	current := decodeJSON[map[string]json.RawMessage](t, got)
 	old := decodeJSON[map[string]json.RawMessage](t, want)
+	var current map[string]json.RawMessage
+	if got != nil {
+		current = decodeJSON[map[string]json.RawMessage](t, got)
+	}
 	compared := 0
 	names := make([]string, 0, len(fields[shape.Name]))
 	for name := range fields[shape.Name] {
@@ -184,13 +214,15 @@ func compareViewShape(t *testing.T, path string, shape semdriver.ViewType, got, 
 		}
 		compared++
 		childPath := path + "." + name
-		if current[name] == nil {
+		if got != nil && current[name] == nil {
 			t.Errorf("%s disappeared from the factory view", childPath)
-			continue
+			if result.old.fields == nil {
+				continue
+			}
 		}
-		compareViewShape(t, childPath, types[semdriver.MemberID(shape.Name+"."+name)], current[name], oldField, types, fields)
+		compareViewShape(t, childPath, types[semdriver.MemberID(shape.Name+"."+name)], current[name], oldField, types, fields, result)
 	}
-	if compared == 0 {
+	if got != nil && compared == 0 {
 		t.Errorf("%s compared zero paired fields", path)
 	}
 }
@@ -239,7 +271,16 @@ func loadScheduleReplies(t *testing.T, wire *replayWire, source, target byte) {
 	}
 }
 
-func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistry, wire *replayWire, frozen frozenSession) {
+type scheduleResult struct {
+	Success bool `json:"success"`
+	Slots   []struct {
+		Accepted bool `json:"accepted"`
+		Index    int  `json:"slot_index"`
+		Code     int  `json:"error_code"`
+	} `json:"slot_results"`
+}
+
+func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistry, wire *replayWire, frozen frozenSession, results *rowResultWriter) {
 	t.Helper()
 	for _, v := range []struct {
 		step          string
@@ -254,7 +295,10 @@ func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistr
 			`{"zone":0,"weekday":6,"slots":[{"start_hour":7,"start_minute":0,"end_hour":9,"end_minute":30}]}`},
 	} {
 		t.Run(v.step, func(t *testing.T) {
+			receipt := results.record(t, v.step, "request", "success", "slot_results")
 			want := frozen.writeKey(t, v.step)
+			receipt.old.add("request", want.result())
+			recordScheduleOutcome(&receipt.old, frozen, v.step)
 			wire.mu.Lock()
 			wire.replies[want] = []byte{0}
 			wire.mu.Unlock()
@@ -264,32 +308,64 @@ func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistr
 				t.Fatalf("rejected argument sent or passed: %v", err)
 			}
 			raw, err := invoke(ctx, []byte(v.args))
+			writes := wire.writes()[before:]
+			for _, request := range writes {
+				receipt.new.add("request", request.result())
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			result := decodeJSON[struct {
-				Success bool
-				Slots   []struct {
-					Accepted bool
-					Index    int `json:"slot_index"`
-					Code     int `json:"error_code"`
-				} `json:"slot_results"`
-			}](t, raw)
+			result := decodeJSON[scheduleResult](t, raw)
+			receipt.new.add("success", result.Success)
+			receipt.new.add("slot_results", result.Slots)
+			receipt.new.complete = true
 			if !result.Success || len(result.Slots) != 1 || !result.Slots[0].Accepted ||
 				result.Slots[0].Index != 0 || result.Slots[0].Code != 0 {
 				t.Errorf("schedule outcome %s differs from recorded accepted slot 0", raw)
 			}
-			if got := wire.writes()[before:]; !reflect.DeepEqual(got, []requestKey{want}) {
-				t.Errorf("sent %v, frozen send %v", got, want)
+			if !reflect.DeepEqual(writes, []requestKey{want}) {
+				t.Errorf("sent %v, frozen send %v", writes, want)
 			}
 		})
 	}
 }
 
-func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegistry, wire *replayWire, frozen frozenSession, qualified bool) {
+func recordScheduleOutcome(side *resultSide, frozen frozenSession, step string) {
+	for _, outcome := range frozen.Outcomes {
+		recorded := outcome.WriterResult.Result
+		if outcome.Step != step || recorded == nil {
+			continue
+		}
+		slots := make([]map[string]any, 0, len(recorded.SlotResults))
+		for _, slot := range recorded.SlotResults {
+			slots = append(slots, map[string]any{
+				"accepted": slot.Accepted, "slot_index": slot.SlotIndex, "error_code": slot.ErrorCode,
+			})
+		}
+		side.add("success", recorded.Success)
+		side.add("slot_results", slots)
+		side.complete = true
+		return
+	}
+}
+
+func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegistry, wire *replayWire, frozen frozenSession, qualified bool, results *rowResultWriter) {
 	t.Helper()
 	const step = "write_system_config"
+	var receipt *resultObservation
+	var recordedIndex int
+	if !qualified {
+		receipt = results.record(t, step, "request", "outcome")
+		recordedIndex = slices.IndexFunc(frozen.Outcomes, func(outcome sessionOutcome) bool { return outcome.Step == step })
+		if recordedIndex >= 0 {
+			receipt.old.add("outcome", map[string]bool{"success": frozen.Outcomes[recordedIndex].WriterResult.Success})
+		}
+	}
 	send := frozen.writeKey(t, step)
+	if !qualified {
+		receipt.old.add("request", send.result())
+		receipt.old.complete = recordedIndex >= 0
+	}
 	read := requestKey{send.source, send.target, send.primary, send.secondary, "020000000e00"}
 	invoke := waitMethod(t, ctx, reg, "ebusreg.operation.room_humidity_limit_maximum")
 	waitMember(t, ctx, reg, "system_config.room_humidity_limit_maximum", func(raw []byte) bool {
@@ -302,8 +378,7 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 		}
 	}
 	if !qualified {
-		i := slices.IndexFunc(frozen.Outcomes, func(outcome sessionOutcome) bool { return outcome.Step == step })
-		if i < 0 || !frozen.Outcomes[i].WriterResult.Success || frozen.Outcomes[i].WriterResult.Error != "" {
+		if recordedIndex < 0 || !frozen.Outcomes[recordedIndex].WriterResult.Success || frozen.Outcomes[recordedIndex].WriterResult.Error != "" {
 			t.Fatal("expected recorded successful controller write outcome")
 		}
 		readback := slices.IndexFunc(frozen.Acquisitions, func(frame sessionExchange) bool {
@@ -318,7 +393,15 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 		wire.replies[read] = reply
 		wire.mu.Unlock()
 		result, err := invoke(ctx, []byte(`{"value":"55"}`))
-		if got := wire.writes()[initialWrites:]; !slices.Equal(got, []requestKey{send}) || err != nil ||
+		got := wire.writes()[initialWrites:]
+		for _, request := range got {
+			receipt.new.add("request", request.result())
+		}
+		if err == nil && json.Valid(result) {
+			receipt.new.add("outcome", json.RawMessage(result))
+			receipt.new.complete = true
+		}
+		if !slices.Equal(got, []requestKey{send}) || err != nil ||
 			string(result) != `{"success":true}` {
 			t.Fatalf("old path sent %v and succeeded; factory returned %s, %v with writes %v", send, result, err, got)
 		}
@@ -336,6 +419,38 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 	}
 	if got := wire.writes()[initialWrites:]; !reflect.DeepEqual(got, []requestKey{send, send}) {
 		t.Errorf("sent %v, want %v on each invocation", got, send)
+	}
+}
+
+func recordViewFields(side *resultSide, path string, current map[string]json.RawMessage, fields map[string]string, old map[string]json.RawMessage, boundFields map[string]string) {
+	if side.fields == nil {
+		return
+	}
+	for name, goField := range fields {
+		want, paired := old[goField]
+		if !paired {
+			continue
+		}
+		value := want
+		if current != nil {
+			value = current[name]
+			if value == nil {
+				continue
+			}
+		}
+		member := path + "." + name
+		if name == "dhw_outdoor_bivalence_temperature_limit_bound" {
+			var oldBound, newBound map[string]json.RawMessage
+			if json.Unmarshal(want, &oldBound) != nil || (current != nil && json.Unmarshal(value, &newBound) != nil) {
+				continue
+			}
+			if current != nil && newBound == nil {
+				continue
+			}
+			recordViewFields(side, member, newBound, boundFields, oldBound, nil)
+			continue
+		}
+		side.add(member, value)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 )
 
 const pressureRow = "b509.boiler_b509_water_pressure"
+const pressureMember = "boiler_state.water_pressure"
 
 type boilerRead struct {
 	Case, Row, Class string
@@ -30,7 +31,7 @@ type boilerWrite struct {
 	FinalError       string `json:"final_error"`
 }
 
-func validatePressureGaps(t *testing.T, vectors []boilerRead) {
+func validatePressureGaps(t *testing.T, vectors []boilerRead) map[string]map[string]string {
 	t.Helper()
 	report := loadJSON[struct {
 		Format string
@@ -48,25 +49,38 @@ func validatePressureGaps(t *testing.T, vectors []boilerRead) {
 			cases[v.Case] = true
 		}
 	}
-	seen := make(map[[2]string]bool)
+	gaps := make(map[string]map[string]string)
 	for _, gap := range report.Gaps {
-		key := [2]string{gap.Vector, gap.Field}
-		if gap.Row != pressureRow || !cases[gap.Vector] || seen[key] || gap.Factory != "unobservable" ||
+		if gap.Row != pressureRow || !cases[gap.Vector] || gaps[gap.Vector][gap.Field] != "" || gap.Factory != "unobservable" ||
 			gap.Old == "" || gap.Production == "" || (gap.Field != "native_outcome" && gap.Field != "native_reason") {
 			t.Fatalf("unexpected or incomplete boundary gap %+v", gap)
 		}
-		seen[key] = true
+		if gaps[gap.Vector] == nil {
+			gaps[gap.Vector] = make(map[string]string)
+		}
+		gaps[gap.Vector][gap.Field] = gap.Old
 		t.Logf("%s / %s / %s: %s (%s)", gap.Row, gap.Vector, gap.Field, gap.Factory, gap.Production)
 	}
 	for id := range cases {
-		if !seen[[2]string{id, "native_outcome"}] || !seen[[2]string{id, "native_reason"}] {
+		if gaps[id]["native_outcome"] == "" || gaps[id]["native_reason"] == "" {
 			t.Errorf("missing native outcome or reason boundary gap for %s", id)
 		}
 	}
+	return gaps
 }
 
-func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseline *boilerRead) {
+func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseline *boilerRead, result *resultObservation) {
 	t.Helper()
+	prefix, want, wantSends := "", vector.Final, len(vector.Attempts)
+	if baseline != nil {
+		prefix, want = "retained.", baseline.Final
+		wantSends += len(baseline.Attempts)
+		result.old.add("prior."+pressureMember, baseline.Final)
+	}
+	result.old.add(prefix+pressureMember, want)
+	result.old.add(prefix+"request_count", wantSends)
+	result.old.add(prefix+"unit", "bar")
+	result.old.complete = true
 	if len(vector.Attempts) == 0 {
 		t.Fatal("vector has zero exchanges")
 	}
@@ -104,11 +118,12 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 	var unit string
 	for _, record := range reg.view.Records {
 		for _, field := range record.Fields {
-			if field.Member.Local == "boiler_state.water_pressure" {
+			if field.Member.Local == pressureMember {
 				unit = field.Unit
 			}
 		}
 	}
+	result.new.add(prefix+"unit", unit)
 	if unit != "bar" {
 		t.Fatalf("pressure unit = %q, want bar", unit)
 	}
@@ -123,10 +138,8 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 		}
 		return state.Flame != nil && *state.Flame
 	})
-	want := vector.Final
-	wantSends := len(vector.Attempts)
 	if baseline != nil {
-		assertRead(t, ctx, reg, "boiler_state.water_pressure", baseline.Final)
+		result.new.add("prior."+pressureMember, assertRead(t, ctx, reg, pressureMember, baseline.Final))
 		// Make the next publication distinguishable from the baseline while
 		// the failed selector is in the same refresh.
 		flame := requestKey{key.source, key.target, key.primary, key.secondary, "0d0500"}
@@ -140,12 +153,14 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 			}](t, raw)
 			return state.Flame != nil && !*state.Flame
 		})
-		want, wantSends = baseline.Final, wantSends+len(baseline.Attempts)
 	}
-	if n := wire.count(key); n != wantSends {
+	n := wire.count(key)
+	result.new.add(prefix+"request_count", n)
+	if n != wantSends {
 		t.Fatalf("pressure sent %d times, want %d", n, wantSends)
 	}
-	assertRead(t, ctx, reg, "boiler_state.water_pressure", want)
+	result.new.add(prefix+pressureMember, assertRead(t, ctx, reg, pressureMember, want))
+	result.new.complete = true
 	if vector.FinalOK == bytes.Equal(vector.Final, []byte("null")) {
 		t.Fatal("inconsistent recorded value and outcome")
 	}
@@ -155,7 +170,7 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 // The selector inventory supplies the old snapshot field names. The view
 // schema is only used to locate those fields; each expected value comes from
 // the recorded case.
-func compareBoilerFields(t *testing.T, vectors []boilerRead) {
+func compareBoilerFields(t *testing.T, vectors []boilerRead, results *rowResultWriter) {
 	t.Helper()
 	fields := loadJSON[map[string]map[string]string](t, "../vaillant/output/testdata/graphql-go-fields.json")
 	members := make(map[string]semdriver.MemberID)
@@ -211,15 +226,23 @@ func compareBoilerFields(t *testing.T, vectors []boilerRead) {
 	for _, row := range cases {
 		v := selected[row]
 		t.Run(v.Case, func(t *testing.T) {
-			if n := wire.count(v.Attempts[0].key()); n == 0 {
+			member := rowMember[v.Row]
+			result := results.record(t, v.Case, string(member), "request_seen")
+			result.old.add(string(member), v.Final)
+			result.old.add("request_seen", len(v.Attempts) > 0)
+			result.old.complete = true
+			seen := wire.count(v.Attempts[0].key()) > 0
+			result.new.add("request_seen", seen)
+			if !seen {
 				t.Fatalf("no acquisition for %s", v.Row)
 			}
-			assertRead(t, ctx, reg, rowMember[v.Row], v.Final)
+			result.new.add(string(member), assertRead(t, ctx, reg, member, v.Final))
+			result.new.complete = true
 		})
 	}
 }
 
-func compareBoilerFallback(t *testing.T, vectors []boilerRead, frozen frozenSession) {
+func compareBoilerFallback(t *testing.T, vectors []boilerRead, frozen frozenSession, results *rowResultWriter) {
 	t.Helper()
 	const row = "b509.boiler_b509_flowset_hc_max_c_fallback"
 	for _, v := range vectors {
@@ -227,6 +250,8 @@ func compareBoilerFallback(t *testing.T, vectors []boilerRead, frozen frozenSess
 			continue
 		}
 		t.Run(v.Case, func(t *testing.T) {
+			const ceiling = "boiler_config.maximum_heating_flow_temperature_setpoint"
+			result := results.record(t, v.Case, ceiling, "primary_request_count", "fallback_request_count")
 			if len(v.Attempts) < 2 {
 				t.Fatal("no recorded primary and fallback exchanges")
 			}
@@ -234,6 +259,10 @@ func compareBoilerFallback(t *testing.T, vectors []boilerRead, frozen frozenSess
 			if fallback.Reply == nil || !v.FinalOK {
 				t.Fatal("no successful recorded fallback exchange")
 			}
+			result.old.add(ceiling, v.Final)
+			result.old.add("primary_request_count", len(v.Attempts)-1)
+			result.old.add("fallback_request_count", 1)
+			result.old.complete = true
 			wire := boilerBus(t, frozen, fallback.Source)
 			primary := v.Attempts[0].key()
 			wire.respond[primary] = scriptReplies(t, primary, v.Attempts[:len(v.Attempts)-1])
@@ -242,21 +271,24 @@ func compareBoilerFallback(t *testing.T, vectors []boilerRead, frozen frozenSess
 			t.Cleanup(cancel)
 			reg := startFactory(t, ctx, fallback.Source, wire,
 				registry.DeviceInfo{Address: fallback.Target, Manufacturer: "Vaillant", DeviceID: "BAI00"})
-			const ceiling = "boiler_config.maximum_heating_flow_temperature_setpoint"
 			waitMember(t, ctx, reg, ceiling, func(value []byte) bool {
 				return !bytes.Equal(value, []byte("null"))
 			})
-			if wire.count(primary) != len(v.Attempts)-1 || wire.count(fallback.key()) != 1 {
+			primaryCount, fallbackCount := wire.count(primary), wire.count(fallback.key())
+			result.new.add("primary_request_count", primaryCount)
+			result.new.add("fallback_request_count", fallbackCount)
+			if primaryCount != len(v.Attempts)-1 || fallbackCount != 1 {
 				t.Fatal("primary register rejection did not follow the recorded fallback sequence")
 			}
-			assertRead(t, ctx, reg, ceiling, v.Final)
+			result.new.add(ceiling, assertRead(t, ctx, reg, ceiling, v.Final))
+			result.new.complete = true
 		})
 		return
 	}
 	t.Fatal("missing recorded boiler fallback case")
 }
 
-func compareBoilerWrites(t *testing.T, vectors []boilerWrite, frozen frozenSession) {
+func compareBoilerWrites(t *testing.T, vectors []boilerWrite, frozen frozenSession, results *rowResultWriter) {
 	t.Helper()
 	cases := []struct {
 		reader                   string
@@ -285,6 +317,10 @@ func compareBoilerWrites(t *testing.T, vectors []boilerWrite, frozen frozenSessi
 			if selected == nil || len(selected.Attempts) != 1 || selected.FinalError != "" {
 				t.Fatalf("no accepted write vector for %s", row)
 			}
+			result := results.record(t, selected.Case, "request", "success")
+			result.old.add("request", selected.Attempts[0].key().result())
+			result.old.add("success", selected.FinalError == "")
+			result.old.complete = true
 			send := selected.Attempts[0].key()
 			// The qualified phone operation pads the old digits to the
 			// specification vector's eight-byte representation.
@@ -311,10 +347,16 @@ func compareBoilerWrites(t *testing.T, vectors []boilerWrite, frozen frozenSessi
 				t.Fatalf("denied argument sent %v", writes)
 			}
 			got, err := invoke(ctx, []byte(c.argument))
+			writes := wire.writes()
+			for _, request := range writes {
+				result.new.add("request", request.result())
+			}
+			result.new.add("success", err == nil)
+			result.new.complete = err == nil
 			if err != nil || string(got) != c.result {
 				t.Fatalf("operation returned %s (%v), want %s", got, err, c.result)
 			}
-			if writes := wire.writes(); !reflect.DeepEqual(writes, []requestKey{send}) {
+			if !reflect.DeepEqual(writes, []requestKey{send}) {
 				t.Fatalf("written selector and payload %v, want %v", writes, send)
 			}
 			alternate := hexBytes(t, c.alternate)

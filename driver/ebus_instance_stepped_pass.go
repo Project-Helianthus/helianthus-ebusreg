@@ -79,3 +79,24 @@ func (i *instance) steppedAcquisition() (*owner.Acquisition, context.Context, er
 	}
 	return i.acquired, i.runCtx, nil
 }
+
+func (i *instance) DrainSteppedTasks(ctx context.Context) error {
+	return i.RunRefreshStep(ctx, "drain_tasks")
+}
+
+type steppedPublicViews interface {
+	SteppedPublicViews() (map[string]any, map[string]any)
+}
+
+func (i *instance) SteppedPublicViews() (map[string]any, map[string]any, error) {
+	acquired, _, err := i.steppedAcquisition()
+	if err != nil {
+		return nil, nil, err
+	}
+	views, ok := acquired.RetainedView().(steppedPublicViews)
+	if !ok {
+		return nil, nil, errors.New("retained public views are unavailable")
+	}
+	provider, mcp := views.SteppedPublicViews()
+	return provider, mcp, nil
+}

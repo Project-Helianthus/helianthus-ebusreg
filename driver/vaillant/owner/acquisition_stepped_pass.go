@@ -42,12 +42,15 @@ func (a *Acquisition) HydrateFromCache(hydration VaillantCacheHydration) {
 
 // RunRefreshStep runs one named refresh under the poll lock and waits for it to finish.
 func (a *Acquisition) RunRefreshStep(ctx context.Context, name string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if name == "drain_tasks" {
+		return a.drainSteppedTasks(ctx)
+	}
 	refresh, err := a.refreshStep(name)
 	if err != nil {
 		return err
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	unlock, ok := a.poller.LockPollResumed(ctx)
 	if !ok {
@@ -93,4 +96,54 @@ func (a *Acquisition) refreshStep(name string) (func(context.Context), error) {
 	default:
 		return nil, fmt.Errorf("unknown Vaillant refresh step %q", name)
 	}
+}
+
+func (a *Acquisition) drainSteppedTasks(ctx context.Context) error {
+	queue := a.poller.tasks
+	for !queue.idleAvailable(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		task := queue.nextTask(ctx)
+		if task == nil {
+			return errors.New("stepped task queue stopped")
+		}
+		task.run(ctx)
+		queue.taskDone(task)
+	}
+	return nil
+}
+
+func (state *retainedSemanticState) SteppedPublicViews() (map[string]any, map[string]any) {
+	zones, dhw, circuits := state.Zones(), state.DHW(), state.Circuits()
+	boiler, system, radio := state.BoilerStatus(), state.System(), state.RadioDevices()
+	solar, cylinders, energy := state.Solar(), state.Cylinders(), state.EnergyTotals()
+	schedules, interpretation := state.Schedules(), state.FunctionModuleInterpretation()
+	mode, adapter := state.FunctionModuleSemanticMode(), state.AdapterHardwareInfo()
+	cacheEpoch, liveEpoch := state.StartupEpochs()
+	registry, err := state.SemanticRegistryState()
+	var registryError any
+	if err != nil {
+		registryError = err.Error()
+	}
+	return map[string]any{
+			"Zones": zones, "DHW": dhw, "Circuits": circuits, "BoilerStatus": boiler,
+			"System": system, "RadioDevices": radio, "Solar": solar, "Cylinders": cylinders,
+			"EnergyTotals": energy, "Schedules": schedules, "FM5Interpretation": interpretation,
+			"FM5SemanticMode": mode, "AdapterHardwareInfo": adapter,
+			"VaillantRegulatorCapability": state.VaillantRegulatorCapability(),
+			"StartupPhase":                state.StartupPhase(),
+			"StartupEpochs":               map[string]any{"CacheEpoch": cacheEpoch, "LiveEpoch": liveEpoch},
+			"SemanticRegistryState":       map[string]any{"Snapshot": registry, "Error": registryError},
+		}, map[string]any{
+			"Zones": output.MCPZonesFromGraphQL(zones), "DHW": output.MCPDHWFromGraphQL(dhw),
+			"Circuits": output.MCPCircuitsFromGraphQL(circuits), "BoilerStatus": output.MCPBoilerStatusFromGraphQL(boiler),
+			"System": output.MCPSystemFromGraphQL(system), "RadioDevices": output.MCPRadioDevicesFromGraphQL(radio),
+			"Solar": output.MCPSolarFromGraphQL(solar), "Cylinders": output.MCPCylindersFromGraphQL(cylinders),
+			"EnergyTotals": output.MCPEnergyTotalsFromGraphQL(energy), "Schedules": output.MCPSchedulesFromGraphQL(schedules),
+			"FM5Interpretation":       output.MCPFunctionModuleInterpretationFromGraphQL(interpretation),
+			"FM5SemanticMode":         output.MCPFunctionModuleSemanticModeFromGraphQL(mode),
+			"AdapterHardwareInfo":     output.MCPAdapterHardwareInfoFromGraphQL(adapter),
+			"M8SemanticRegistryState": map[string]any{"State": registry, "Error": registryError},
+		}
 }

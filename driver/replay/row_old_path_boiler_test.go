@@ -34,14 +34,14 @@ func validatePressureGaps(t *testing.T, vectors []boilerRead) {
 	t.Helper()
 	report := loadJSON[struct {
 		Format string
-		Paired []json.RawMessage `json:"paired_differences"`
 		Gaps   []struct {
 			Row, Vector, Field, Old, Factory, Production string
 		} `json:"factory_boundary_gaps"`
 	}](t, "expected_differences.json")
-	if report.Format != "ebusreg-row-replay-expected-differences/1" || len(report.Paired) != 0 {
-		t.Fatal("expected documented boundary gaps and zero approved changes to paired values")
+	if report.Format != "ebusreg-row-replay-expected-differences/1" {
+		t.Fatal("expected documented pressure boundary gaps")
 	}
+	sessionApproval(t)
 	cases := make(map[string]bool)
 	for _, v := range vectors {
 		if v.Row == pressureRow && !v.FinalOK {

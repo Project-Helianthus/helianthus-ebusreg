@@ -162,3 +162,30 @@ func TestFirstRefreshStepSeesHydratedCacheUnderPollLock(t *testing.T) {
 		t.Fatalf("first refresh read the clock %d times, want one", reads)
 	}
 }
+
+func TestSteppedPassDrainsTasksAndExposesTheirRetainedViews(t *testing.T) {
+	ctx := context.Background()
+	acquired := NewAcquisition(Config{}, Substrate{})
+	state := publicationOwner(acquired.poller).state
+	if err := acquired.poller.tasks.submit(semanticTaskPriorityLow, func(context.Context) {
+		temperature := 45.5
+		state.SetDHWFromCache(&output.DhwStatus{State: output.DhwState{CurrentTempC: &temperature}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := state.SteppedPublicViews()
+	if got := before["DHW"].(*output.DhwStatus); got != nil {
+		t.Fatalf("queued task already changed retained hot water: %+v", got)
+	}
+	if err := acquired.RunRefreshStep(ctx, "drain_tasks"); err != nil {
+		t.Fatal(err)
+	}
+	provider, mcp := state.SteppedPublicViews()
+	want := 45.5
+	if got := provider["DHW"].(*output.DhwStatus); got == nil || got.State.CurrentTempC == nil || *got.State.CurrentTempC != want {
+		t.Fatalf("provider hot water = %+v, want %g", got, want)
+	}
+	if got := mcp["DHW"]; !reflect.DeepEqual(got, output.MCPDHWFromGraphQL(provider["DHW"].(*output.DhwStatus))) {
+		t.Fatalf("MCP hot water = %+v", got)
+	}
+}

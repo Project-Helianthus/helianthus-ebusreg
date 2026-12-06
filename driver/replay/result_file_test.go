@@ -227,3 +227,37 @@ func TestResultFileLinesSortFieldsAndObjectKeys(t *testing.T) {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
+
+func TestResultFileRecordsConfigurationBoundNullChanges(t *testing.T) {
+	const name = "dhw_outdoor_bivalence_temperature_limit_bound"
+	const member = "system_config." + name
+	null, oldObject, newObject := `null`, `{"MaxC":55}`, `{"max_c":55}`
+	fields := map[string]string{name: "DhwBivalenceBound"}
+	boundFields := map[string]string{"max_c": "MaxC"}
+	for _, tc := range []struct {
+		name, old, new, oldLine, newLine string
+		differences                      []resultDifference
+	}{
+		{"null_to_object", null, newObject, member + "=null\n", member + "=" + newObject + "\n",
+			[]resultDifference{{"system_config", member, true, &null, &newObject}}},
+		{"object_to_null", oldObject, null, member + "=" + oldObject + "\n", member + "=null\n",
+			[]resultDifference{{"system_config", member, true, &oldObject, &null}}},
+		{"both_null", null, null, member + "=null\n", member + "=null\n", []resultDifference{}},
+		{"both_objects", oldObject, newObject, member + ".max_c=55\n", member + ".max_c=55\n", []resultDifference{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writer *rowResultWriter
+			result := writer.record(t, "system_config", "retained_members")
+			old := map[string]json.RawMessage{"DhwBivalenceBound": json.RawMessage(tc.old)}
+			current := map[string]json.RawMessage{name: json.RawMessage(tc.new)}
+			recordViewFields(result, "system_config", current, fields, old, boundFields)
+			oldOutput, newOutput := resultLines(t, result.old), resultLines(t, result.new)
+			if oldOutput != tc.oldLine || newOutput != tc.newLine {
+				t.Errorf("output = (%q, %q), want (%q, %q)", oldOutput, newOutput, tc.oldLine, tc.newLine)
+			}
+			if got := resultDifferences("system_config", oldOutput, newOutput); !reflect.DeepEqual(got, tc.differences) {
+				t.Errorf("differences = %+v, want %+v", got, tc.differences)
+			}
+		})
+	}
+}

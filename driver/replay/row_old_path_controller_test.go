@@ -85,15 +85,20 @@ func compareControllerViews(t *testing.T, ctx context.Context, reg *replayRegist
 				step = "startup_discovery"
 			}
 			old := frozen.record(t, plane.root, plane.field, step)
-			recordViewFields(&result.old, plane.record, nil, fields[plane.record], old, fields["system_config_bound"])
 			result.old.complete = true
 			var values map[string]json.RawMessage
+			defer func() {
+				recordViewFields(result, plane.record, values, fields[plane.record], old, fields["system_config_bound"])
+			}()
 			waitMember(t, ctx, reg, plane.reader, func(raw []byte) bool {
-				values = decodeJSON[map[string]json.RawMessage](t, raw)
-				probe := values[plane.marker]
-				return len(probe) > 0 && !bytes.Equal(probe, []byte("null"))
+				candidate := decodeJSON[map[string]json.RawMessage](t, raw)
+				probe := candidate[plane.marker]
+				if len(probe) == 0 || bytes.Equal(probe, []byte("null")) {
+					return false
+				}
+				values = candidate
+				return true
 			})
-			recordViewFields(&result.new, plane.record, values, fields[plane.record], old, fields["system_config_bound"])
 			result.new.complete = true
 			compareViewFields(t, values, fields[plane.record], old, fields["system_config_bound"])
 		})
@@ -422,35 +427,26 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 	}
 }
 
-func recordViewFields(side *resultSide, path string, current map[string]json.RawMessage, fields map[string]string, old map[string]json.RawMessage, boundFields map[string]string) {
-	if side.fields == nil {
-		return
-	}
+func recordViewFields(result *resultObservation, path string, current map[string]json.RawMessage, fields map[string]string, old map[string]json.RawMessage, boundFields map[string]string) {
 	for name, goField := range fields {
 		want, paired := old[goField]
 		if !paired {
 			continue
 		}
-		value := want
-		if current != nil {
-			value = current[name]
-			if value == nil {
-				continue
-			}
-		}
+		got := current[name]
 		member := path + "." + name
 		if name == "dhw_outdoor_bivalence_temperature_limit_bound" {
 			var oldBound, newBound map[string]json.RawMessage
-			if json.Unmarshal(want, &oldBound) != nil || (current != nil && json.Unmarshal(value, &newBound) != nil) {
+			if json.Unmarshal(want, &oldBound) == nil && oldBound != nil &&
+				json.Unmarshal(got, &newBound) == nil && newBound != nil {
+				recordViewFields(result, member, newBound, boundFields, oldBound, nil)
 				continue
 			}
-			if current != nil && newBound == nil {
-				continue
-			}
-			recordViewFields(side, member, newBound, boundFields, oldBound, nil)
-			continue
 		}
-		side.add(member, value)
+		result.old.add(member, want)
+		if got != nil {
+			result.new.add(member, got)
+		}
 	}
 }
 

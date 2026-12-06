@@ -229,12 +229,16 @@ type vaillantSemanticPoller struct {
 
 func (p *vaillantSemanticPoller) Start(ctx context.Context) {
 	if p != nil {
-		p.mu.Lock()
-		p.installationSession = InstallationSessionFromContext(ctx)
-		p.installationCtx = ctx
-		p.mu.Unlock()
+		p.setInstallationContext(ctx)
 	}
 	p.pollSchedule().Start(ctx)
+}
+
+func (p *vaillantSemanticPoller) setInstallationContext(ctx context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.installationSession = InstallationSessionFromContext(ctx)
+	p.installationCtx = ctx
 }
 
 func (p *vaillantSemanticPoller) enqueueTask(key semanticTaskKey, priority semanticTaskPriority, fn func(context.Context)) {

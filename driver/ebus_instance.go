@@ -20,6 +20,7 @@ type instance struct {
 	mu          sync.Mutex
 	started     bool
 	holdPolling bool
+	stepped     steppedPass
 	cancel      context.CancelFunc
 	runCtx      context.Context
 	acquired    *owner.Acquisition
@@ -75,7 +76,11 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		closeSubstrate(substrate)
 		return err
 	}
-	acquired.Begin(runCtx)
+	if i.stepped.enabled {
+		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
+	} else {
+		acquired.Begin(runCtx)
+	}
 	i.started = true
 	i.cancel = cancel
 	i.runCtx = runCtx

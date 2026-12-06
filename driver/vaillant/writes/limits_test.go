@@ -28,6 +28,40 @@ func TestOperationLimits(t *testing.T) {
 	t.Run("cancelled populate", func(t *testing.T) { assertCancelledPopulate(t) })
 }
 
+func TestZoneSetpointLimitsDistinguishReplyFromNoReply(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		reply      *protocol.Frame
+		err        error
+		wantReply  bool
+		wantLimits bool
+	}{
+		{name: "no reply"},
+		{name: "timeout", err: context.DeadlineExceeded},
+		{name: "failed exchange with a frame", reply: &protocol.Frame{}, err: errors.New("failed exchange")},
+		{name: "empty response", reply: &protocol.Frame{}, wantReply: true},
+		{name: "described", reply: &protocol.Frame{Data: floatSpan(3, 0x22, 10, 25, 0.5)}, wantReply: true, wantLimits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &scriptReply{respond: func(protocol.Frame) (bool, *protocol.Frame, error) {
+				return true, tc.reply, tc.err
+			}}
+			limits, replied, err := QueryZoneSetpointLimits(context.Background(), bus, compoundOwner(nil), 0x17)
+			if err != tc.err || replied != tc.wantReply || (limits != nil) != tc.wantLimits {
+				t.Fatalf("limits = %+v, replied = %t, error = %v", limits, replied, err)
+			}
+			if tc.wantLimits {
+				assertQuantity(t, limits.Min, "28315", -2, "unit.kelvin")
+				assertQuantity(t, limits.Max, "29815", -2, "unit.kelvin")
+				assertQuantity(t, limits.Step, "5", -1, "unit.kelvin")
+				if limits.Origin != semdriver.LimitDeviceQuery || len(limits.Evidence) != 1 || limits.Evidence[0].Digest != digestOf(tc.reply.Data) {
+					t.Fatalf("limits lost reply evidence: %+v", limits)
+				}
+			}
+		})
+	}
+}
+
 func assertDeviceQuery(t *testing.T) {
 	t.Helper()
 	bus := &scriptReply{respond: limitMode{}.respond}

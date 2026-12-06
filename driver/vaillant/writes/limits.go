@@ -97,27 +97,27 @@ func (l *Limits) Populate(ctx context.Context) error {
 }
 
 // QueryZoneSetpointLimits describes the selected zone's manual setpoint.
-func QueryZoneSetpointLimits(ctx context.Context, transport Transport, live Owner, instance byte) (*semdriver.ValueLimits, error) {
+func QueryZoneSetpointLimits(ctx context.Context, transport Transport, live Owner, instance byte) (limits *semdriver.ValueLimits, replied bool, err error) {
 	const id = "thermal.operation.set_temperature"
 	row, ok := Operation(id)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	numbers, ok := parseSelector(row.Selector)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	response, err := transport.Send(ctx, describeFrame(live, numbers, instance, numbers.register))
 	if err != nil || response == nil {
-		return nil, err
+		return nil, false, err
 	}
 	codec, _ := codecOf(row)
 	staged := make(map[limitKey]semdriver.ValueLimits)
 	storeDescription(staged, id, instance, numbers.group, numbers.register, codec, response.Data)
 	if limits, ok := staged[limitKey{id, instance}]; ok {
-		return &limits, nil
+		return &limits, true, nil
 	}
-	return nil, nil
+	return nil, true, nil
 }
 
 // Published returns the queried limits for one operation and instance.

@@ -1,0 +1,86 @@
+{
+  "format": "ebusreg-row-replay-expected-differences/1",
+  "paired_differences": [],
+  "factory_boundary_gaps": [
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.short_tail",
+      "field": "native_outcome",
+      "old": "no_value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:318"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.short_tail",
+      "field": "native_reason",
+      "old": "accepted reply with a short value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.header_only_compact",
+      "field": "native_outcome",
+      "old": "no_value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:318"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.header_only_compact",
+      "field": "native_reason",
+      "old": "no usable value after three header-only replies",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.empty_reply",
+      "field": "native_outcome",
+      "old": "no_value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:318"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.empty_reply",
+      "field": "native_reason",
+      "old": "no usable value after three empty replies",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.nil_response",
+      "field": "native_outcome",
+      "old": "no_value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:318"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.nil_response",
+      "field": "native_reason",
+      "old": "no response on three attempts",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.send_error",
+      "field": "native_outcome",
+      "old": "no_value",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:318"
+    },
+    {
+      "row": "b509.boiler_b509_water_pressure",
+      "vector": "boiler_b509_water_pressure.send_error",
+      "field": "native_reason",
+      "old": "send failed on three attempts",
+      "factory": "unobservable",
+      "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    }
+  ]
+}

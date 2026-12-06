@@ -22,9 +22,10 @@ const (
 
 // Factory is the SemReg constructor of the eBUS driver.
 type Factory struct {
-	mu      sync.Mutex
-	planned map[semdriver.InstanceKey]owner.Config
-	open    openFunc
+	mu        sync.Mutex
+	planned   map[semdriver.InstanceKey]owner.Config
+	open      openFunc
+	hostSinks map[semdriver.InstanceKey]hostSinkRegistration
 }
 
 type openFunc func(context.Context, owner.Config) (owner.Substrate, error)
@@ -39,8 +40,9 @@ func NewFactory() *Factory {
 // NewFactoryWithTransport constructs an eBUS factory with the supplied transport connector.
 func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
-		planned: map[semdriver.InstanceKey]owner.Config{},
-		open:    open,
+		planned:   map[semdriver.InstanceKey]owner.Config{},
+		hostSinks: make(map[semdriver.InstanceKey]hostSinkRegistration),
+		open:      open,
 	}
 }
 
@@ -105,5 +107,5 @@ func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if !ok {
 		return nil, fmt.Errorf("instance %q was not planned by this factory", plan.Instance)
 	}
-	return &instance{key: plan.Instance, cfg: cfg, open: open}, nil
+	return &instance{key: plan.Instance, cfg: cfg, open: open, factory: f}, nil
 }

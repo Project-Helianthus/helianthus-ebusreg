@@ -21,16 +21,27 @@ func (provider *retainedSemanticState) System() *output.SystemStatus {
 }
 
 func (provider *retainedSemanticState) SetSystem(status *output.SystemStatus) {
+	provider.setSystemWithSource(status, semanticDataSourceLive)
+}
+
+func (provider *retainedSemanticState) SetSystemFromCache(status *output.SystemStatus) {
+	provider.setSystemWithSource(status, semanticDataSourceCache)
+}
+
+func (provider *retainedSemanticState) setSystemWithSource(status *output.SystemStatus, source semanticDataSource) {
 	if provider == nil {
 		return
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetSystemFromCache(status)
+		} else {
+			sink.SetSystem(status)
+		}
+	}
 	provider.system = cloneSystemStatus(status)
-}
-
-func (provider *retainedSemanticState) SetSystemFromCache(status *output.SystemStatus) {
-	provider.SetSystem(status)
 }
 
 func (provider *retainedSemanticState) Schedules() *output.ScheduleStatus {
@@ -48,6 +59,9 @@ func (provider *retainedSemanticState) SetSchedules(status *output.ScheduleStatu
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetSchedules(status)
+	}
 	provider.schedules = cloneScheduleStatus(status)
 }
 
@@ -66,6 +80,9 @@ func (provider *retainedSemanticState) SetAdapterHardwareInfo(info *output.Adapt
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetAdapterHardwareInfo(info)
+	}
 	provider.adapter = cloneAdapterHardwareInfo(info)
 }
 

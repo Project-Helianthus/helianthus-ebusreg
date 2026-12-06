@@ -13,9 +13,10 @@ import (
 var _ semdriver.Instance = (*instance)(nil)
 
 type instance struct {
-	key  semdriver.InstanceKey
-	cfg  owner.Config
-	open openFunc
+	key     semdriver.InstanceKey
+	cfg     owner.Config
+	open    openFunc
+	factory *Factory
 
 	mu          sync.Mutex
 	started     bool
@@ -70,6 +71,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i.stepped.enabled {
 		cfg.SteppedPassObserver = i.stepped.observer
 	}
+	cfg.HostSink = i.factory.startHostSink(i.key)
 	acquired := owner.NewAcquisition(cfg, substrate)
 	if hold {
 		acquired.HoldStartup()
@@ -114,6 +116,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	cancel := i.cancel
 	transport := i.substrate.Transport
 	acquired := i.acquired
+	acquired.StopHostSink()
 	i.cancel = nil
 	i.mu.Unlock()
 	if cancel != nil {

@@ -57,6 +57,7 @@ type phaseTransitionLog struct {
 // retainedSemanticState holds the published records of one owner.
 type retainedSemanticState struct {
 	mu                          sync.RWMutex
+	hostSink                    *hostSinkDelivery
 	zones                       []output.Zone
 	dhw                         *output.DhwStatus
 	circuits                    []output.CircuitStatus
@@ -144,6 +145,9 @@ func (provider *retainedSemanticState) SetNoSupportedHeatSourcePath(active bool)
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetNoSupportedHeatSourcePath(active)
+	}
 	if provider.startupReason == next {
 		return false
 	}
@@ -271,9 +275,11 @@ func (provider *retainedSemanticState) SetVaillantRegulatorCapability(capability
 	if provider == nil {
 		return
 	}
-	capability = output.NormalizeVaillantRegulatorCapability(capability)
 	provider.mu.Lock()
-	provider.vaillantRegulatorCapability = capability
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetVaillantRegulatorCapability(capability)
+	}
+	provider.vaillantRegulatorCapability = output.NormalizeVaillantRegulatorCapability(capability)
 	provider.mu.Unlock()
 }
 
@@ -299,48 +305,81 @@ func (provider *retainedSemanticState) Cylinders() []output.CylinderStatus {
 }
 
 func (provider *retainedSemanticState) SetFunctionModuleInterpretation(verdict output.FunctionModuleInterpretation) {
+	provider.setFunctionModuleInterpretationWithSource(verdict, semanticDataSourceLive)
+}
+
+func (provider *retainedSemanticState) SetFunctionModuleInterpretationFromCache(verdict output.FunctionModuleInterpretation) {
+	provider.setFunctionModuleInterpretationWithSource(verdict, semanticDataSourceCache)
+}
+
+func (provider *retainedSemanticState) setFunctionModuleInterpretationWithSource(verdict output.FunctionModuleInterpretation, source semanticDataSource) {
 	if provider == nil {
 		return
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetFunctionModuleInterpretationFromCache(verdict)
+		} else {
+			sink.SetFunctionModuleInterpretation(verdict)
+		}
 	}
 	if err := verdict.Validate(); err != nil {
 		return
 	}
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
 	provider.functionModuleMode = verdict.Mode
 	provider.functionModuleVerdict = verdict
 }
 
-func (provider *retainedSemanticState) SetFunctionModuleInterpretationFromCache(verdict output.FunctionModuleInterpretation) {
-	provider.SetFunctionModuleInterpretation(verdict)
-}
-
 func (provider *retainedSemanticState) SetSolar(status *output.SolarStatus) {
-	if provider == nil {
-		return
-	}
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
-	provider.solar = cloneSolarStatus(status)
+	provider.setSolarWithSource(status, semanticDataSourceLive)
 }
 
 func (provider *retainedSemanticState) SetSolarFromCache(status *output.SolarStatus) {
-	provider.SetSolar(status)
+	provider.setSolarWithSource(status, semanticDataSourceCache)
 }
 
-func (provider *retainedSemanticState) SetCylinders(cylinders []output.CylinderStatus) {
+func (provider *retainedSemanticState) setSolarWithSource(status *output.SolarStatus, source semanticDataSource) {
 	if provider == nil {
 		return
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetSolarFromCache(status)
+		} else {
+			sink.SetSolar(status)
+		}
+	}
+	provider.solar = cloneSolarStatus(status)
+}
+
+func (provider *retainedSemanticState) SetCylinders(cylinders []output.CylinderStatus) {
+	provider.setCylindersWithSource(cylinders, semanticDataSourceLive)
+}
+
+func (provider *retainedSemanticState) SetCylindersFromCache(cylinders []output.CylinderStatus) {
+	provider.setCylindersWithSource(cylinders, semanticDataSourceCache)
+}
+
+func (provider *retainedSemanticState) setCylindersWithSource(cylinders []output.CylinderStatus, source semanticDataSource) {
+	if provider == nil {
+		return
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetCylindersFromCache(cylinders)
+		} else {
+			sink.SetCylinders(cylinders)
+		}
+	}
 	if cylinders == nil {
 		provider.cylinders = nil
 		return
 	}
 	provider.cylinders = cloneCylinderStatuses(cylinders)
-}
-
-func (provider *retainedSemanticState) SetCylindersFromCache(cylinders []output.CylinderStatus) {
-	provider.SetCylinders(cylinders)
 }

@@ -24,6 +24,13 @@ func (provider *retainedSemanticState) setZonesWithSource(zones []output.Zone, s
 	published := receivedZones && (source == semanticDataSourceLive || len(zonesCopy) > 0)
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetZonesFromCache(zones)
+		} else {
+			sink.SetZones(zones)
+		}
+	}
 	provider.zones = zonesCopy
 	if published {
 		provider.zonePublished = true
@@ -52,6 +59,13 @@ func (provider *retainedSemanticState) setDHWWithSource(status *output.DhwStatus
 	}
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetDHWFromCache(status)
+		} else {
+			sink.SetDHW(status)
+		}
+	}
 	if status == nil {
 		provider.dhw = nil
 		provider.mu.Unlock()
@@ -90,6 +104,13 @@ func (provider *retainedSemanticState) setCircuitsWithSource(circuits []output.C
 
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetCircuitsFromCache(circuits)
+		} else {
+			sink.SetCircuits(circuits)
+		}
+	}
 	if output.CircuitsEqual(provider.circuits, circuitsCopy) && (!published || provider.circuitPublished) {
 		if source == semanticDataSourceLive && published {
 			provider.circuitLiveSeen = true
@@ -132,6 +153,13 @@ func (provider *retainedSemanticState) setRadioDevicesWithSource(devices []outpu
 
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetRadioDevicesFromCache(devices)
+		} else {
+			sink.SetRadioDevices(devices)
+		}
+	}
 	samePublishedShape := (provider.radio == nil) == (devicesCopy == nil)
 	if samePublishedShape && output.RadioDevicesEqual(provider.radio, devicesCopy) {
 		if source == semanticDataSourceLive && len(devicesCopy) > 0 {
@@ -184,6 +212,13 @@ func (provider *retainedSemanticState) setBoilerStatusWithSource(status *output.
 	}
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		if source == semanticDataSourceCache {
+			sink.SetBoilerStatusFromCache(status)
+		} else {
+			sink.SetBoilerStatus(status)
+		}
+	}
 	if status == nil {
 		provider.boiler = nil
 		provider.mu.Unlock()

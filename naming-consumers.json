@@ -4,6 +4,8 @@
   "repositories": {
     "ebusreg": {
       "source_files": [
+        "driver/ebus_host_sink.go",
+        "driver/vaillant/owner/host_sink.go",
         "driver/ebus_factory_index.go",
         "driver/ebus_factory_registry.go",
         "driver/ebus_instance.go",
@@ -18,6 +20,8 @@
       ],
       "missing_files": [],
       "textual_hit_files": [
+        "driver/ebus_host_sink.go",
+        "driver/vaillant/owner/host_sink.go",
         "driver/ebus_factory_index.go",
         "driver/ebus_factory_registry.go",
         "driver/vaillant/owner/retained_view.go",

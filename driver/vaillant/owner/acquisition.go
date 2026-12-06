@@ -64,13 +64,20 @@ type AcquisitionView struct {
 // NewAcquisition returns an owner for cfg and substrate, tied to its own history session.
 func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	state := newRetainedSemanticState()
+	if cfg.HostSink != nil {
+		state.hostSink = &hostSinkDelivery{sink: cfg.HostSink}
+	}
 	store := output.NewSemanticCacheStore(cfg.SemanticCachePath, nil)
 	hydration, loaded := preloadSemanticCache(state, store)
 	hub := newPublicationHub()
 	if cfg.SteppedPassObserver != nil {
 		hub.observe = cfg.SteppedPassObserver.ObservePublication
 	}
-	poller := newVaillantSemanticPoller(cfg, substrate, state, hub, acquisitionCachePersister(store, cfg.SteppedPassObserver))
+	var events publicationEvents = hub
+	if state.hostSink != nil {
+		events = hostPublicationEvents{hub: hub, delivery: state.hostSink}
+	}
+	poller := newVaillantSemanticPoller(cfg, substrate, state, events, acquisitionCachePersister(store, cfg.SteppedPassObserver))
 	if loaded {
 		poller.HydrateFromCache(hydration)
 	}

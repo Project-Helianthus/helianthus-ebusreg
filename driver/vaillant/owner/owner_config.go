@@ -56,6 +56,7 @@ type Config struct {
 	SemanticRegulatorAbsenceGrace         time.Duration
 	SemanticCachePath                     string
 	SteppedPassObserver                   steppedPassObserver
+	HostSink                              HostSink
 }
 
 // Substrate is the substrate type of the Vaillant owner.

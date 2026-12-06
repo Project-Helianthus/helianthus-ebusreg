@@ -13,6 +13,9 @@ func (provider *retainedSemanticState) SetEnergyClock(clock func() time.Time) {
 		return
 	}
 	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetEnergyClock(clock)
+	}
 	provider.energyClock = clock
 	provider.mu.Unlock()
 }
@@ -117,16 +120,21 @@ func (provider *retainedSemanticState) currentEnergyPassiveState() string {
 // ApplyEnergyFromRegister updates semantic energy snapshots from register reads.
 // Returns true when the merge store accepted the value.
 func (provider *retainedSemanticState) ApplyEnergyFromRegister(key energyMergeKey, kwh float64) bool {
-	if provider == nil || provider.energyMerge == nil {
-		return false
-	}
-	return provider.applyEnergyPoint(key, kwh, energySourceRegister, provider.energyNow())
+	return provider.applyEnergyFromRegister(key, kwh, nil)
 }
-func (provider *retainedSemanticState) applyEnergyPoint(key energyMergeKey, kwh float64, source energyDataSource, now time.Time) bool {
+
+func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKey, kwh float64, forward func(HostSink)) bool {
 	if provider == nil || provider.energyMerge == nil {
 		return false
 	}
-	if !provider.energyMerge.Apply(key, kwh, source, now) {
+	now := provider.energyNow()
+	provider.mu.Lock()
+	if sink := provider.hostSink.active(); sink != nil && forward != nil {
+		forward(sink)
+	}
+	accepted := provider.energyMerge.Apply(key, kwh, energySourceRegister, now)
+	provider.mu.Unlock()
+	if !accepted {
 		return false
 	}
 

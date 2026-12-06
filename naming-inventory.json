@@ -427,9 +427,13 @@
     "driver/ebus_factory_registry.go",
     "driver/ebus_factory_registry_test.go",
     "driver/ebus_factory_test.go",
+    "driver/ebus_host_sink.go",
+    "driver/ebus_host_sink_test.go",
     "driver/ebus_instance.go",
     "driver/vaillant/output/descriptors.go",
     "driver/vaillant/output/view_registration.go",
+    "driver/vaillant/owner/host_sink.go",
+    "driver/vaillant/owner/host_sink_test.go",
     "driver/vaillant/owner/retained_view.go",
     "driver/vaillant/writes/testdata/pre_port_writes.json",
     "ebusreg.go",
@@ -6877,6 +6881,70 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_factory_index.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_host_sink.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "AttachHostSink"
+      },
+      "current_name": "AttachHostSink",
+      "target": "AttachHostSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_host_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_host_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/host_sink.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "HostSink"
+      },
+      "current_name": "HostSink",
+      "target": "HostSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/host_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_host_sink.go",
+        "driver/vaillant/owner/owner_config.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/host_sink.go",
+      "identity": {
+        "lexical_location": 66,
+        "declaration": "StopHostSink"
+      },
+      "current_name": "StopHostSink",
+      "target": "StopHostSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/host_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go"
       ]
     },
     {

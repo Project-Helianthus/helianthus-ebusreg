@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let a host attach a sink before an eBUS instance starts. The sink receives
+  retained-state calls from cache preload onward and publication hub calls
+  during normal and stepped polling. Closes #636.
+
 - Add Vaillant controller and heat-source native register rows and refresh
   documented selectors in the owner's idle polling slots. Retain the
   selector, receive time, raw reply, decoded native and SI values where

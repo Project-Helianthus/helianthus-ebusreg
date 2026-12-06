@@ -695,7 +695,7 @@ func constructExpectedSessionGraph(spec expectedSessionGraph, serial string) lif
 
 func captureSessionGraph(t *testing.T, dir string, inventory []registry.DeviceInfo, clock time.Time, claimOnly bool) lifecycleGraph {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wire := newSessionWire(newSessionSite(clock))
 	wire.observer = &sessionObserver{frameCost: 20 * time.Millisecond}

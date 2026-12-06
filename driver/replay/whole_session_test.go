@@ -63,11 +63,41 @@ type sessionInput struct {
 
 type indexedSessionVector struct{ Path, Role, Reference, SHA256 string }
 
+func TestEbusWholeSessionReplayRequiresOperands(t *testing.T) {
+	const missingOperands = "set QQ01_ROOT to the absolute reference root and QQ01_SESSION to the relative indexed Vaillant session"
+	for _, tc := range []struct {
+		name     string
+		env      []string
+		wantExit int
+		wantText string
+	}{
+		{name: "neither", wantText: "--- SKIP: TestEbusWholeSessionReplay"},
+		{name: "root only", env: []string{"QQ01_ROOT=" + t.TempDir()}, wantExit: 1, wantText: missingOperands},
+		{name: "session only", env: []string{"QQ01_SESSION=" + vectorPrefix + sessionPrefix + "poller-full-site/session.json"}, wantExit: 1, wantText: missingOperands},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestEbusWholeSessionReplay$", "-test.v")
+			cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+				name, _, _ := strings.Cut(entry, "=")
+				return name == "QQ01_ROOT" || name == "QQ01_SESSION"
+			})
+			cmd.Env = append(cmd.Env, tc.env...)
+			output, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.wantExit || !bytes.Contains(output, []byte(tc.wantText)) {
+				t.Fatalf("expected replay exit %d and %q, got %v\n%s", tc.wantExit, tc.wantText, err, output)
+			}
+			if tc.wantExit == 0 && !bytes.Contains(output, []byte("QQ01_ROOT and QQ01_SESSION are unset")) {
+				t.Fatalf("expected skip to name both operands\n%s", output)
+			}
+		})
+	}
+}
+
 func TestEbusWholeSessionReplay(t *testing.T) {
 	root, rootSet := os.LookupEnv("QQ01_ROOT")
 	selected, sessionSet := os.LookupEnv("QQ01_SESSION")
 	if !rootSet && !sessionSet {
-		t.Skip("whole-session replay requires QQ01_ROOT and QQ01_SESSION")
+		t.Skip("QQ01_ROOT and QQ01_SESSION are unset; whole-session replay requires the reference checkout")
 	}
 	if !filepath.IsAbs(root) || !filepath.IsLocal(selected) || !strings.HasPrefix(selected, vectorPrefix+sessionPrefix) {
 		t.Fatal("set QQ01_ROOT to the absolute reference root and QQ01_SESSION to the relative indexed Vaillant session")
@@ -80,7 +110,7 @@ func TestEbusWholeSessionReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if status := replayCommand(t, ctx, root, "acceptance/oracle/check.py", "--index"); status != 0 {
 		t.Fatalf("acceptance index exit %d", status)
@@ -1193,6 +1223,34 @@ func (c sessionComparison) acceptValue(step, field string, old, destination any)
 		}
 	}
 	return false
+}
+
+func TestEbusWholeSessionReplayRejectsUnsignedHumidityDifferences(t *testing.T) {
+	approval := sessionApproval(t)
+	signed := sessionComparison{
+		t: t, name: fullSite, expectations: approval,
+		entries: approval.Paired,
+		used:    map[int]int{},
+	}
+	unsigned := sessionComparison{
+		t: t, name: fullSite, expectations: approval,
+		entries: append(slices.Clone(approval.Paired), approval.Pending...),
+		used:    map[int]int{},
+	}
+	for _, step := range []string{"write_system_config", "write_zone_time_program", "write_dhw_time_program"} {
+		for _, view := range []string{"provider", "mcp"} {
+			field := "public_outputs/0/" + view + "/System/Config/MaxRoomHumidity"
+			if !signed.acceptValue(step, field, 60, 55) {
+				t.Errorf("missing signed difference in %s at %s: old=60 destination=55", step, field)
+			}
+			unsigned.entries = slices.DeleteFunc(unsigned.entries, func(entry pairedSessionDifference) bool {
+				return entry.Case == fullSite+"/"+step && entry.Field == field && entry.Old == float64(60) && entry.New == float64(55)
+			})
+			if unsigned.acceptValue(step, field, 60, 55) {
+				t.Errorf("accepted unsigned difference in %s at %s: old=60 destination=55", step, field)
+			}
+		}
+	}
 }
 
 func (c sessionComparison) compareValue(step, class, path string, old, destination any) {

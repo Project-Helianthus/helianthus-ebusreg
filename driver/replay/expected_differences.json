@@ -24,7 +24,8 @@
       "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "ebusreg.operation.room_humidity_limit_maximum",
@@ -32,7 +33,8 @@
       "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "ebusreg.operation.room_humidity_limit_maximum",
@@ -40,7 +42,8 @@
       "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "ebusreg.operation.room_humidity_limit_maximum",
@@ -48,7 +51,8 @@
       "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "ebusreg.operation.room_humidity_limit_maximum",
@@ -56,7 +60,8 @@
       "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "ebusreg.operation.room_humidity_limit_maximum",
@@ -64,7 +69,8 @@
       "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
       "old": 60,
       "new": 55,
-      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+      "matches": 1,
+      "basis": "Scope note, 2026-12-06. The regulator confirms the write of 55, which the destination publishes immediately. After a write, the earlier gateway updates its published snapshot only for maintenance date, installer name, installer phone number and installer access code, so the humidity limit stays at 60 until the register is read again."
     },
     {
       "row": "thermal.operation.set_temperature",
@@ -399,7 +405,7 @@
       },
       "new": "absent",
       "read_pause_ms": 25,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending. The successful address-resolution read pauses for 25 ms in cmd/gateway/semantic_vaillant_b509_access.go (readB509ValueWithMaxAge)."
+      "basis": "Scope note, 2026-12-06. The comparison charges the 25 ms pause after the successful address-resolution read inside this pending write entry. The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The write remains open with the owner."
     },
     {
       "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
@@ -417,7 +423,7 @@
       },
       "new": "absent",
       "read_pause_ms": 25,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending. The successful live read pauses for 25 ms in cmd/gateway/semantic_vaillant_b509_access.go (readB509ValueWithMaxAge)."
+      "basis": "Scope note, 2026-12-06. The comparison charges the 25 ms pause after the successful live read inside this pending write entry. The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The write remains open with the owner."
     },
     {
       "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",

@@ -615,3 +615,20 @@ func (w *steppedPassWire) reply() {
 		}
 	}
 }
+
+func TestFactorySteppedPublicViewsRequireRunningAcquisition(t *testing.T) {
+	built, session, _ := constructSteppedPassFixture(t)
+	stepped := built.(*instance)
+	if _, _, err := stepped.SteppedPublicViews(); err == nil {
+		t.Fatal("read stepped views before Start")
+	}
+	if err := stepped.DrainSteppedTasks(context.Background()); err == nil {
+		t.Fatal("drained stepped tasks before Start")
+	}
+	stepped.HoldPolling()
+	startSteppedPassFixture(t, built, session)
+	provider, mcp, err := stepped.SteppedPublicViews()
+	if err != nil || len(provider) == 0 || len(mcp) == 0 {
+		t.Fatalf("running stepped views: provider=%d MCP=%d err=%v", len(provider), len(mcp), err)
+	}
+}

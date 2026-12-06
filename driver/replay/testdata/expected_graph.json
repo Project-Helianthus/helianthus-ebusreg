@@ -1,0 +1,25 @@
+{
+  "nodes": [
+    {"name":"controller", "role":"controller", "kind":"resource.equipment"},
+    {"name":"system", "role":"system", "kind":"resource.thermal_system", "slot":"02/00/00"},
+    {"name":"generator", "role":"generator", "kind":"resource.heat_generator", "slot":"06/01/00"},
+    {"name":"heating-zone-0", "role":"zone", "kind":"resource.zone", "slot":"02/03/00"},
+    {"name":"heating-zone-1", "role":"zone", "kind":"resource.zone", "slot":"02/03/01"},
+    {"name":"zone-valve-0", "role":"valve", "kind":"resource.terminal_unit", "slot":"02/03/00/valve"},
+    {"name":"zone-valve-1", "role":"valve", "kind":"resource.terminal_unit", "slot":"02/03/01/valve"},
+    {"name":"circuit-0", "role":"circuit", "kind":"resource.thermal_circuit", "slot":"02/02/00"},
+    {"name":"circuit-1", "role":"circuit", "kind":"resource.thermal_circuit", "slot":"02/02/01"},
+    {"name":"store-0", "role":"store", "kind":"resource.thermal_store", "slot":"02/05/00"},
+    {"name":"store-1", "role":"store", "kind":"resource.thermal_store", "slot":"02/05/01"},
+    {"name":"hot-water", "role":"hot-water", "kind":"resource.domestic_hot_water", "slot":"02/01/00"}
+  ],
+  "system_members": [
+    "generator", "heating-zone-0", "heating-zone-1", "zone-valve-0", "zone-valve-1",
+    "circuit-0", "circuit-1", "store-0", "store-1", "hot-water"
+  ],
+  "fluid_supply": [["circuit-0","heating-zone-0"], ["circuit-1","heating-zone-1"]],
+  "candidate_source_links": [
+    "controller", "system", "zone-valve-0", "zone-valve-1", "circuit-0", "circuit-1"
+  ],
+  "qualified_source_links": ["heating-zone-0", "heating-zone-1", "hot-water"]
+}

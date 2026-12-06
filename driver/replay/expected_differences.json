@@ -1,6 +1,305 @@
 {
   "format": "ebusreg-row-replay-expected-differences/1",
-  "paired_differences": [],
+  "paired_differences": [
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "020000000e00",
+        "primary": 181,
+        "reply_hex": "0100000e003c00",
+        "secondary": 36,
+        "source": 240,
+        "step": "write_system_config",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "The write-witness gate stays until the closing review of the gates, and #625 renews an expired witness by one read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_zone_time_program",
+      "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_zone_time_program",
+      "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_dhw_time_program",
+      "field": "public_outputs/0/provider/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "ebusreg.operation.room_humidity_limit_maximum",
+      "case": "vaillant-poller-full-site/write_dhw_time_program",
+      "field": "public_outputs/0/mcp/System/Config/MaxRoomHumidity",
+      "old": 60,
+      "new": 55,
+      "basis": "After #625 the driver publishes the confirmed room humidity ceiling immediately. The earlier snapshot retains the pre-write value until the next register read."
+    },
+    {
+      "row": "thermal.operation.set_temperature",
+      "case": "vaillant-poller-full-site/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0103002200",
+        "primary": 181,
+        "reply_hex": "032200000020410000c8410000003f",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#601 queries numeric limits at first population, and ebusreg#610 uses that query for the zone setpoint."
+    },
+    {
+      "row": "thermal.operation.set_temperature",
+      "case": "vaillant-poller-full-site/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0103012200",
+        "primary": 181,
+        "reply_hex": "032200000020410000c8410000003f",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#601 queries numeric limits at first population, and ebusreg#610 uses that query for the zone setpoint."
+    },
+    {
+      "row": "thermal.operation.set_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0103002200",
+        "primary": 181,
+        "reply_hex": "032200000020410000c8410000003f",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#601 queries numeric limits at first population, and ebusreg#610 uses that query for the zone setpoint."
+    },
+    {
+      "row": "thermal.operation.set_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0103012200",
+        "primary": 181,
+        "reply_hex": "032200000020410000c8410000003f",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#601 queries numeric limits at first population, and ebusreg#610 uses that query for the zone setpoint."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "publications/0/cache_saves/*/Boiler/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 26,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "publications/0/hub/Boiler/*/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 3,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "public_outputs/0/provider/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 18,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "public_outputs/0/mcp/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 18,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "public_outputs/0/provider/SemanticRegistryState/Snapshot/Leaves/~1boiler~1State~1FlowTemperatureC",
+      "old": "absent",
+      "new": {
+        "Path": "/boiler/State/FlowTemperatureC",
+        "PromotionState": "PROMOTED",
+        "Source": "ebus"
+      },
+      "matches": 18,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/*",
+      "field": "public_outputs/0/mcp/M8SemanticRegistryState/State/Leaves/~1boiler~1State~1FlowTemperatureC",
+      "old": "absent",
+      "new": {
+        "Path": "/boiler/State/FlowTemperatureC",
+        "PromotionState": "PROMOTED",
+        "Source": "ebus"
+      },
+      "matches": 18,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "publications/0/cache_saves/*/Boiler/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 40,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "publications/0/hub/Boiler/*/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 4,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/startup_discovery",
+      "field": "publications/0/cache_saves/*/Boiler/State/FlowTemperatureC",
+      "old": null,
+      "new": 36,
+      "matches": 6,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "public_outputs/0/provider/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 28,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/cache_hydrated",
+      "field": "public_outputs/0/provider/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 36,
+      "matches": 1,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "public_outputs/0/mcp/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "matches": 28,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/cache_hydrated",
+      "field": "public_outputs/0/mcp/BoilerStatus/State/FlowTemperatureC",
+      "old": null,
+      "new": 36,
+      "matches": 1,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "public_outputs/0/provider/SemanticRegistryState/Snapshot/Leaves/~1boiler~1State~1FlowTemperatureC",
+      "old": "absent",
+      "new": {
+        "Path": "/boiler/State/FlowTemperatureC",
+        "PromotionState": "PROMOTED",
+        "Source": "ebus"
+      },
+      "matches": 29,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/*",
+      "field": "public_outputs/0/mcp/M8SemanticRegistryState/State/Leaves/~1boiler~1State~1FlowTemperatureC",
+      "old": "absent",
+      "new": {
+        "Path": "/boiler/State/FlowTemperatureC",
+        "PromotionState": "PROMOTED",
+        "Source": "ebus"
+      },
+      "matches": 29,
+      "basis": "ebusreg#599 keeps the boiler's own reading, retains it across a failed reply, and restores it from the semantic cache."
+    }
+  ],
+  "absent_when_empty": {
+    "members": [
+      "Enumerations",
+      "RegisterDirections",
+      "CatalogueDirections",
+      "ResidualFields",
+      "CandidateFields",
+      "Selectors",
+      "Operations",
+      "Catalogue",
+      "Ventilation"
+    ],
+    "basis": "The earlier records lack these members. Catalogue and Ventilation are additions to the system record. An empty value has no corresponding output."
+  },
   "factory_boundary_gaps": [
     {
       "row": "b509.boiler_b509_water_pressure",
@@ -81,6 +380,410 @@
       "old": "send failed on three attempts",
       "factory": "unobservable",
       "production": "driver/vaillant/owner/semantic_vaillant_b509_access.go:395"
+    }
+  ],
+  "pending_owner_decision": [
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "acquisitions",
+      "old": {
+        "data_hex": "0d0e04",
+        "primary": 181,
+        "reply_hex": "0d0e046004",
+        "secondary": 9,
+        "source": 240,
+        "step": "write_boiler_config",
+        "target": 8,
+        "via": "poller-send"
+      },
+      "new": "absent",
+      "read_pause_ms": 25,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending. The successful address-resolution read pauses for 25 ms in cmd/gateway/semantic_vaillant_b509_access.go (readB509ValueWithMaxAge)."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "acquisitions",
+      "old": {
+        "data_hex": "0d0e04",
+        "primary": 181,
+        "reply_hex": "0d0e04b004",
+        "secondary": 9,
+        "source": 240,
+        "step": "write_boiler_config",
+        "target": 8,
+        "via": "poller-send"
+      },
+      "new": "absent",
+      "read_pause_ms": 25,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending. The successful live read pauses for 25 ms in cmd/gateway/semantic_vaillant_b509_access.go (readB509ValueWithMaxAge)."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "sends",
+      "old": {
+        "data_hex": "0e0e046004",
+        "primary": 181,
+        "reply_hex": "01",
+        "secondary": 9,
+        "source": 240,
+        "step": "write_boiler_config",
+        "target": 8,
+        "via": "poller-send"
+      },
+      "new": "absent",
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/<session>",
+      "field": "execution_status",
+      "old": {
+        "status": 0,
+        "error": ""
+      },
+      "new": {
+        "status": 1,
+        "error": "write_boiler_config: factory method absent: maximum_heating_flow_temperature_setpoint"
+      },
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "outcomes/0/writer_result",
+      "old": {
+        "Error": "",
+        "Success": true
+      },
+      "new": {
+        "Error": "factory method absent: maximum_heating_flow_temperature_setpoint",
+        "Success": false
+      },
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "publications/0/cache_saves",
+      "old": [
+        {
+          "Boiler": {
+            "Config": {
+              "DhwOperatingMode": "ON",
+              "FlowsetHcMaxC": 70,
+              "FlowsetHwcMaxC": 56,
+              "HoursTillService": 0,
+              "InstallerMenuCode": 0,
+              "PartloadHcKW": 0,
+              "PartloadHwcKW": 0,
+              "PhoneNumber": null
+            },
+            "Diagnostics": {
+              "CentralHeatingHours": 0,
+              "CentralHeatingStarts": 0,
+              "DeactivationsIFC": 0,
+              "DeactivationsTemplimiter": 0,
+              "DhwHours": 0,
+              "DhwStarts": 0,
+              "DhwStatusRaw": null,
+              "FanHours": 0,
+              "HeatingStatusRaw": null,
+              "PumpHours": 0
+            },
+            "State": {
+              "CentralHeatingPumpActive": true,
+              "CirculationPumpActive": true,
+              "DhwDemandActive": true,
+              "DhwTargetTemperatureC": 50,
+              "DhwTempDesiredC": 50,
+              "DhwTemperatureC": 48.5,
+              "DhwWaterFlowLpm": 0,
+              "DiverterValvePositionPct": 0,
+              "ExternalPumpActive": true,
+              "FanSpeedRpm": 0,
+              "FlameActive": true,
+              "FlowTempDesiredC": 0,
+              "FlowTemperatureC": null,
+              "GasValveActive": true,
+              "HeatingSwitchActive": true,
+              "IonisationVoltageUa": 0,
+              "ModulationPct": 0,
+              "PrimaryCircuitFlowLpm": 0,
+              "ReturnTemperatureC": null,
+              "StateNumber": 0,
+              "StorageLoadPumpPct": 0,
+              "TargetFanSpeedRpm": 0,
+              "WaterPressureBar": 1.5
+            }
+          },
+          "DHW": {
+            "Config": {
+              "HolidayEndDate": "2026-02-17",
+              "HolidayStartDate": "2026-02-10",
+              "OperatingMode": "auto",
+              "OperationModeChangeable": null,
+              "Preset": "schedule",
+              "TargetTempC": 50
+            },
+            "State": {
+              "CurrentTempC": 48.5,
+              "HeatingDemandPct": null,
+              "OverrunActive": null,
+              "SpecialFunction": "0"
+            }
+          },
+          "PersistedAt": "0001-01-01T00:00:00Z",
+          "Zones": [
+            {
+              "Config": {
+                "AllowedModes": [
+                  "off",
+                  "auto",
+                  "heat"
+                ],
+                "AssociatedCircuit": 0,
+                "CircuitType": "underfloor",
+                "HolidayEndDate": "2026-02-17",
+                "HolidayEndTime": "18:00",
+                "HolidaySetpointC": 12,
+                "HolidayStartDate": "2026-02-10",
+                "HolidayStartTime": "08:00",
+                "OperatingMode": "auto",
+                "OperationModeChangeable": null,
+                "Preset": "schedule",
+                "QuickVeto": false,
+                "QuickVetoDurationH": 3,
+                "QuickVetoExpiry": "",
+                "QuickVetoSetpointC": 22,
+                "RoomTemperatureZoneMapping": 1,
+                "SourceLabel": null,
+                "TargetTempC": 21
+              },
+              "ID": "zone-1",
+              "Name": "Zone 1",
+              "State": {
+                "CurrentHumidityPct": 45,
+                "CurrentTempC": 20.5,
+                "HeatingDemandPct": null,
+                "HvacAction": "heating",
+                "SpecialFunction": "0",
+                "ValvePositionPct": 0.0015259021896696422
+              }
+            },
+            {
+              "Config": {
+                "AllowedModes": [
+                  "off",
+                  "auto",
+                  "cool"
+                ],
+                "AssociatedCircuit": 1,
+                "CircuitType": "mixed",
+                "HolidayEndDate": "2026-02-17",
+                "HolidayEndTime": "18:00",
+                "HolidaySetpointC": 12,
+                "HolidayStartDate": "2026-02-10",
+                "HolidayStartTime": "08:00",
+                "OperatingMode": "auto",
+                "OperationModeChangeable": null,
+                "Preset": "schedule",
+                "QuickVeto": false,
+                "QuickVetoDurationH": 3,
+                "QuickVetoExpiry": "",
+                "QuickVetoSetpointC": 22,
+                "RoomTemperatureZoneMapping": 0,
+                "SourceLabel": null,
+                "TargetTempC": 22
+              },
+              "ID": "zone-2",
+              "Name": "Zone 2",
+              "State": {
+                "CurrentHumidityPct": 46,
+                "CurrentTempC": 21.5,
+                "HeatingDemandPct": null,
+                "HvacAction": "",
+                "SpecialFunction": "0",
+                "ValvePositionPct": 0.0030518043793392844
+              }
+            }
+          ]
+        }
+      ],
+      "new": [],
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "publications/0/hub/Boiler",
+      "old": [
+        {
+          "Config": {
+            "DhwOperatingMode": "ON",
+            "FlowsetHcMaxC": 70,
+            "FlowsetHwcMaxC": 56,
+            "HoursTillService": 0,
+            "InstallerMenuCode": 0,
+            "PartloadHcKW": 0,
+            "PartloadHwcKW": 0,
+            "PhoneNumber": null
+          },
+          "Diagnostics": {
+            "CentralHeatingHours": 0,
+            "CentralHeatingStarts": 0,
+            "DeactivationsIFC": 0,
+            "DeactivationsTemplimiter": 0,
+            "DhwHours": 0,
+            "DhwStarts": 0,
+            "DhwStatusRaw": null,
+            "FanHours": 0,
+            "HeatingStatusRaw": null,
+            "PumpHours": 0
+          },
+          "State": {
+            "CentralHeatingPumpActive": true,
+            "CirculationPumpActive": true,
+            "DhwDemandActive": true,
+            "DhwTargetTemperatureC": 50,
+            "DhwTempDesiredC": 50,
+            "DhwTemperatureC": 48.5,
+            "DhwWaterFlowLpm": 0,
+            "DiverterValvePositionPct": 0,
+            "ExternalPumpActive": true,
+            "FanSpeedRpm": 0,
+            "FlameActive": true,
+            "FlowTempDesiredC": 0,
+            "FlowTemperatureC": null,
+            "GasValveActive": true,
+            "HeatingSwitchActive": true,
+            "IonisationVoltageUa": 0,
+            "ModulationPct": 0,
+            "PrimaryCircuitFlowLpm": 0,
+            "ReturnTemperatureC": null,
+            "StateNumber": 0,
+            "StorageLoadPumpPct": 0,
+            "TargetFanSpeedRpm": 0,
+            "WaterPressureBar": 1.5
+          }
+        }
+      ],
+      "new": [],
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
+      "old": 21,
+      "new": 20,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
+      "old": 21,
+      "new": 20,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_zone_time_program",
+      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_zone_time_program",
+      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_zone_time_program",
+      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
+      "old": 21,
+      "new": 20,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_dhw_time_program",
+      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_dhw_time_program",
+      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_dhw_time_program",
+      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
+      "old": 21,
+      "new": 20,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "publications/0/cache_saves/0/Boiler/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
+    },
+    {
+      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
+      "case": "vaillant-poller-full-site/write_system_config",
+      "field": "publications/0/cache_saves/1/Boiler/Config/FlowsetHcMaxC",
+      "old": 70,
+      "new": 75,
+      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
     }
   ]
 }

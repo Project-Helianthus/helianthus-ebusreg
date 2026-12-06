@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -168,6 +169,97 @@ func TestFactoryStartWithoutSteppedControlsPolls(t *testing.T) {
 	case <-wire.requested:
 	case <-time.After(5 * time.Second):
 		t.Fatal("default Start never sent a polling request")
+	}
+}
+
+func TestStopCancelsFencedRefreshStep(t *testing.T) {
+	built, session, wire := constructSteppedPassFixture(t)
+	steps := built.(*instance)
+	steps.HoldPolling()
+	startSteppedPassFixture(t, built, session)
+	built.FenceWithdrawal()
+
+	caller, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &refreshWaitContext{Context: caller, waiting: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- steps.RunRefreshStep(ctx, "discovery") }()
+	select {
+	case <-ctx.waiting:
+	case err := <-done:
+		t.Fatalf("fenced refresh returned before waiting: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("fenced refresh did not start waiting")
+	}
+	if report := built.Stop(context.Background()); !report.Confirmed || report.Err != nil {
+		t.Fatalf("stop: %+v", report)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("fenced refresh returned %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fenced refresh was still waiting after Stop")
+	}
+	if got := wire.drainRequests(); len(got) != 0 {
+		t.Fatalf("fenced refresh sent requests: %v", got)
+	}
+}
+
+type refreshWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *refreshWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestStopCancelsPausedRefreshStep(t *testing.T) {
+	built, session, _ := constructSteppedPassFixture(t)
+	steps := built.(*instance)
+	steps.HoldPolling()
+	var pauseArmed atomic.Bool
+	var firstPause sync.Once
+	waiting := make(chan context.Context, 1)
+	steps.SetPollTiming(nil, func(ctx context.Context, _ time.Duration) bool {
+		if !pauseArmed.Load() {
+			return true
+		}
+		firstPause.Do(func() { waiting <- ctx })
+		<-ctx.Done()
+		return false
+	})
+	startSteppedPassFixture(t, built, session)
+	caller, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := steps.RunRefreshStep(caller, "discovery"); err != nil {
+		t.Fatal(err)
+	}
+	pauseArmed.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- steps.RunRefreshStep(caller, "boiler_fast") }()
+	var pauseCtx context.Context
+	select {
+	case pauseCtx = <-waiting:
+	case err := <-done:
+		t.Fatalf("fast boiler refresh returned before pausing: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast boiler refresh did not reach the pause")
+	}
+	if report := built.Stop(context.Background()); !report.Confirmed || report.Err != nil {
+		t.Fatalf("stop: %+v", report)
+	}
+	select {
+	case <-done:
+		if !errors.Is(pauseCtx.Err(), context.Canceled) {
+			t.Fatalf("pause context after Stop: %v, want context.Canceled", pauseCtx.Err())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast boiler refresh was still paused after Stop")
 	}
 }
 

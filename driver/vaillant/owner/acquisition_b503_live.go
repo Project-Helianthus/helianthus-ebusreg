@@ -41,12 +41,21 @@ const (
 
 // LiveMonitor enables, reads, or disables the fixed B503 monitor operation.
 func (a *Acquisition) LiveMonitor(ctx context.Context, action, issuerToken string, target byte) (B503LiveMonitor, *B503ReadError) {
+	switch action {
+	case "enable", "read", "disable":
+	default:
+		return B503LiveMonitor{}, b503ReadError("INVALID_ARGUMENT", fmt.Errorf("action must be one of enable|read|disable, got %q", action))
+	}
 	if a == nil || a.manager == nil {
 		return B503LiveMonitor{}, b503ReadError("NOT_SUPPORTED", nil)
 	}
 	switch action {
 	case "enable":
 		key, err := a.manager.EnableOperation(ctx, target, a.dispatchLiveMonitor)
+		// A successful enable retains a cleanup obligation while the session is active.
+		if errors.Is(err, b503session.ErrCleanupPending) && a.manager.State() == b503session.Active {
+			err = b503session.ErrSessionBusy
+		}
 		if err != nil {
 			return B503LiveMonitor{}, b503OperationError(err)
 		}
@@ -57,7 +66,7 @@ func (a *Acquisition) LiveMonitor(ctx context.Context, action, issuerToken strin
 			return B503LiveMonitor{}, b503OperationError(err)
 		}
 		return B503LiveMonitor{RawHex: hex.EncodeToString(response)}, nil
-	case "disable":
+	default: // "disable"
 		if issuerToken == "" {
 			return B503LiveMonitor{}, b503ReadError("INVALID_ARGUMENT", errors.New("issuer_token must be non-empty"))
 		}
@@ -66,8 +75,6 @@ func (a *Acquisition) LiveMonitor(ctx context.Context, action, issuerToken strin
 			return B503LiveMonitor{}, b503OperationError(err)
 		}
 		return B503LiveMonitor{Disabled: true}, nil
-	default:
-		return B503LiveMonitor{}, b503ReadError("INVALID_ARGUMENT", fmt.Errorf("action must be one of enable|read|disable, got %q", action))
 	}
 }
 

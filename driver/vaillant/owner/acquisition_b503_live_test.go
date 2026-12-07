@@ -10,6 +10,17 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 )
 
+func TestLiveMonitorRejectsInvalidActionWithoutSessionManager(t *testing.T) {
+	acquired := &Acquisition{}
+	ctx := context.Background()
+	if _, err := acquired.LiveMonitor(ctx, "0003", "", 0x15); err == nil || err.Code != "INVALID_ARGUMENT" {
+		t.Errorf("invalid action without a manager = %v, want INVALID_ARGUMENT", err)
+	}
+	if _, err := acquired.LiveMonitor(ctx, "read", "", 0x15); err == nil || err.Code != "NOT_SUPPORTED" {
+		t.Errorf("read without a manager = %v, want NOT_SUPPORTED", err)
+	}
+}
+
 func TestAcquisitionB503AvailabilityProbesTheRequestedTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string

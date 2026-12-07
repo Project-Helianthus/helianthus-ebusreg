@@ -81,7 +81,7 @@ func assertFactoryB503Denials(t *testing.T, factory *Factory, token string, targ
 		name, key, action, token, want string
 		target                         byte
 	}{
-		{name: "second enable", key: "first", action: "enable", target: target, want: "UNKNOWN"},
+		{name: "second enable", key: "first", action: "enable", target: target, want: "SESSION_BUSY"},
 		{name: "wrong token", key: "first", action: "disable", token: "unrelated", target: target, want: "SESSION_BUSY"},
 		{name: "wrong target", key: "first", action: "disable", token: token, target: 0x08, want: "SESSION_BUSY"},
 		{name: "wrong instance", key: "second", action: "disable", token: token, target: target, want: "SESSION_BUSY"},

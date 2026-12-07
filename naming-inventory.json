@@ -424,6 +424,10 @@
     "catalog/vaillant/tunnel_test.go",
     "driver/ebus_admission.go",
     "driver/ebus_admission_test.go",
+    "driver/ebus_b503_reads.go",
+    "driver/ebus_b503_reads_test.go",
+    "driver/vaillant/owner/acquisition_b503_reads.go",
+    "driver/vaillant/owner/acquisition_b503_reads_test.go",
     "driver/ebus_discovery.go",
     "driver/ebus_writers.go",
     "driver/ebus_watch.go",
@@ -7098,6 +7102,354 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_reads.go",
+      "identity": {
+        "lexical_location": 11,
+        "declaration": "ErrorsGet"
+      },
+      "current_name": "ErrorsGet",
+      "target": "ErrorsGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_reads.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "ServiceCurrentGet"
+      },
+      "current_name": "ServiceCurrentGet",
+      "target": "ServiceCurrentGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_reads.go",
+      "identity": {
+        "lexical_location": 29,
+        "declaration": "ErrorHistory"
+      },
+      "current_name": "ErrorHistory",
+      "target": "ErrorHistory",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_reads.go",
+      "identity": {
+        "lexical_location": 38,
+        "declaration": "ServiceHistory"
+      },
+      "current_name": "ServiceHistory",
+      "target": "ServiceHistory",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_reads.go",
+      "identity": {
+        "lexical_location": 47,
+        "declaration": "ErrorsHistoryList"
+      },
+      "current_name": "ErrorsHistoryList",
+      "target": "ErrorsHistoryList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 15,
+        "declaration": "B503Current"
+      },
+      "current_name": "B503Current",
+      "target": "B503Current",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "B503HistoryRecord"
+      },
+      "current_name": "B503HistoryRecord",
+      "target": "B503HistoryRecord",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 28,
+        "declaration": "B503HistoryFailure"
+      },
+      "current_name": "B503HistoryFailure",
+      "target": "B503HistoryFailure",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 35,
+        "declaration": "B503HistoryList"
+      },
+      "current_name": "B503HistoryList",
+      "target": "B503HistoryList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 41,
+        "declaration": "B503ReadError"
+      },
+      "current_name": "B503ReadError",
+      "target": "B503ReadError",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go",
+        "driver/ebus_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 47,
+        "declaration": "Error"
+      },
+      "current_name": "Error",
+      "target": "Error",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 50,
+        "declaration": "ErrorsGet"
+      },
+      "current_name": "ErrorsGet",
+      "target": "ErrorsGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 55,
+        "declaration": "ServiceCurrentGet"
+      },
+      "current_name": "ServiceCurrentGet",
+      "target": "ServiceCurrentGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 85,
+        "declaration": "ErrorHistory"
+      },
+      "current_name": "ErrorHistory",
+      "target": "ErrorHistory",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 91,
+        "declaration": "ServiceHistory"
+      },
+      "current_name": "ServiceHistory",
+      "target": "ServiceHistory",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_reads.go",
+      "identity": {
+        "lexical_location": 97,
+        "declaration": "ErrorsHistoryList"
+      },
+      "current_name": "ErrorsHistoryList",
+      "target": "ErrorsHistoryList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_reads.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go"
       ]
     },
     {

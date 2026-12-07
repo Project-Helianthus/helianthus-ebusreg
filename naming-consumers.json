@@ -6,6 +6,10 @@
       "source_files": [
         "driver/ebus_admission.go",
         "driver/ebus_discovery.go",
+        "driver/ebus_b503_reads.go",
+        "driver/ebus_b503_reads_test.go",
+        "driver/vaillant/owner/acquisition_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go",
         "driver/ebus_writers.go",
         "driver/ebus_watch.go",
         "driver/vaillant/owner/acquisition_discovery.go",
@@ -52,6 +56,10 @@
       "textual_hit_files": [
         "driver/ebus_admission.go",
         "driver/ebus_discovery.go",
+        "driver/ebus_b503_reads.go",
+        "driver/ebus_b503_reads_test.go",
+        "driver/vaillant/owner/acquisition_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_reads_test.go",
         "driver/ebus_writers.go",
         "driver/ebus_watch.go",
         "driver/vaillant/owner/acquisition_discovery.go",

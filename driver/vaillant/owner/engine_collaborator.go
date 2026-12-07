@@ -8,6 +8,11 @@ import (
 // EngineCollaborator is the engine collaborator type of the Vaillant owner.
 type EngineCollaborator struct{}
 
+var (
+	_ engine.EngineCollaborator         = EngineCollaborator{}
+	_ engine.BusObservationCollaborator = EngineCollaborator{}
+)
+
 // ResponseClassForPassive implements the response class for passive step of the Vaillant owner.
 func (EngineCollaborator) ResponseClassForPassive(event engine.PassiveClassifiedEvent, outcome engine.DedupOutcomeClass) engine.DedupResponseClass {
 	return observeFirstResponseClassForPassiveEvent(event, outcome)

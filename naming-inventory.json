@@ -454,6 +454,8 @@
     "driver/vaillant/owner/acquisition_discovery_test.go",
     "driver/vaillant/owner/acquisition_writers_test.go",
     "driver/vaillant/owner/acquisition_watch_test.go",
+    "driver/vaillant/owner/engine_observation_criteria.go",
+    "driver/vaillant/owner/engine_observation_criteria_test.go",
     "driver/vaillant/owner/owner_config.go",
     "driver/vaillant/owner/host_sink.go",
     "driver/vaillant/owner/host_sink_test.go",
@@ -6907,6 +6909,48 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_factory_index.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/engine_observation_criteria.go",
+      "identity": {
+        "lexical_location": 10,
+        "declaration": "IsStrongDiscoveryEvidence"
+      },
+      "current_name": "IsStrongDiscoveryEvidence",
+      "target": "IsStrongDiscoveryEvidence",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/engine_observation_criteria.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/owner/engine_observation_criteria_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/engine_observation_criteria.go",
+      "identity": {
+        "lexical_location": 27,
+        "declaration": "IsImplementedFamily"
+      },
+      "current_name": "IsImplementedFamily",
+      "target": "IsImplementedFamily",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/engine_observation_criteria.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/owner/engine_observation_criteria_test.go"
       ]
     },
     {

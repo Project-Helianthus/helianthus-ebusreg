@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let the Vaillant driver identify strong discovery replies and report which
+  traffic families it implements to the eBUS engine. Closes #646.
+
 - Feed the running eBUS instance's watch cache from passive bus traffic when
   observe-first and broadcast listening enable the passive lane. Closes #643.
 

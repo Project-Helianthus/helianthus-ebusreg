@@ -2,7 +2,6 @@ package owner
 
 import (
 	"context"
-	"expvar"
 	"sync"
 	"time"
 
@@ -31,17 +30,17 @@ var (
 )
 
 var (
-	semanticReadBreakerTransitionsTotal  = expvar.NewMap("semantic_read_breaker_transitions_total")
-	semanticReadBreakerSuppressedTotal   = expvar.NewMap("semantic_read_breaker_suppressed_total")
-	semanticZonePresenceTransitionsTotal = expvar.NewMap("semantic_zone_presence_transitions_total")
-	semanticZoneCount                    = expvar.NewInt("semantic_zone_count")
-	semanticDHWStaleExpiryTotal          = expvar.NewInt("semantic_dhw_stale_expiry_total")
-	semanticDHWUpdatesTotal              = expvar.NewInt("semantic_dhw_updates_total")
-	semanticRegulatorState               = expvar.NewString("semantic_regulator_state")
-	semanticRegulatorTransitionsTotal    = expvar.NewMap("semantic_regulator_transitions_total")
+	semanticReadBreakerTransitionsTotal  = metricMap("semantic_read_breaker_transitions_total")
+	semanticReadBreakerSuppressedTotal   = metricMap("semantic_read_breaker_suppressed_total")
+	semanticZonePresenceTransitionsTotal = metricMap("semantic_zone_presence_transitions_total")
+	semanticZoneCount                    = metricInt("semantic_zone_count")
+	semanticDHWStaleExpiryTotal          = metricInt("semantic_dhw_stale_expiry_total")
+	semanticDHWUpdatesTotal              = metricInt("semantic_dhw_updates_total")
+	semanticRegulatorState               = metricString("semantic_regulator_state")
+	semanticRegulatorTransitionsTotal    = metricMap("semantic_regulator_transitions_total")
 	// semanticB524WidthMismatchTotal counts B524 replies whose value width
 	// does not match the fixed-width reader, keyed by reader kind.
-	semanticB524WidthMismatchTotal = expvar.NewMap("semantic_b524_width_mismatch_total")
+	semanticB524WidthMismatchTotal = metricMap("semantic_b524_width_mismatch_total")
 
 	passiveShadowSubscriberPriority  = engine.DedupSubscriberCritical
 	passiveShadowSubscriberBuffer    = 256

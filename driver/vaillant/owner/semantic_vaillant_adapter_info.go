@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"expvar"
 	"fmt"
 	"log"
 	"math/rand"
@@ -19,15 +18,15 @@ import (
 
 // Prometheus-style expvar metrics for adapter hardware telemetry.
 var (
-	adapterInfoSupported    = expvar.NewInt("ebus_adapter_info_supported")
-	adapterInfoHealth       = expvar.NewInt("ebus_adapter_info_health")
-	adapterTemperatureC     = expvar.NewFloat("ebus_adapter_temperature_celsius")
-	adapterSupplyVoltageMV  = expvar.NewFloat("ebus_adapter_supply_voltage_millivolts")
-	adapterBusVoltageMaxDV  = expvar.NewFloat("ebus_adapter_bus_voltage_max_decivolts")
-	adapterBusVoltageMinDV  = expvar.NewFloat("ebus_adapter_bus_voltage_min_decivolts")
-	adapterWiFiRSSIDBm      = expvar.NewFloat("ebus_adapter_wifi_rssi_dbm")
-	adapterRestartCount     = expvar.NewFloat("ebus_adapter_restart_count")
-	adapterInfoQueriesTotal = expvar.NewMap("ebus_adapter_info_queries_total")
+	adapterInfoSupported    = metricInt("ebus_adapter_info_supported")
+	adapterInfoHealth       = metricInt("ebus_adapter_info_health")
+	adapterTemperatureC     = metricFloat("ebus_adapter_temperature_celsius")
+	adapterSupplyVoltageMV  = metricFloat("ebus_adapter_supply_voltage_millivolts")
+	adapterBusVoltageMaxDV  = metricFloat("ebus_adapter_bus_voltage_max_decivolts")
+	adapterBusVoltageMinDV  = metricFloat("ebus_adapter_bus_voltage_min_decivolts")
+	adapterWiFiRSSIDBm      = metricFloat("ebus_adapter_wifi_rssi_dbm")
+	adapterRestartCount     = metricFloat("ebus_adapter_restart_count")
+	adapterInfoQueriesTotal = metricMap("ebus_adapter_info_queries_total")
 )
 
 var errAdapterInfoUnsupported = errors.New("adapter info unsupported")

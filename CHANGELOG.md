@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reuse already published Vaillant owner metrics of the expected type,
+  preserving their names and values when a host registers them first.
+  Closes #640.
+
 - Let a host start an eBUS instance with polling suspended, admit an
   initiator and companion, withdraw polling at a task boundary, and admit
   again. The host can lend a transport and retain responsibility for closing

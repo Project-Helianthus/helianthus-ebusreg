@@ -157,12 +157,7 @@ func compareSubstratePublications(t *testing.T, owned, lent *instance) {
 	for _, built := range []*instance{owned, lent} {
 		state := built.acquired.RetainedView().(interface{ SetEnergyClock(func() time.Time) })
 		state.SetEnergyClock(now)
-		frame := protocol.Frame{
-			Primary: 0xB5, Secondary: 0x16,
-			Data: []byte{0x01, 0x00, 0xFF, 0x04, 0x03, 0x5A, 0x34, 0, 0, 0, 0},
-		}
-		binary.LittleEndian.PutUint32(frame.Data[7:], math.Float32bits(12500))
-		if errs := built.substrate.Router.HandleBroadcast(frame); len(errs) != 0 {
+		if errs := built.substrate.Router.HandleBroadcast(substrateEnergyBroadcast()); len(errs) != 0 {
 			t.Fatalf("router broadcast: %v", errs)
 		}
 		waitSubstrate(t, "energy broadcast publication", func() bool {
@@ -262,16 +257,25 @@ func assertActiveExchangeObserved(t *testing.T, built *instance) {
 }
 
 func TestFactoryOwnedSubstrateSharesPassiveLaneWithStore(t *testing.T) {
-	built, session := constructSubstrateFixture(t, NewFactory(), "passive", passiveFixtureTransport, passiveStateOptions)
+	t.Run("broadcast listening", func(t *testing.T) {
+		assertSubstrateBroadcastPublication(t, `{"broadcast_listen":true}`)
+	})
+	t.Run("broadcast listening and observe first", func(t *testing.T) {
+		assertSubstrateBroadcastPublication(t, passiveStateOptions)
+	})
+}
+
+func assertSubstrateBroadcastPublication(t *testing.T, options string) {
+	t.Helper()
+	built, session := constructSubstrateFixture(t, NewFactory(), "passive", passiveFixtureTransport, options)
 	active, activePeer := net.Pipe()
 	passive, passivePeer := net.Pipe()
 	for _, conn := range []net.Conn{active, activePeer, passive, passivePeer} {
 		t.Cleanup(func() { _ = conn.Close() })
 	}
-	var dials int
+	var dials atomic.Int32
 	built.cfg.TransportConfig.Dial = func(context.Context, string, string, time.Duration) (net.Conn, error) {
-		dials++
-		switch dials {
+		switch dials.Add(1) {
 		case 1:
 			return active, nil
 		case 2:
@@ -281,10 +285,33 @@ func TestFactoryOwnedSubstrateSharesPassiveLaneWithStore(t *testing.T) {
 		}
 	}
 	startSteppedPassFixture(t, built, session)
-	if built.passive == nil || dials != 2 || built.substrate.PassiveTransport != nil {
-		t.Fatalf("wanted one active and one passive connection, got %d dials and lane %v", dials, built.passive != nil)
+	if built.passive == nil || dials.Load() != 2 || built.substrate.PassiveTransport != nil {
+		t.Fatalf("wanted one active and one passive connection, got %d dials and lane %v", dials.Load(), built.passive != nil)
 	}
 	waitSubstrate(t, "passive state warming up", func() bool { return built.substrate.PassiveState() == "warming_up" })
+	view := built.acquired.RetainedView()
+	view.(interface{ SetEnergyClock(func() time.Time) }).SetEnergyClock(func() time.Time {
+		return time.Date(2026, 2, 26, 12, 0, 0, 0, time.UTC)
+	})
+	built.substrate.Registry.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI"})
+	if count := built.substrate.RefreshRouterPlanes(); count == 0 {
+		t.Fatal("router refresh installed no Vaillant planes")
+	}
+	frame := substrateEnergyBroadcast()
+	body := append([]byte{frame.Source, frame.Target, frame.Primary, frame.Secondary, byte(len(frame.Data))}, frame.Data...)
+	wire := append([]byte{protocol.SymbolSyn}, protocol.EscapeBytes(append(body, protocol.CRC(body)))...)
+	wire = append(wire, protocol.SymbolSyn)
+	if err := passivePeer.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := passivePeer.Write(wire); err != nil {
+		t.Fatalf("send synthetic broadcast: %v", err)
+	}
+	waitSubstrate(t, "transport-fed energy broadcast publication", func() bool {
+		energy := view.EnergyTotals()
+		return energy != nil && energy.Gas.Climate.Today == 12.5 &&
+			energy.Gas.Climate.TodayMeta.Provenance == output.EnergyProvenanceBroadcast
+	})
 	for _, peer := range []net.Conn{activePeer, passivePeer} {
 		if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
@@ -297,6 +324,15 @@ func TestFactoryOwnedSubstrateSharesPassiveLaneWithStore(t *testing.T) {
 		}
 	}
 	assertPassiveWorkersStopped(t)
+}
+
+func substrateEnergyBroadcast() protocol.Frame {
+	frame := protocol.Frame{
+		Source: 0x10, Target: protocol.AddressBroadcast, Primary: 0xB5, Secondary: 0x16,
+		Data: []byte{0x01, 0x00, 0xFF, 0x04, 0x03, 0x5A, 0x34, 0, 0, 0, 0},
+	}
+	binary.LittleEndian.PutUint32(frame.Data[7:], math.Float32bits(12500))
+	return frame
 }
 
 func TestFactoryLeavesLentTransportAndMissingComponentsWithHost(t *testing.T) {

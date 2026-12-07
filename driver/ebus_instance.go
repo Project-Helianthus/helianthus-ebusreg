@@ -91,6 +91,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
 	passive, err := startPassiveLane(runCtx, cfg, substrate, acquired)
+	if err == nil && i.factory.ownedTransport && cfg.BroadcastListen {
+		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
+	}
 	if err == nil {
 		err = bindSubstrateObservability(runCtx, store, acquired, passive)
 	}

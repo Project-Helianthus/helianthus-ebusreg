@@ -112,6 +112,62 @@ func refreshRouterPlanes(devices *registry.DeviceRegistry, eventRouter *router.B
 	return len(planes)
 }
 
+func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, substrate owner.Substrate, lane *passiveLane) (*passiveLane, error) {
+	routingCtx, cancel := context.WithCancel(ctx)
+	if lane == nil {
+		cfg := engine.DefaultConfig()
+		cfg.TransportConfig = options.TransportConfig
+		cfg.PassiveTransport = substrate.PassiveTransport
+		cfg.BroadcastListen = true
+		cfg.Collaborator = owner.EngineCollaborator{}
+		if !engine.PassiveTransportSupported(cfg) {
+			cancel()
+			return nil, nil
+		}
+		reconstructor, err := engine.StartPassiveTransactionReconstructor(routingCtx, cfg)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		lane = &passiveLane{cancel: cancel, reconstructor: reconstructor}
+	}
+
+	subscription, err := lane.reconstructor.Subscribe("broadcast-router", engine.PassiveSubscriberNonCritical, 0)
+	if err != nil {
+		cancel()
+		return lane, err
+	}
+	done := make(chan struct{})
+	detach := lane.detach
+	lane.detach = func() {
+		cancel()
+		<-done
+		if detach != nil {
+			detach()
+		}
+	}
+	go routePassiveBroadcasts(routingCtx, subscription, substrate.Router, done)
+	return lane, nil
+}
+
+func routePassiveBroadcasts(ctx context.Context, subscription *engine.PassiveClassifiedSubscription, eventRouter *router.BusEventRouter, done chan<- struct{}) {
+	defer close(done)
+	defer subscription.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-subscription.Events():
+			if !ok || ctx.Err() != nil {
+				return
+			}
+			if event.Kind == engine.PassiveClassifiedEventBroadcastFrame && event.HasRequest {
+				eventRouter.HandleBroadcast(event.Request)
+			}
+		}
+	}
+}
+
 func bindSubstrateObservability(ctx context.Context, store *engine.BusObservabilityStore, acquired *owner.Acquisition, passive *passiveLane) error {
 	if store == nil {
 		return nil

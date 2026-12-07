@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync"
@@ -49,25 +50,28 @@ func TestFactoryConfirmB524CoherentUsesSelectedInstanceAndFixedProbes(t *testing
 }
 
 func TestFactoryEnqueueDiscoveryRefreshRunsOneScheduledPass(t *testing.T) {
-	direct, directWire := startSemanticCacheFixture(t, nil, nil)
+	direct := constructRetainedDiscovery(t, nil)
+	startSteppedPassFixture(t, direct, newIndexedSession(direct.key))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := direct.RunRefreshStep(ctx, "discovery"); err != nil || ctx.Err() != nil {
 		t.Fatalf("direct discovery: %v (context: %v)", err, ctx.Err())
 	}
 	drainRetainedCalls(t, direct)
-	want := directWire.drainRequests()
+	want := retainedCallsFrames(direct)
 
-	steps, wire := startSemanticCacheFixture(t, nil, nil)
+	steps := constructRetainedDiscovery(t, nil)
+	startSteppedPassFixture(t, steps, newIndexedSession(steps.key))
 	if err := steps.factory.EnqueueDiscoveryRefresh(steps.key); err != nil {
 		t.Fatal(err)
 	}
-	if got := wire.drainRequests(); len(got) != 0 {
+	if got := retainedCallsFrames(steps); len(got) != 0 {
 		t.Fatalf("enqueue ran discovery inline: %v", got)
 	}
 	drainRetainedCalls(t, steps)
-	got := wire.drainRequests()
-	if len(got) == 0 || got[0] != "b524:020000000100" {
+	assertRetainedSingleZone(t, steps)
+	got := retainedCallsFrames(steps)
+	if len(got) == 0 || got[0] != retainedDiscoveryFirstRequest {
 		t.Fatalf("queued work did not start discovery: %v", got)
 	}
 	slices.Sort(got)
@@ -76,10 +80,57 @@ func TestFactoryEnqueueDiscoveryRefreshRunsOneScheduledPass(t *testing.T) {
 		t.Fatalf("queued discovery sent %d requests, want the same %d as one direct pass and its follow-ups", len(got), len(want))
 	}
 	drainRetainedCalls(t, steps)
-	if got := wire.drainRequests(); len(got) != 0 {
+	if got := retainedCallsFrames(steps); len(got) != 0 {
 		t.Fatalf("another discovery pass remained queued: %v", got)
 	}
 	t.Logf("queued and direct discovery each sent %d requests including their scheduled follow-up reads", len(want))
+}
+
+const retainedDiscoveryFirstRequest = "31>15 b524:020000000100"
+
+func constructRetainedDiscovery(t *testing.T, options json.RawMessage) *instance {
+	t.Helper()
+	factory := retainedCallsFactory(t, retainedDiscoveryReply)
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "discovery", Enabled: true, Transport: json.RawMessage(`{"scan_source":49}`), Options: options,
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("plan discovery fixture: %v, %v", plans, err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	built.HoldPolling()
+	now := time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC)
+	built.SetPollTiming(func() time.Time { return now }, func(_ context.Context, d time.Duration) bool {
+		now = now.Add(d)
+		return true
+	})
+	return built
+}
+
+func retainedDiscoveryReply(frame protocol.Frame) []byte {
+	data := frame.Data
+	switch {
+	case frame.Primary == 0xb5 && frame.Secondary == 0x24 && len(data) == 6:
+		// Zone index reports an unused slot with 0xff. Only slot zero is populated.
+		if data[0] == 0x02 && data[2] == 0x03 && data[4] == 0x1c && data[5] == 0 {
+			if data[3] != 0 {
+				return coherentRegisterReply(data, 0xff)
+			}
+			return coherentRegisterReply(data, 0)
+		}
+		return coherentRegisterReply(data, 0, 0, 0, 0)
+	case frame.Primary == 0xb5 && frame.Secondary == 0x09 && len(data) == 3:
+		return append(slices.Clone(data), 0, 0)
+	default:
+		return []byte{0}
+	}
+}
+
+func assertRetainedSingleZone(t *testing.T, built *instance) {
+	t.Helper()
+	if zones := built.acquired.RetainedView().Zones(); len(zones) != 1 {
+		t.Fatalf("discovery published %d zones, want one", len(zones))
+	}
 }
 
 func TestFactoryEnqueueAddressIdentityProbeFiltersResolvesAndDeduplicates(t *testing.T) {

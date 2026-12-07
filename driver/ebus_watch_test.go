@@ -9,8 +9,7 @@ import (
 )
 
 func TestFactoryWatchSummaryReturnsInstanceCacheSnapshot(t *testing.T) {
-	built, session, wire := constructSteppedPassFixtureWithOptions(t, json.RawMessage(`{"observe_first":true,"passive_state_direct_apply":true}`))
-	steps := built.(*instance)
+	steps := constructRetainedDiscovery(t, json.RawMessage(`{"observe_first":true,"passive_state_direct_apply":true}`))
 	factory := steps.factory
 	if _, err := factory.WatchSummary("unknown"); err == nil {
 		t.Fatal("WatchSummary accepted an unknown instance")
@@ -18,15 +17,19 @@ func TestFactoryWatchSummaryReturnsInstanceCacheSnapshot(t *testing.T) {
 	if _, err := factory.WatchSummary(steps.key); err == nil {
 		t.Fatal("WatchSummary accepted an unstarted instance")
 	}
-	steps.HoldPolling()
-	steps.SetPollTiming(nil, func(_ context.Context, _ time.Duration) bool { return true })
-	startSteppedPassFixture(t, built, session)
+	startSteppedPassFixture(t, steps, newIndexedSession(steps.key))
 	before, err := factory.WatchSummary(steps.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runCacheDiscovery(t, steps, wire)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := steps.RunRefreshStep(ctx, "discovery"); err != nil || ctx.Err() != nil {
+		t.Fatalf("direct discovery: %v (context: %v)", err, ctx.Err())
+	}
+	assertSteppedPassRequests(t, "discovery", retainedDiscoveryFirstRequest, retainedCallsFrames(steps))
 	drainRetainedCalls(t, steps)
+	assertRetainedSingleZone(t, steps)
 	got, err := factory.WatchSummary(steps.key)
 	want := steps.acquired.WatchSummary()
 	if err != nil || got.Inventory.TotalEntries <= before.Inventory.TotalEntries || !reflect.DeepEqual(got, want) {

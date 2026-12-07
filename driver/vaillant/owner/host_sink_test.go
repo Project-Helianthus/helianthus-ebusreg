@@ -12,6 +12,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 )
 
 type hostSinkRecord struct {
@@ -176,6 +177,12 @@ func (s *recordingHostSink) PublishBoilerStatusUpdate(value *output.BoilerStatus
 
 func (s *recordingHostSink) PublishRadioDevicesUpdate(value []output.RadioDevice) {
 	s.record("radio_devices", value, nil)
+}
+
+func (s *recordingHostSink) ApplyBroadcast(event router.BroadcastEvent) {
+	s.record("ApplyBroadcast", event, func(p *vaillantSemanticPublication) {
+		p.state.ApplyBroadcast(event)
+	})
 }
 
 func (s *recordingHostSink) ApplyLifetimeEnergy(channel, usage string, kwh float64) {

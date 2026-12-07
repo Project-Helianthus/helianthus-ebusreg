@@ -25,12 +25,13 @@ const (
 
 // Acquisition is one Vaillant acquisition owner tied to its own history session.
 type Acquisition struct {
-	poller       *vaillantSemanticPoller
-	substrate    Substrate
-	manager      *b503session.Manager
-	dispatcher   *RawFrameDispatcher
-	gate         *dispatcherGate
-	refreshCalls atomic.Int32
+	poller         *vaillantSemanticPoller
+	substrate      Substrate
+	manager        *b503session.Manager
+	dispatcher     *RawFrameDispatcher
+	gate           *dispatcherGate
+	refreshCalls   atomic.Int32
+	stopBroadcasts func()
 }
 
 type dispatcherGate struct {
@@ -64,6 +65,9 @@ type AcquisitionView struct {
 // NewAcquisition returns an owner for cfg and substrate, tied to its own history session.
 func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	state := newRetainedSemanticState()
+	if substrate.PassiveState != nil {
+		state.SetEnergyPassiveStateProvider(substrate.PassiveState)
+	}
 	if cfg.HostSink != nil {
 		state.hostSink = &hostSinkDelivery{sink: cfg.HostSink}
 	}
@@ -235,6 +239,22 @@ func (a *Acquisition) Begin(ctx context.Context) {
 		return
 	}
 	a.poller.Start(ctx)
+	if events := a.substrate.Router.Events(); events != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		a.stopBroadcasts = func() {
+			cancel()
+			<-done
+		}
+		publication := publicationOwner(a.poller)
+		go func() {
+			defer close(done)
+			publication.runBroadcasts(runCtx, events)
+		}()
+	}
 }
 
 // AttachPassiveShadowProducer subscribes the owner to the driver's adjudicated passive feed.
@@ -257,6 +277,9 @@ func (a *Acquisition) Suspend() {
 func (a *Acquisition) ReleaseCatalogueState() {
 	if a == nil || a.poller == nil {
 		return
+	}
+	if a.stopBroadcasts != nil {
+		a.stopBroadcasts()
 	}
 	a.poller.releaseCatalogueState()
 }

@@ -137,10 +137,11 @@ func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKe
 	if !accepted {
 		return false
 	}
+	provider.retainEnergySnapshot(now)
+	return true
+}
 
-	// Rebuild the snapshot from the merge store and publish atomically.
-	// Only publish if our revision is still the latest (prevents stale overwrites
-	// from concurrent callers).
+func (provider *retainedSemanticState) retainEnergySnapshot(now time.Time) {
 	rev := provider.energyMerge.Revision()
 	snapshot := provider.energyMerge.SnapshotWithContext(now, provider.currentEnergyPassiveState())
 	provider.mu.Lock()
@@ -149,8 +150,4 @@ func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKe
 		provider.energyRevision = rev
 	}
 	provider.mu.Unlock()
-	return true
 }
-
-// matchesToday requires a valid absolute year, month and day equal to the
-// reference date.

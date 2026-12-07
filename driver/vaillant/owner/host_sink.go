@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 )
 
 // HostSink receives retained-state and publication-hub calls synchronously on
@@ -40,6 +41,7 @@ type HostSink interface {
 	SetNoSupportedHeatSourcePath(active bool)
 	SetEnergyClock(clock func() time.Time)
 
+	ApplyBroadcast(router.BroadcastEvent)
 	ApplyLifetimeEnergy(channel, usage string, kwh float64)
 	ApplyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64)
 

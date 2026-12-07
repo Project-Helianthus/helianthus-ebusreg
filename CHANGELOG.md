@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let a host operate the Vaillant B503 live monitor, read its shared session
+  state, and check its availability on a running eBUS instance. Closes #648.
+
 - Let a host read current Vaillant errors and service slots and their history
   from a running eBUS instance. Preserve completed error history records when
   a later read fails. Closes #647.

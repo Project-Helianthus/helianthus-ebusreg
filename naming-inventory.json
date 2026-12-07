@@ -430,6 +430,12 @@
     "driver/ebus_discovery_test.go",
     "driver/ebus_writers_test.go",
     "driver/ebus_watch_test.go",
+    "driver/ebus_config.go",
+    "driver/ebus_passive.go",
+    "driver/ebus_passive_test.go",
+    "driver/vaillant/owner/semantic_vaillant_passive.go",
+    "driver/vaillant/owner/semantic_vaillant_passive_test.go",
+    "driver/vaillant/owner/b512_passive_test.go",
     "driver/ebus_factory_index.go",
     "driver/ebus_factory_index_test.go",
     "driver/ebus_factory_registry.go",
@@ -7525,6 +7531,160 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 65,
+        "occurrence": 0
+      },
+      "current_name": "broadcast_listen",
+      "target": "broadcast_listen",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 44,
+        "declaration": "BroadcastListen"
+      },
+      "current_name": "BroadcastListen",
+      "target": "BroadcastListen",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_passive.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 69,
+        "declaration": "PassiveTransport"
+      },
+      "current_name": "PassiveTransport",
+      "target": "PassiveTransport",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive.go",
+        "driver/ebus_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 70,
+        "declaration": "AttachActiveObserver"
+      },
+      "current_name": "AttachActiveObserver",
+      "target": "AttachActiveObserver",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive.go",
+        "driver/ebus_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition.go",
+      "identity": {
+        "lexical_location": 262,
+        "declaration": "AttachPassiveShadowProducer"
+      },
+      "current_name": "AttachPassiveShadowProducer",
+      "target": "AttachPassiveShadowProducer",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive.go",
+        "driver/vaillant/owner/b512_passive_test.go",
+        "driver/vaillant/owner/semantic_vaillant_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition.go",
+      "identity": {
+        "lexical_location": 270,
+        "declaration": "WaitPassiveShadowProducer"
+      },
+      "current_name": "WaitPassiveShadowProducer",
+      "target": "WaitPassiveShadowProducer",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive.go",
+        "driver/vaillant/owner/semantic_vaillant_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition.go",
+      "identity": {
+        "lexical_location": 277,
+        "declaration": "WatchObserver"
+      },
+      "current_name": "WatchObserver",
+      "target": "WatchObserver",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_passive.go",
+        "driver/ebus_passive_test.go"
       ]
     },
     {

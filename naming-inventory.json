@@ -424,6 +424,10 @@
     "catalog/vaillant/tunnel_test.go",
     "driver/ebus_admission.go",
     "driver/ebus_admission_test.go",
+    "driver/ebus_b503_live.go",
+    "driver/ebus_b503_live_test.go",
+    "driver/vaillant/owner/acquisition_b503_live.go",
+    "driver/vaillant/owner/acquisition_b503_live_test.go",
     "driver/ebus_b503_reads.go",
     "driver/ebus_b503_reads_test.go",
     "driver/vaillant/owner/acquisition_b503_reads.go",
@@ -7105,6 +7109,336 @@
       ]
     },
     {
+      "owning_file": "driver/ebus_b503_live.go",
+      "identity": {
+        "lexical_location": 11,
+        "declaration": "LiveMonitor"
+      },
+      "current_name": "LiveMonitor",
+      "target": "LiveMonitor",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_live.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "LiveMonitorSession"
+      },
+      "current_name": "LiveMonitorSession",
+      "target": "LiveMonitorSession",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_live.go",
+      "identity": {
+        "lexical_location": 29,
+        "declaration": "Availability"
+      },
+      "current_name": "Availability",
+      "target": "Availability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_b503_live.go",
+      "identity": {
+        "lexical_location": 38,
+        "declaration": "AvailabilityAt"
+      },
+      "current_name": "AvailabilityAt",
+      "target": "AvailabilityAt",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 14,
+        "declaration": "B503LiveMonitor"
+      },
+      "current_name": "B503LiveMonitor",
+      "target": "B503LiveMonitor",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "B503LiveMonitorSession"
+      },
+      "current_name": "B503LiveMonitorSession",
+      "target": "B503LiveMonitorSession",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 27,
+        "declaration": "B503Availability"
+      },
+      "current_name": "B503Availability",
+      "target": "B503Availability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "AvailabilityAvailable"
+      },
+      "current_name": "AvailabilityAvailable",
+      "target": "AvailabilityAvailable",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 33,
+        "declaration": "AvailabilityNotSupported"
+      },
+      "current_name": "AvailabilityNotSupported",
+      "target": "AvailabilityNotSupported",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 35,
+        "declaration": "AvailabilityTransportDown"
+      },
+      "current_name": "AvailabilityTransportDown",
+      "target": "AvailabilityTransportDown",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 37,
+        "declaration": "AvailabilitySessionBusy"
+      },
+      "current_name": "AvailabilitySessionBusy",
+      "target": "AvailabilitySessionBusy",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 39,
+        "declaration": "AvailabilityUnknown"
+      },
+      "current_name": "AvailabilityUnknown",
+      "target": "AvailabilityUnknown",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 43,
+        "declaration": "LiveMonitor"
+      },
+      "current_name": "LiveMonitor",
+      "target": "LiveMonitor",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 79,
+        "declaration": "LiveMonitorSession"
+      },
+      "current_name": "LiveMonitorSession",
+      "target": "LiveMonitorSession",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 88,
+        "declaration": "Availability"
+      },
+      "current_name": "Availability",
+      "target": "Availability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_b503_live.go",
+      "identity": {
+        "lexical_location": 93,
+        "declaration": "AvailabilityAt"
+      },
+      "current_name": "AvailabilityAt",
+      "target": "AvailabilityAt",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_b503_live.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go"
+      ]
+    },
+    {
       "owning_file": "driver/ebus_b503_reads.go",
       "identity": {
         "lexical_location": 11,
@@ -7338,7 +7672,10 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_b503_live.go",
         "driver/ebus_b503_reads.go",
+        "driver/vaillant/owner/acquisition_b503_live.go",
+        "driver/vaillant/owner/acquisition_b503_live_test.go",
         "driver/vaillant/owner/acquisition_b503_reads_test.go"
       ]
     },

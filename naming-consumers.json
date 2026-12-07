@@ -54,7 +54,10 @@
         "driver/vaillant/owner/native_device.go",
         "driver/rows/native/retained_namespace.go",
         "driver/rows/native/b517_rows.go",
-        "driver/rows/native/b519_rows.go"
+        "driver/rows/native/b519_rows.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go",
+        "driver/vaillant/owner/topology_seed.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -104,7 +107,10 @@
         "driver/vaillant/owner/retained_view.go",
         "driver/vaillant/output/descriptors.go",
         "driver/vaillant/output/view_registration.go",
-        "driver/vaillant/output/schedule_registration.go"
+        "driver/vaillant/output/schedule_registration.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go",
+        "driver/vaillant/owner/topology_seed.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

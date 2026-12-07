@@ -680,7 +680,10 @@
     "driver/vaillant/owner/native_device.go",
     "driver/rows/native/retained_namespace.go",
     "driver/rows/native/b517_rows.go",
-    "driver/rows/native/b519_rows.go"
+    "driver/rows/native/b519_rows.go",
+    "driver/ebus_substrate.go",
+    "driver/ebus_substrate_test.go",
+    "driver/vaillant/owner/topology_seed.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
@@ -219618,6 +219621,355 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_factory_registry.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 70,
+        "occurrence": 0
+      },
+      "current_name": "queue_capacity",
+      "target": "queue_capacity",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 72,
+        "occurrence": 0
+      },
+      "current_name": "scan_request_timeout",
+      "target": "scan_request_timeout",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 74,
+        "occurrence": 0
+      },
+      "current_name": "proxy_listen",
+      "target": "proxy_listen",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 76,
+        "occurrence": 0
+      },
+      "current_name": "phantom_initiator_reject_bytes",
+      "target": "phantom_initiator_reject_bytes",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 78,
+        "occurrence": 0
+      },
+      "current_name": "adapter_mux_idle_release_grace",
+      "target": "adapter_mux_idle_release_grace",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 80,
+        "occurrence": 0
+      },
+      "current_name": "adapter_mux_max_ownership_duration",
+      "target": "adapter_mux_max_ownership_duration",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 82,
+        "occurrence": 0
+      },
+      "current_name": "adapter_mux_read_timeout",
+      "target": "adapter_mux_read_timeout",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 39,
+        "declaration": "QueueCapacity"
+      },
+      "current_name": "QueueCapacity",
+      "target": "QueueCapacity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 40,
+        "declaration": "ScanRequestTimeout"
+      },
+      "current_name": "ScanRequestTimeout",
+      "target": "ScanRequestTimeout",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 42,
+        "declaration": "ProxyListen"
+      },
+      "current_name": "ProxyListen",
+      "target": "ProxyListen",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 43,
+        "declaration": "PhantomInitiatorRejectBytes"
+      },
+      "current_name": "PhantomInitiatorRejectBytes",
+      "target": "PhantomInitiatorRejectBytes",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 44,
+        "declaration": "AdapterMuxTiming"
+      },
+      "current_name": "AdapterMuxTiming",
+      "target": "AdapterMuxTiming",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_substrate.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 82,
+        "declaration": "Observability"
+      },
+      "current_name": "Observability",
+      "target": "Observability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go",
+        "driver/ebus_instance.go",
+        "driver/ebus_substrate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 83,
+        "declaration": "CloseTransport"
+      },
+      "current_name": "CloseTransport",
+      "target": "CloseTransport",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go",
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 86,
+        "declaration": "RefreshEnergyFreshnessMetrics"
+      },
+      "current_name": "RefreshEnergyFreshnessMetrics",
+      "target": "RefreshEnergyFreshnessMetrics",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/topology_seed.go",
+      "identity": {
+        "lexical_location": 3,
+        "declaration": "BaselineTopologySeed"
+      },
+      "current_name": "BaselineTopologySeed",
+      "target": "BaselineTopologySeed",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/topology_seed.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go"
       ]
     }
   ],

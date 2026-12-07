@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -64,6 +65,21 @@ type optionsDocument struct {
 	ExternalWrite     string       `json:"external_write_policy"`
 	BroadcastListen   bool         `json:"broadcast_listen"`
 	SemanticCachePath string       `json:"semantic_cache_path"`
+
+	// Bus queue capacity (0 uses protocol default).
+	QueueCapacity int `json:"queue_capacity"`
+	// Startup scan per-request timeout.
+	ScanRequestTimeout durationText `json:"scan_request_timeout"`
+	// TCP listen address for ENH proxy clients (empty disables).
+	ProxyListen string `json:"proxy_listen"`
+	// Comma-separated hex bytes treated as phantom AND-collision artifacts (empty disables filtering).
+	PhantomInitiatorRejectBytes string `json:"phantom_initiator_reject_bytes"`
+	// Adapter mux idle release grace.
+	AdapterMuxIdleReleaseGrace durationText `json:"adapter_mux_idle_release_grace"`
+	// Adapter mux maximum continuous ownership duration.
+	AdapterMuxMaxOwnership durationText `json:"adapter_mux_max_ownership_duration"`
+	// Adapter mux read timeout.
+	AdapterMuxReadTimeout durationText `json:"adapter_mux_read_timeout"`
 }
 
 func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (owner.Config, error) {
@@ -71,9 +87,21 @@ func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (owner.Config
 	if err := decodeObject(transportJSON, &transportDoc); err != nil {
 		return owner.Config{}, err
 	}
-	var optionsDoc optionsDocument
+	optionsDoc := optionsDocument{
+		ScanRequestTimeout:          durationText(400 * time.Millisecond),
+		PhantomInitiatorRejectBytes: "0x71",
+		AdapterMuxIdleReleaseGrace:  durationText(200 * time.Millisecond),
+		AdapterMuxMaxOwnership:      durationText(10 * time.Second),
+		AdapterMuxReadTimeout:       durationText(50 * time.Millisecond),
+	}
 	if err := decodeObject(optionsJSON, &optionsDoc); err != nil {
 		return owner.Config{}, err
+	}
+	if optionsDoc.AdapterMuxIdleReleaseGrace <= 0 || optionsDoc.AdapterMuxMaxOwnership <= 0 || optionsDoc.AdapterMuxReadTimeout <= 0 {
+		return owner.Config{}, errors.New("adapter mux timing durations must be positive")
+	}
+	if optionsDoc.ScanRequestTimeout == 0 {
+		optionsDoc.ScanRequestTimeout = durationText(150 * time.Millisecond)
 	}
 	return ownerConfig(transportDoc, optionsDoc), nil
 }
@@ -124,6 +152,15 @@ func ownerConfig(transportDoc transportDocument, optionsDoc optionsDocument) own
 		ExternalWritePolicy:                   engine.ObserveFirstExternalWritePolicy(optionsDoc.ExternalWrite),
 		BroadcastListen:                       optionsDoc.BroadcastListen,
 		SemanticCachePath:                     optionsDoc.SemanticCachePath,
+		QueueCapacity:                         optionsDoc.QueueCapacity,
+		ScanRequestTimeout:                    time.Duration(optionsDoc.ScanRequestTimeout),
+		ProxyListen:                           optionsDoc.ProxyListen,
+		PhantomInitiatorRejectBytes:           optionsDoc.PhantomInitiatorRejectBytes,
+		AdapterMuxTiming: adaptermux.AdapterMuxTiming{
+			IdleReleaseGrace:     time.Duration(optionsDoc.AdapterMuxIdleReleaseGrace),
+			MaxOwnershipDuration: time.Duration(optionsDoc.AdapterMuxMaxOwnership),
+			ReadTimeout:          time.Duration(optionsDoc.AdapterMuxReadTimeout),
+		},
 	}
 	return cfg
 }

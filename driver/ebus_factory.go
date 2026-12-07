@@ -33,9 +33,9 @@ type openFunc func(context.Context, owner.Config) (owner.Substrate, error)
 
 var _ semdriver.Factory = (*Factory)(nil)
 
-// NewFactory returns the eBUS driver factory. Start fails closed until a transport is open.
+// NewFactory returns an eBUS factory that opens the configured transport at Start.
 func NewFactory() *Factory {
-	return NewFactoryWithTransport(closedTransport)
+	return NewFactoryWithTransport(openOwnedSubstrate)
 }
 
 // NewFactoryWithTransport constructs an eBUS factory with the supplied transport connector.
@@ -46,10 +46,6 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		hostSinks: make(map[semdriver.InstanceKey]hostSinkRegistration),
 		open:      open,
 	}
-}
-
-func closedTransport(context.Context, owner.Config) (owner.Substrate, error) {
-	return owner.Substrate{}, errors.New("ebus transport is not open")
 }
 
 // Descriptor returns the families the factory declares.

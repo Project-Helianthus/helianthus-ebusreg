@@ -4,6 +4,7 @@ package owner
 import (
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
@@ -35,6 +36,12 @@ type Config struct {
 	WatchEfficiencyObserver engine.WatchEfficiencyObserver
 	ScanSource              byte
 	StartupCompanionTarget  byte
+	QueueCapacity           int
+	ScanRequestTimeout      time.Duration
+
+	ProxyListen                 string
+	PhantomInitiatorRejectBytes string
+	AdapterMuxTiming            adaptermux.AdapterMuxTiming
 
 	ObserveFirstEnabled      bool
 	PassiveStateDirectApply  bool
@@ -72,4 +79,11 @@ type Substrate struct {
 	RefreshRouterPlanes  func() int
 	Router               *router.BusEventRouter
 	PassiveState         func() string
+	Observability        *engine.BusObservabilityStore
+	CloseTransport       func() error
+}
+
+// RefreshEnergyFreshnessMetrics updates freshness metrics for a passive-state change.
+func (a *Acquisition) RefreshEnergyFreshnessMetrics(at time.Time, state string) {
+	publicationOwner(a.poller).state.RefreshEnergyFreshnessMetrics(at, state)
 }

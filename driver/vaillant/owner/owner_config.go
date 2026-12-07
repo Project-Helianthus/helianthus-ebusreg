@@ -41,6 +41,7 @@ type Config struct {
 	PassiveConfigDirectApply bool
 	ExternalWritePolicy      engine.ObserveFirstExternalWritePolicy
 	ObserveFirstFlags        engine.ObserveFirstFeatureFlags
+	BroadcastListen          bool
 
 	SemanticRequestTimeout                time.Duration
 	SemanticDiscoveryInterval             time.Duration
@@ -62,11 +63,13 @@ type Config struct {
 
 // Substrate is the substrate type of the Vaillant owner.
 type Substrate struct {
-	Registry            *registry.DeviceRegistry
-	Bus                 *protocol.Bus
-	Transport           transport.RawTransport
-	Lent                bool
-	RefreshRouterPlanes func() int
-	Router              *router.BusEventRouter
-	PassiveState        func() string
+	Registry             *registry.DeviceRegistry
+	Bus                  *protocol.Bus
+	Transport            transport.RawTransport
+	PassiveTransport     transport.RawTransport
+	AttachActiveObserver func(protocol.BusObserver) (detach func())
+	Lent                 bool
+	RefreshRouterPlanes  func() int
+	Router               *router.BusEventRouter
+	PassiveState         func() string
 }

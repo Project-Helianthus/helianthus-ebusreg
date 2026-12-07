@@ -3,12 +3,13 @@ package owner
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 )
 
-func (p *vaillantSemanticPoller) AttachPassiveShadowProducer(ctx context.Context, deduplicator *engine.ActivePassiveDeduplicator) error {
+func (p *vaillantSemanticPoller) attachPassiveShadowProducer(ctx context.Context, deduplicator *engine.ActivePassiveDeduplicator, workers *sync.WaitGroup) error {
 	if p == nil || deduplicator == nil {
 		return nil
 	}
@@ -25,7 +26,9 @@ func (p *vaillantSemanticPoller) AttachPassiveShadowProducer(ctx context.Context
 		return err
 	}
 
+	workers.Add(1)
 	go func(subscription *engine.AdjudicatedPassiveSubscription) {
+		defer workers.Done()
 		for {
 			closedUnexpectedly := false
 		consume:

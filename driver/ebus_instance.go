@@ -27,9 +27,12 @@ type instance struct {
 	runCtx         context.Context
 	acquired       *owner.Acquisition
 	substrate      owner.Substrate
+	passive        *passiveLane
+	stopDone       chan struct{}
+	stopReport     semdriver.CloseReport
 }
 
-// Start opens the instance transport and starts its owner. It dials nothing itself.
+// Start opens the instance transport, prepares its passive lane and starts its owner.
 func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i == nil {
 		return errors.New("nil instance")
@@ -77,7 +80,16 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if hold {
 		acquired.HoldStartup()
 	}
-	if err := registerFactoryIndex(registry, i.key, acquired); err != nil {
+	if i.stepped.enabled {
+		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
+	}
+	passive, err := startPassiveLane(runCtx, cfg, substrate, acquired)
+	if err == nil {
+		err = registerFactoryIndex(registry, i.key, acquired)
+	}
+	if err != nil {
+		acquired.StopHostSink()
+		_ = passive.close(acquired)
 		cancel()
 		_ = closeSubstrate(substrate)
 		return err
@@ -85,9 +97,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i.awaitAdmission {
 		acquired.SuspendForAdmission(runCtx)
 	}
-	if i.stepped.enabled {
-		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
-	} else {
+	if !i.stepped.enabled {
 		acquired.Begin(runCtx)
 	}
 	i.started = true
@@ -95,6 +105,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
+	i.passive = passive
 	return nil
 }
 
@@ -118,21 +129,31 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	}
 	i.mu.Lock()
 	cancel := i.cancel
+	if cancel == nil {
+		done := i.stopDone
+		i.mu.Unlock()
+		if done != nil {
+			<-done
+			return i.stopReport
+		}
+		return semdriver.CloseReport{Confirmed: true}
+	}
+	done := make(chan struct{})
+	i.stopDone = done
 	substrate := i.substrate
 	acquired := i.acquired
+	passive := i.passive
 	acquired.StopHostSink()
 	i.cancel = nil
+	i.passive = nil
 	i.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if acquired != nil {
-		acquired.ReleaseCatalogueState()
-	}
-	if err := closeSubstrate(substrate); err != nil {
-		return semdriver.CloseReport{Err: err}
-	}
-	return semdriver.CloseReport{Confirmed: true}
+	defer close(done)
+	passiveErr := passive.close(acquired)
+	cancel()
+	acquired.ReleaseCatalogueState()
+	err := errors.Join(passiveErr, closeSubstrate(substrate))
+	i.stopReport = semdriver.CloseReport{Confirmed: err == nil, Err: err}
+	return i.stopReport
 }
 
 func (i *instance) running() bool {

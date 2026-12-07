@@ -25,13 +25,14 @@ const (
 
 // Acquisition is one Vaillant acquisition owner tied to its own history session.
 type Acquisition struct {
-	poller         *vaillantSemanticPoller
-	substrate      Substrate
-	manager        *b503session.Manager
-	dispatcher     *RawFrameDispatcher
-	gate           *dispatcherGate
-	refreshCalls   atomic.Int32
-	stopBroadcasts func()
+	poller               *vaillantSemanticPoller
+	substrate            Substrate
+	manager              *b503session.Manager
+	dispatcher           *RawFrameDispatcher
+	gate                 *dispatcherGate
+	refreshCalls         atomic.Int32
+	stopBroadcasts       func()
+	passiveShadowWorkers sync.WaitGroup
 }
 
 type dispatcherGate struct {
@@ -262,7 +263,19 @@ func (a *Acquisition) AttachPassiveShadowProducer(ctx context.Context, deduplica
 	if a == nil {
 		return nil
 	}
-	return a.poller.AttachPassiveShadowProducer(ctx, deduplicator)
+	return a.poller.attachPassiveShadowProducer(ctx, deduplicator, &a.passiveShadowWorkers)
+}
+
+// WaitPassiveShadowProducer joins the passive subscription workers after cancellation.
+func (a *Acquisition) WaitPassiveShadowProducer() {
+	if a != nil {
+		a.passiveShadowWorkers.Wait()
+	}
+}
+
+// WatchObserver returns the shadow cache that records this owner's active watch keys.
+func (a *Acquisition) WatchObserver() engine.WatchObserver {
+	return a.poller.shadow
 }
 
 // Suspend stops acquisition at the next task boundary.

@@ -611,8 +611,12 @@ func TestVaillantOwnerAttachPassiveShadowProducerDedupSuppressedWriteStillInvali
 			)
 
 			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			if err := poller.AttachPassiveShadowProducer(ctx, deduplicator); err != nil {
+			acquired := &Acquisition{poller: poller}
+			t.Cleanup(func() {
+				cancel()
+				acquired.WaitPassiveShadowProducer()
+			})
+			if err := acquired.AttachPassiveShadowProducer(ctx, deduplicator); err != nil {
 				t.Fatalf("AttachPassiveShadowProducer() error = %v", err)
 			}
 
@@ -705,8 +709,12 @@ func TestVaillantOwnerAttachPassiveShadowProducerResubscribesAfterCriticalOverfl
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	if err := poller.AttachPassiveShadowProducer(ctx, deduplicator); err != nil {
+	acquired := &Acquisition{poller: poller}
+	t.Cleanup(func() {
+		cancel()
+		acquired.WaitPassiveShadowProducer()
+	})
+	if err := acquired.AttachPassiveShadowProducer(ctx, deduplicator); err != nil {
 		t.Fatalf("AttachPassiveShadowProducer() error = %v", err)
 	}
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feed the running eBUS instance's watch cache from passive bus traffic when
+  observe-first and broadcast listening enable the passive lane. Closes #643.
+
 - Merge decoded router energy broadcasts into the running eBUS instance's
   retained energy totals and forward the broadcast and accepted energy update
   to the host sink. Closes #642.

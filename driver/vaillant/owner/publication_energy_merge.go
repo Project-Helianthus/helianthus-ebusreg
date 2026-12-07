@@ -1,7 +1,6 @@
 package owner
 
 import (
-	"expvar"
 	"log"
 	"sync"
 	"time"
@@ -20,10 +19,10 @@ const (
 )
 
 var (
-	semanticEnergyMergesTotal     = expvar.NewMap("semantic_energy_merges_total")
-	semanticEnergyRejectionsTotal = expvar.NewMap("semantic_energy_rejections_total")
-	energyBroadcastSelectors      = expvar.NewMap("energy_broadcast_selectors")
-	energyBroadcastTransitions    = expvar.NewMap("energy_broadcast_freshness_transitions_total")
+	semanticEnergyMergesTotal     = metricMap("semantic_energy_merges_total")
+	semanticEnergyRejectionsTotal = metricMap("semantic_energy_rejections_total")
+	energyBroadcastSelectors      = metricMap("energy_broadcast_selectors")
+	energyBroadcastTransitions    = metricMap("energy_broadcast_freshness_transitions_total")
 )
 
 const (

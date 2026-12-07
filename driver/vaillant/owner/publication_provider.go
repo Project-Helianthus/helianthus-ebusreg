@@ -1,7 +1,6 @@
 package owner
 
 import (
-	"expvar"
 	"sync"
 	"time"
 
@@ -9,10 +8,10 @@ import (
 )
 
 var (
-	semanticStartupPhaseTransitionsTotal = expvar.NewMap("semantic_startup_phase_transitions_total")
-	semanticStartupCurrentPhase          = expvar.NewString("semantic_startup_current_phase")
-	semanticCacheEpoch                   = expvar.NewInt("semantic_cache_epoch")
-	semanticLiveEpoch                    = expvar.NewInt("semantic_live_epoch")
+	semanticStartupPhaseTransitionsTotal = metricMap("semantic_startup_phase_transitions_total")
+	semanticStartupCurrentPhase          = metricString("semantic_startup_current_phase")
+	semanticCacheEpoch                   = metricInt("semantic_cache_epoch")
+	semanticLiveEpoch                    = metricInt("semantic_live_epoch")
 )
 
 type semanticStartupPhase string

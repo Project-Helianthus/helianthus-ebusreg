@@ -12,6 +12,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 )
 
 type hostSinkCall struct {
@@ -123,6 +124,10 @@ func (s *steppedHostSink) SetNoSupportedHeatSourcePath(value bool) {
 
 func (s *steppedHostSink) SetEnergyClock(value func() time.Time) {
 	s.record("SetEnergyClock", value)
+}
+
+func (s *steppedHostSink) ApplyBroadcast(event router.BroadcastEvent) {
+	s.record("ApplyBroadcast", event)
 }
 
 func (s *steppedHostSink) PublishZoneUpdate(value output.Zone) {

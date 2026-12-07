@@ -8,6 +8,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 )
 
 const (
@@ -66,4 +67,6 @@ type Substrate struct {
 	Transport           transport.RawTransport
 	Lent                bool
 	RefreshRouterPlanes func() int
+	Router              *router.BusEventRouter
+	PassiveState        func() string
 }

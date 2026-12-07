@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Merge decoded router energy broadcasts into the running eBUS instance's
+  retained energy totals and forward the broadcast and accepted energy update
+  to the host sink. Closes #642.
+
 - Let a host call discovery, write configuration and time programs, and
   read the watch summary for a running eBUS driver instance. Closes #641.
 

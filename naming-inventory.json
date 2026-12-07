@@ -451,6 +451,9 @@
     "driver/vaillant/owner/owner_config.go",
     "driver/vaillant/owner/host_sink.go",
     "driver/vaillant/owner/host_sink_test.go",
+    "driver/vaillant/owner/acquisition.go",
+    "driver/vaillant/owner/publication_broadcast_energy.go",
+    "driver/vaillant/owner/publication_broadcast_energy_test.go",
     "driver/vaillant/owner/retained_view.go",
     "driver/vaillant/writes/testdata/pre_port_writes.json",
     "ebusreg.go",
@@ -7417,7 +7420,7 @@
     {
       "owning_file": "driver/vaillant/owner/host_sink.go",
       "identity": {
-        "lexical_location": 18,
+        "lexical_location": 19,
         "declaration": "HostSink"
       },
       "current_name": "HostSink",
@@ -7439,7 +7442,74 @@
     {
       "owning_file": "driver/vaillant/owner/host_sink.go",
       "identity": {
-        "lexical_location": 66,
+        "lexical_location": 44,
+        "declaration": "ApplyBroadcast"
+      },
+      "current_name": "ApplyBroadcast",
+      "target": "ApplyBroadcast",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/host_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/owner/publication_broadcast_energy.go",
+        "driver/vaillant/owner/host_sink_test.go",
+        "driver/ebus_host_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 70,
+        "declaration": "Router"
+      },
+      "current_name": "Router",
+      "target": "Router",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/owner/acquisition.go",
+        "driver/vaillant/owner/publication_broadcast_energy_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 71,
+        "declaration": "PassiveState"
+      },
+      "current_name": "PassiveState",
+      "target": "PassiveState",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/owner/acquisition.go",
+        "driver/vaillant/owner/publication_broadcast_energy_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/host_sink.go",
+      "identity": {
+        "lexical_location": 68,
         "declaration": "StopHostSink"
       },
       "current_name": "StopHostSink",

@@ -102,18 +102,18 @@ func (a *Acquisition) AvailabilityAt(ctx context.Context, target byte) B503Avail
 		return AvailabilityUnknown
 	}
 	a.manager.MarkQualifiedTarget(target)
-	if a.manager.TargetBlocked(target) {
-		return AvailabilityUnknown
-	}
-	if a.manager.LastRefreshTransportDown() {
-		return AvailabilityTransportDown
-	}
 	snapshot := a.manager.StatusSnapshot()
 	if snapshot.State == b503session.Refreshing {
 		return AvailabilityUnknown
 	}
 	if snapshot.Owned {
 		return AvailabilitySessionBusy
+	}
+	if a.manager.TargetBlocked(target) {
+		return AvailabilityUnknown
+	}
+	if a.manager.LastRefreshTransportDown() {
+		return AvailabilityTransportDown
 	}
 	_, err := a.dispatcher.Invoke(ctx, target, b503.EncodeCurrentError())
 	if err == nil {

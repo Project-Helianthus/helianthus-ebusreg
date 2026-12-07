@@ -78,12 +78,13 @@ func TestAcquisitionB503AvailabilityTracksSessionOwnershipAndRefresh(t *testing.
 			}
 		})
 	bus := newB503DispatcherMockBus()
+	bus.setResp([2]byte{0, 3}, []byte{1})
 	dispatcher := NewRawFrameDispatcher(bus, adapterSource, nil, manager, 0)
 	acquired := &Acquisition{dispatcher: dispatcher, manager: manager}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	const target = 0
-	if _, err := manager.Enable(ctx); err != nil {
+	if _, err := acquired.LiveMonitor(ctx, "enable", "", target); err != nil {
 		t.Fatal(err)
 	}
 	if got := acquired.AvailabilityAt(ctx, target); got != "SESSION_BUSY" {
@@ -123,7 +124,8 @@ func TestAcquisitionB503AvailabilityTracksSessionOwnershipAndRefresh(t *testing.
 	if got := acquired.AvailabilityAt(ctx, target); got != "UNKNOWN" {
 		t.Errorf("cleanup-fenced availability = %q, want UNKNOWN", got)
 	}
-	if len(bus.calls) != 0 {
-		t.Errorf("session-gated operations emitted frames: %+v", bus.calls)
+	want := []protocol.Frame{{Source: adapterSource, Target: target, Primary: 0xb5, Secondary: 3, Data: []byte{0, 3}}}
+	if !reflect.DeepEqual(bus.calls, want) {
+		t.Errorf("session-gated operations emitted frames: %+v, want only enable: %+v", bus.calls, want)
 	}
 }

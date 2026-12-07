@@ -54,6 +54,12 @@ func TestFactoryB503LiveMonitorSharesTheInstanceSession(t *testing.T) {
 	}
 	assertFactoryB503Session(t, factory, "first", 0x08, "Active", true)
 	assertFactoryB503Session(t, factory, "second", target, "Idle", false)
+	if got, err := factory.AvailabilityAt("first", ctx, target); err != nil || got != "SESSION_BUSY" {
+		t.Errorf("owned explicit availability = %q, %v, want SESSION_BUSY", got, err)
+	}
+	if got, err := factory.Availability("first", ctx); err != nil || got != "SESSION_BUSY" {
+		t.Errorf("owned default availability = %q, %v, want SESSION_BUSY", got, err)
+	}
 	assertFactoryB503Denials(t, factory, enabled.IssuerToken, target)
 	read, err := factory.LiveMonitor("first", ctx, "read", "", target)
 	if err != nil || read.RawHex != "ab01" || read.Disabled || read.IssuerToken != "" {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let a host read current Vaillant errors and service slots and their history
+  from a running eBUS instance. Preserve completed error history records when
+  a later read fails. Closes #647.
+
 - Let the Vaillant driver identify strong discovery replies and report which
   traffic families it implements to the eBUS engine. Closes #646.
 

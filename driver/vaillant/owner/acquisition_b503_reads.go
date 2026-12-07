@@ -1,0 +1,167 @@
+package owner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
+)
+
+// B503Current contains the current slots and the first occupied slot.
+type B503Current struct {
+	FirstActiveError *int
+	Slots            []*int
+}
+
+// B503HistoryRecord contains the returned index and its decoded slots.
+type B503HistoryRecord struct {
+	Index            int
+	FirstActiveError *int
+	Slots            []*int
+}
+
+// B503HistoryFailure describes where a history list stopped.
+type B503HistoryFailure struct {
+	Index   int
+	Code    string
+	Message string
+}
+
+// B503HistoryList contains the records read before the first failure, if any.
+type B503HistoryList struct {
+	Records []B503HistoryRecord
+	Failure *B503HistoryFailure
+}
+
+// B503ReadError carries the operation's public error code and message.
+type B503ReadError struct {
+	Code    string
+	Message string
+}
+
+// Error returns the public error message.
+func (e *B503ReadError) Error() string { return e.Message }
+
+// ErrorsGet reads the current error slots.
+func (a *Acquisition) ErrorsGet(ctx context.Context, target byte) (B503Current, *B503ReadError) {
+	return a.readB503Current(ctx, target, b503.EncodeCurrentError(), b503.DecodeCurrentError)
+}
+
+// ServiceCurrentGet reads the current service slots.
+func (a *Acquisition) ServiceCurrentGet(ctx context.Context, target byte) (B503Current, *B503ReadError) {
+	return a.readB503Current(ctx, target, b503.EncodeCurrentService(), b503.DecodeCurrentService)
+}
+
+func (a *Acquisition) readB503Current(ctx context.Context, target byte, payload []byte, decode func([]byte) (b503.ErrorSlots, error)) (B503Current, *B503ReadError) {
+	response, err := a.Invoke(ctx, target, payload)
+	if err != nil {
+		return B503Current{}, b503OperationError(err)
+	}
+	decoded, err := decode(response)
+	if err != nil {
+		return B503Current{}, b503ReadError("DECODE_FAILED", err)
+	}
+	slots := make([]*int, len(decoded.Slots))
+	for index, value := range decoded.Slots {
+		if value != b503.EmptySlot {
+			slot := int(value)
+			slots[index] = &slot
+		}
+	}
+	first, present := decoded.FirstActive()
+	result := B503Current{Slots: slots}
+	if present {
+		value := int(first)
+		result.FirstActiveError = &value
+	}
+	return result, nil
+}
+
+// ErrorHistory reads the error history record selected by the device.
+func (a *Acquisition) ErrorHistory(ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
+	read, err := readErrorHistory(ctx, a.dispatcher, target, nil)
+	return b503HistoryResult(read, err)
+}
+
+// ServiceHistory reads the service history record selected by the device.
+func (a *Acquisition) ServiceHistory(ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
+	read, err := readServiceHistory(ctx, a.dispatcher, target, nil)
+	return b503HistoryResult(read, err)
+}
+
+// ErrorsHistoryList reads the default number of error history records in index order.
+func (a *Acquisition) ErrorsHistoryList(ctx context.Context, target byte) (B503HistoryList, *B503ReadError) {
+	list, err := readErrorHistoryList(ctx, a.dispatcher, target, nil)
+	result := B503HistoryList{Records: make([]B503HistoryRecord, 0, len(list.Items))}
+	for _, read := range list.Items {
+		result.Records = append(result.Records, b503HistoryRecord(read))
+	}
+	if stop := list.Stop; stop != nil {
+		failure := &B503HistoryFailure{Index: int(stop.Index), Message: stop.Detail}
+		switch stop.Code {
+		case historyCodeEcho:
+			failure.Code = "DECODE_FAILED"
+			failure.Message = fmt.Sprintf("requested history index %d, device echoed %d", stop.Index, *stop.ReturnedIndex)
+		case historyCodeDecode:
+			failure.Code = "DECODE_FAILED"
+		default:
+			failure.Code = b503OperationError(err).Code
+		}
+		result.Failure = failure
+	}
+	return result, nil
+}
+
+func b503HistoryResult(read output.HistoryRead, err error) (B503HistoryRecord, *B503ReadError) {
+	if read.DecodeError != "" {
+		return B503HistoryRecord{}, b503ReadError("DECODE_FAILED", err)
+	}
+	if err != nil {
+		return B503HistoryRecord{}, b503OperationError(err)
+	}
+	return b503HistoryRecord(read), nil
+}
+
+func b503HistoryRecord(read output.HistoryRead) B503HistoryRecord {
+	record := B503HistoryRecord{Index: int(*read.ReturnedIndex), Slots: make([]*int, len(read.Slots))}
+	for index, slot := range read.Slots {
+		if !slot.Empty {
+			value := int(slot.Value)
+			record.Slots[index] = &value
+			if record.FirstActiveError == nil {
+				first := value
+				record.FirstActiveError = &first
+			}
+		}
+	}
+	return record
+}
+
+func b503OperationError(err error) *B503ReadError {
+	switch {
+	case errors.Is(err, b503session.ErrTransportDown):
+		return b503ReadError("TRANSPORT_DOWN", nil)
+	case errors.Is(err, b503session.ErrSessionBusy),
+		errors.Is(err, b503session.ErrWrongToken),
+		errors.Is(err, b503session.ErrTargetMismatch):
+		return b503ReadError("SESSION_BUSY", nil)
+	case errors.Is(err, b503session.ErrCleanupPending):
+		return b503ReadError("UNKNOWN", nil)
+	case errors.Is(err, b503session.ErrNotActive):
+		return b503ReadError("SESSION_BUSY", nil)
+	default:
+		return b503ReadError("UPSTREAM_RPC_FAILED", err)
+	}
+}
+
+func b503ReadError(code string, detail error) *B503ReadError {
+	message := "b503mcp: " + code
+	if detail != nil {
+		message += ": " + detail.Error()
+	}
+	return &B503ReadError{Code: code, Message: message}
+}

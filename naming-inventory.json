@@ -424,6 +424,12 @@
     "catalog/vaillant/tunnel_test.go",
     "driver/ebus_admission.go",
     "driver/ebus_admission_test.go",
+    "driver/ebus_discovery.go",
+    "driver/ebus_writers.go",
+    "driver/ebus_watch.go",
+    "driver/ebus_discovery_test.go",
+    "driver/ebus_writers_test.go",
+    "driver/ebus_watch_test.go",
     "driver/ebus_factory_index.go",
     "driver/ebus_factory_index_test.go",
     "driver/ebus_factory_registry.go",
@@ -436,6 +442,12 @@
     "driver/vaillant/output/view_registration.go",
     "driver/vaillant/owner/acquisition_admission.go",
     "driver/vaillant/owner/acquisition_admission_test.go",
+    "driver/vaillant/owner/acquisition_discovery.go",
+    "driver/vaillant/owner/acquisition_writers.go",
+    "driver/vaillant/owner/acquisition_watch.go",
+    "driver/vaillant/owner/acquisition_discovery_test.go",
+    "driver/vaillant/owner/acquisition_writers_test.go",
+    "driver/vaillant/owner/acquisition_watch_test.go",
     "driver/vaillant/owner/owner_config.go",
     "driver/vaillant/owner/host_sink.go",
     "driver/vaillant/owner/host_sink_test.go",
@@ -6886,6 +6898,370 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_factory_index.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_discovery.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "ConfirmB524Coherent"
+      },
+      "current_name": "ConfirmB524Coherent",
+      "target": "ConfirmB524Coherent",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_discovery.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "EnqueueDiscoveryRefresh"
+      },
+      "current_name": "EnqueueDiscoveryRefresh",
+      "target": "EnqueueDiscoveryRefresh",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_discovery.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "EnqueueAddressIdentityProbe"
+      },
+      "current_name": "EnqueueAddressIdentityProbe",
+      "target": "EnqueueAddressIdentityProbe",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_writers.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "SetBoilerConfig"
+      },
+      "current_name": "SetBoilerConfig",
+      "target": "SetBoilerConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_writers.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "SetSystemConfig"
+      },
+      "current_name": "SetSystemConfig",
+      "target": "SetSystemConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_writers.go",
+      "identity": {
+        "lexical_location": 30,
+        "declaration": "SetZoneTimeProgram"
+      },
+      "current_name": "SetZoneTimeProgram",
+      "target": "SetZoneTimeProgram",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_writers.go",
+      "identity": {
+        "lexical_location": 39,
+        "declaration": "SetDhwTimeProgram"
+      },
+      "current_name": "SetDhwTimeProgram",
+      "target": "SetDhwTimeProgram",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_watch.go",
+      "identity": {
+        "lexical_location": 9,
+        "declaration": "WatchSummary"
+      },
+      "current_name": "WatchSummary",
+      "target": "WatchSummary",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_watch.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_watch_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_discovery.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "ConfirmB524Coherent"
+      },
+      "current_name": "ConfirmB524Coherent",
+      "target": "ConfirmB524Coherent",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_discovery.go",
+      "identity": {
+        "lexical_location": 11,
+        "declaration": "EnqueueDiscoveryRefresh"
+      },
+      "current_name": "EnqueueDiscoveryRefresh",
+      "target": "EnqueueDiscoveryRefresh",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_discovery.go",
+      "identity": {
+        "lexical_location": 16,
+        "declaration": "EnqueueAddressIdentityProbe"
+      },
+      "current_name": "EnqueueAddressIdentityProbe",
+      "target": "EnqueueAddressIdentityProbe",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_discovery.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_discovery.go",
+        "driver/vaillant/owner/acquisition_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_writers.go",
+      "identity": {
+        "lexical_location": 10,
+        "declaration": "ConfigWriteResult"
+      },
+      "current_name": "ConfigWriteResult",
+      "target": "ConfigWriteResult",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers.go",
+        "driver/vaillant/owner/acquisition_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_writers.go",
+      "identity": {
+        "lexical_location": 13,
+        "declaration": "SetBoilerConfig"
+      },
+      "current_name": "SetBoilerConfig",
+      "target": "SetBoilerConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers.go",
+        "driver/vaillant/owner/acquisition_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_writers.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "SetSystemConfig"
+      },
+      "current_name": "SetSystemConfig",
+      "target": "SetSystemConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers.go",
+        "driver/vaillant/owner/acquisition_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_writers.go",
+      "identity": {
+        "lexical_location": 23,
+        "declaration": "SetZoneTimeProgram"
+      },
+      "current_name": "SetZoneTimeProgram",
+      "target": "SetZoneTimeProgram",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers.go",
+        "driver/vaillant/owner/acquisition_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_writers.go",
+      "identity": {
+        "lexical_location": 29,
+        "declaration": "SetDhwTimeProgram"
+      },
+      "current_name": "SetDhwTimeProgram",
+      "target": "SetDhwTimeProgram",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_writers.go",
+        "driver/vaillant/owner/acquisition_writers_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_watch.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "WatchSummary"
+      },
+      "current_name": "WatchSummary",
+      "target": "WatchSummary",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_watch.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_watch.go",
+        "driver/vaillant/owner/acquisition_watch_test.go"
       ]
     },
     {

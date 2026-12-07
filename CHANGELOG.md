@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let a host call discovery, write configuration and time programs, and
+  read the watch summary for a running eBUS driver instance. Closes #641.
+
 - Reuse already published Vaillant owner metrics of the expected type,
   preserving their names and values when a host registers them first.
   Closes #640.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let a host list devices and planes and invoke device methods through the
+  registry and router of a running eBUS instance. Closes #650.
+
 - Let a configured eBUS instance open its transport and own its bus,
   device registry, router and bus observability. Closes #649.
 

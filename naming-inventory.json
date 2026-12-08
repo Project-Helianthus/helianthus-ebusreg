@@ -683,6 +683,8 @@
     "driver/rows/native/b519_rows.go",
     "driver/ebus_substrate.go",
     "driver/ebus_substrate_test.go",
+    "driver/ebus_views.go",
+    "driver/ebus_views_test.go",
     "driver/vaillant/owner/topology_seed.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
@@ -7790,6 +7792,48 @@
       "consumer_files": [
         "driver/ebus_b503_reads.go",
         "driver/vaillant/owner/acquisition_b503_reads_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_views.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "Registry"
+      },
+      "current_name": "Registry",
+      "target": "Registry",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_views.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "Router"
+      },
+      "current_name": "Router",
+      "target": "Router",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_views_test.go"
       ]
     },
     {

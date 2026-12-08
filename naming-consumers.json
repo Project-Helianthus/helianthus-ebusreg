@@ -57,6 +57,8 @@
         "driver/rows/native/b519_rows.go",
         "driver/ebus_substrate.go",
         "driver/ebus_substrate_test.go",
+        "driver/ebus_views.go",
+        "driver/ebus_views_test.go",
         "driver/vaillant/owner/topology_seed.go"
       ],
       "missing_files": [],
@@ -110,6 +112,7 @@
         "driver/vaillant/output/schedule_registration.go",
         "driver/ebus_substrate.go",
         "driver/ebus_substrate_test.go",
+        "driver/ebus_views_test.go",
         "driver/vaillant/owner/topology_seed.go"
       ],
       "generic_or_dynamic_review_paths": [

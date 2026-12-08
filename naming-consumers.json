@@ -5109,6 +5109,14 @@
     "renew affected release evidence and validate lowercase public page targets before shipping"
   ],
   "coordinated_contract": {
+    "ebusreg_registered_view": {
+      "companion": "Project-Helianthus/helianthus-gateway#1798",
+      "namespace": "ebusreg",
+      "declared_root": "ebusreg_query",
+      "graphql_field": "ebusreg_ebusreg_query",
+      "local_root_members": "query.*",
+      "document_sink_callback": "BroadcastAt(plane string, values map[string]any, observedAt time.Time)"
+    },
     "standard07": "Only outdoor_temperature for the matched 0700/0702 quantities; old keys absent.",
     "b524": "Existing OP02 canonical_name and exact open questions; no legacy_name/display_alias fields. OP06 native_label remains evidence only.",
     "qualification": "Synthetic correctness establishes no native support or physical validation.",

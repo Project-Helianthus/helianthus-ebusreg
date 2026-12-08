@@ -7028,6 +7028,27 @@
       ]
     },
     {
+      "owning_file": "driver/vaillant/output/view_registration.go",
+      "identity": {
+        "lexical_location": 140,
+        "occurrence": 0
+      },
+      "current_name": "ebusreg_query",
+      "target": "ebusreg_query",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/view_registration.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_factory_registry_test.go"
+      ]
+    },
+    {
       "owning_file": "driver/vaillant/owner/engine_observation_criteria.go",
       "identity": {
         "lexical_location": 10,
@@ -8561,7 +8582,49 @@
     {
       "owning_file": "driver/ebus_document_sink.go",
       "identity": {
-        "lexical_location": 31,
+        "lexical_location": 32,
+        "declaration": "TimestampedDocumentSink"
+      },
+      "current_name": "TimestampedDocumentSink",
+      "target": "TimestampedDocumentSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 34,
+        "declaration": "BroadcastAt"
+      },
+      "current_name": "BroadcastAt",
+      "target": "BroadcastAt",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 38,
         "declaration": "AttachDocumentSink"
       },
       "current_name": "AttachDocumentSink",

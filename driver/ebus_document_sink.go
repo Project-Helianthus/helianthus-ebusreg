@@ -27,6 +27,13 @@ type DocumentSink interface {
 	Undeliverable(plane string, err error)
 }
 
+// TimestampedDocumentSink receives BroadcastAt in place of Broadcast for
+// broadcasts forwarded by the retained energy owner.
+type TimestampedDocumentSink interface {
+	DocumentSink
+	BroadcastAt(plane string, values map[string]any, observedAt time.Time)
+}
+
 // AttachDocumentSink registers a document sink for the instance before Start.
 func (f *Factory) AttachDocumentSink(key semdriver.InstanceKey, sink DocumentSink) error {
 	switch value := reflect.ValueOf(sink); value.Kind() {
@@ -200,13 +207,25 @@ func (s documentHostSink) ApplyWindowEnergy(channel, usage, period, label string
 }
 
 func (s documentHostSink) ApplyBroadcast(event router.BroadcastEvent) {
+	s.sink.Broadcast(event.Plane, broadcastDocumentValues(event))
+}
+
+func (s documentHostSink) ApplyBroadcastAt(event router.BroadcastEvent, observedAt time.Time) {
+	if sink, ok := s.sink.(TimestampedDocumentSink); ok {
+		sink.BroadcastAt(event.Plane, broadcastDocumentValues(event), observedAt)
+		return
+	}
+	s.ApplyBroadcast(event)
+}
+
+func broadcastDocumentValues(event router.BroadcastEvent) map[string]any {
 	values := make(map[string]any)
 	for name, value := range event.Values {
 		if value.Valid {
 			values[name] = value.Value
 		}
 	}
-	s.sink.Broadcast(event.Plane, values)
+	return values
 }
 
 func (s documentHostSink) PublishZoneUpdate(value output.Zone) {

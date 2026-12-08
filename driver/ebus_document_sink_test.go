@@ -62,6 +62,19 @@ func (s *recordingDocumentSink) Undeliverable(plane string, err error) {
 	s.calls = append(s.calls, documentSinkCall{"undeliverable", plane, false, err})
 }
 
+type observedBroadcast struct {
+	values     map[string]any
+	observedAt time.Time
+}
+
+type recordingTimestampedDocumentSink struct {
+	*recordingDocumentSink
+}
+
+func (s recordingTimestampedDocumentSink) BroadcastAt(plane string, values map[string]any, observedAt time.Time) {
+	s.calls = append(s.calls, documentSinkCall{"broadcast_at", plane, false, observedBroadcast{values, observedAt}})
+}
+
 func TestDocumentSinkMatchesTypedInstanceCallbacks(t *testing.T) {
 	for _, preload := range []bool{false, true} {
 		name := "stepped_discovery"
@@ -370,6 +383,73 @@ func TestDocumentSinkForwardsPlainValues(t *testing.T) {
 	}
 	if !reflect.DeepEqual(sink.calls[1:], want) {
 		t.Fatalf("plain callbacks = %#v, want %#v", sink.calls[1:], want)
+	}
+}
+
+func TestDocumentSinkSharesRetainedBroadcastObservationTime(t *testing.T) {
+	for _, name := range []string{"legacy", "timestamped"} {
+		t.Run(name, func(t *testing.T) {
+			observedAt := time.Date(2041, time.February, 3, 12, 0, 0, 123, time.FixedZone("fixture", 3600))
+			readAt := observedAt.Add(11250 * time.Millisecond)
+			recorder := &recordingDocumentSink{}
+			var sink DocumentSink = recorder
+			if name == "timestamped" {
+				sink = recordingTimestampedDocumentSink{recorder}
+			}
+			acquired := owner.NewAcquisition(owner.Config{HostSink: documentHostSink{sink: sink}}, owner.Substrate{})
+			state := acquired.RetainedView().(interface {
+				ApplyBroadcast(router.BroadcastEvent) (*output.EnergyTotals, bool)
+				SetEnergyClock(func() time.Time)
+			})
+			now := observedAt
+			state.SetEnergyClock(func() time.Time {
+				sampled := now
+				now = readAt
+				return sampled
+			})
+			recorder.calls = nil
+
+			decoded := map[string]any{
+				"wh": float32(12500), "source": "gas", "usage": "heating", "period": "day",
+				"year": uint16(2041), "month": uint8(2), "day": uint8(3),
+			}
+			values := map[string]types.Value{"invalid": {Value: "omit"}}
+			for field, value := range decoded {
+				values[field] = types.Value{Valid: true, Value: value}
+			}
+			totals, accepted := state.ApplyBroadcast(router.BroadcastEvent{Plane: "test_plane", Values: values})
+			if !accepted || totals == nil {
+				t.Fatal("synthetic broadcast was not retained")
+			}
+			series := totals.Gas.Climate
+			if series.Today != 12.5 || series.TodayMeta.Provenance != output.EnergyProvenanceBroadcast ||
+				series.TodayMeta.AgeSeconds != readAt.Sub(observedAt).Seconds() {
+				t.Fatalf("retained energy = %v, metadata = %+v", series.Today, series.TodayMeta)
+			}
+
+			if totals, accepted := state.ApplyBroadcast(router.BroadcastEvent{Plane: "other_plane"}); accepted || totals != nil {
+				t.Fatal("empty broadcast changed retained energy")
+			}
+			want := []documentSinkCall{
+				{"broadcast", "test_plane", false, decoded},
+				{"broadcast", "other_plane", false, map[string]any{}},
+			}
+			if name == "timestamped" {
+				want = []documentSinkCall{
+					{"broadcast_at", "test_plane", false, observedBroadcast{decoded, observedAt}},
+					{"broadcast_at", "other_plane", false, observedBroadcast{map[string]any{}, readAt}},
+				}
+			}
+			if !reflect.DeepEqual(recorder.calls, want) {
+				t.Fatalf("broadcast callbacks = %#v, want %#v", recorder.calls, want)
+			}
+			if name == "timestamped" {
+				received := recorder.calls[0].value.(observedBroadcast).observedAt
+				if received != observedAt || readAt.Sub(received).Seconds() != series.TodayMeta.AgeSeconds {
+					t.Fatalf("callback time = %v, want %v at retained age %v", received, observedAt, series.TodayMeta.AgeSeconds)
+				}
+			}
+		})
 	}
 }
 

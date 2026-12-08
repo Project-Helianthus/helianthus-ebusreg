@@ -30,17 +30,23 @@ func (provider *retainedSemanticState) ApplyBroadcast(event router.BroadcastEven
 	if provider == nil || provider.energyMerge == nil {
 		return nil, false
 	}
-	now := provider.energyNow()
+	observedAt := provider.energyNow()
 	provider.mu.Lock()
 	if sink := provider.hostSink.active(); sink != nil {
-		sink.ApplyBroadcast(event)
+		if timestamped, ok := sink.(interface {
+			ApplyBroadcastAt(router.BroadcastEvent, time.Time)
+		}); ok {
+			timestamped.ApplyBroadcastAt(event, observedAt)
+		} else {
+			sink.ApplyBroadcast(event)
+		}
 	}
-	accepted := provider.applyEnergy(event.Values, now)
+	accepted := provider.applyEnergy(event.Values, observedAt)
 	provider.mu.Unlock()
 	if !accepted {
 		return nil, false
 	}
-	provider.retainEnergySnapshot(now)
+	provider.retainEnergySnapshot(observedAt)
 	return provider.EnergyTotals(), true
 }
 

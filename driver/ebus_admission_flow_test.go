@@ -274,10 +274,13 @@ func TestFactoryDispatchesCannotSendAcrossReadmission(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			built, _, _ := startRetainedWriterFixture(t)
-			drainRetainedCalls(t, built)
-			retainedCallsFrames(built)
 			f, key := built.factory, built.key
 			admitFactoryInstance(t, built, 0x31, 0x36)
+			// The fixture has seeded the writers. Its queued priming belongs to the startup admission.
+			drainRetainedCalls(t, built)
+			if frames := retainedCallsFrames(built); len(frames) != 0 {
+				t.Fatalf("startup priming sent after admission changed: %d frames, first %s", len(frames), frames[0])
+			}
 			acquired, dispatch, cancel, err := f.admittedAcquisition(key, context.Background())
 			if err != nil {
 				t.Fatal(err)

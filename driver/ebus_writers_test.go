@@ -281,8 +281,13 @@ func startRetainedWriterFixture(t *testing.T) (*instance, *retainedWriterSink, *
 		t.Fatal(err)
 	}
 	startSteppedPassFixture(t, built, newIndexedSession(built.key))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	seedCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	ctx, release := built.acquired.AdmissionContext(seedCtx)
+	if ctx == nil {
+		t.Fatal("writer fixture did not admit its startup source")
+	}
+	defer release()
 	for _, step := range []string{"discovery", "schedules"} {
 		if err := built.RunRefreshStep(ctx, step); err != nil || ctx.Err() != nil {
 			t.Fatalf("writer fixture %s: %v (context: %v)", step, err, ctx.Err())

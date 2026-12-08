@@ -70,17 +70,18 @@ type Config struct {
 
 // Substrate is the substrate type of the Vaillant owner.
 type Substrate struct {
-	Registry             *registry.DeviceRegistry
-	Bus                  *protocol.Bus
-	Transport            transport.RawTransport
-	PassiveTransport     transport.RawTransport
-	AttachActiveObserver func(protocol.BusObserver) (detach func())
-	Lent                 bool
-	RefreshRouterPlanes  func() int
-	Router               *router.BusEventRouter
-	PassiveState         func() string
-	Observability        *engine.BusObservabilityStore
-	CloseTransport       func() error
+	Registry               *registry.DeviceRegistry
+	Bus                    *protocol.Bus
+	Transport              transport.RawTransport
+	PassiveTransport       transport.RawTransport
+	AttachActiveObserver   func(protocol.BusObserver) (detach func())
+	Lent                   bool
+	RefreshRouterPlanes    func() int
+	Router                 *router.BusEventRouter
+	PassiveState           func() string
+	Observability          *engine.BusObservabilityStore
+	CloseTransport         func() error
+	IdentificationEvidence *engine.IdentificationEvidenceStore
 }
 
 // RefreshEnergyFreshnessMetrics updates freshness metrics for a passive-state change.

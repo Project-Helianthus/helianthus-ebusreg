@@ -700,7 +700,11 @@
     "driver/ebus_source_selection_test.go",
     "driver/ebus_start_scan_decisions.go",
     "driver/ebus_start_scan_decisions_test.go",
-    "driver/ebus_static_seed.go"
+    "driver/ebus_static_seed.go",
+    "driver/ebus_bus_views.go",
+    "driver/ebus_bus_views_test.go",
+    "driver/vaillant/owner/acquisition_bus.go",
+    "driver/vaillant/owner/acquisition_bus_test.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
@@ -221120,6 +221124,288 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "BusSummary"
+      },
+      "current_name": "BusSummary",
+      "target": "BusSummary",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "BusMessages"
+      },
+      "current_name": "BusMessages",
+      "target": "BusMessages",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 30,
+        "declaration": "BusPeriodicity"
+      },
+      "current_name": "BusPeriodicity",
+      "target": "BusPeriodicity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 39,
+        "declaration": "BusProtocolSpecimens"
+      },
+      "current_name": "BusProtocolSpecimens",
+      "target": "BusProtocolSpecimens",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 48,
+        "declaration": "BusIdentificationEvidence"
+      },
+      "current_name": "BusIdentificationEvidence",
+      "target": "BusIdentificationEvidence",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_bus_views.go",
+      "identity": {
+        "lexical_location": 57,
+        "declaration": "BusMetrics"
+      },
+      "current_name": "BusMetrics",
+      "target": "BusMetrics",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_bus_views.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "BusSnapshot"
+      },
+      "current_name": "BusSnapshot",
+      "target": "BusSnapshot",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 11,
+        "declaration": "BusMessages"
+      },
+      "current_name": "BusMessages",
+      "target": "BusMessages",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 16,
+        "declaration": "BusPeriodicity"
+      },
+      "current_name": "BusPeriodicity",
+      "target": "BusPeriodicity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "BusProtocolSpecimens"
+      },
+      "current_name": "BusProtocolSpecimens",
+      "target": "BusProtocolSpecimens",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 26,
+        "declaration": "BusIdentificationEvidence"
+      },
+      "current_name": "BusIdentificationEvidence",
+      "target": "BusIdentificationEvidence",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_bus.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "BusMetrics"
+      },
+      "current_name": "BusMetrics",
+      "target": "BusMetrics",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_bus.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_bus_views.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 84,
+        "declaration": "IdentificationEvidence"
+      },
+      "current_name": "IdentificationEvidence",
+      "target": "IdentificationEvidence",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go",
+        "driver/ebus_bus_views_test.go",
+        "driver/vaillant/owner/acquisition_bus.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
       ]
     }
   ],

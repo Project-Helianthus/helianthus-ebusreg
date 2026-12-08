@@ -75,7 +75,11 @@
         "driver/ebus_source_selection_test.go",
         "driver/ebus_start_scan_decisions.go",
         "driver/ebus_start_scan_decisions_test.go",
-        "driver/ebus_static_seed.go"
+        "driver/ebus_static_seed.go",
+        "driver/ebus_bus_views.go",
+        "driver/ebus_bus_views_test.go",
+        "driver/vaillant/owner/acquisition_bus.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -145,7 +149,11 @@
         "driver/ebus_source_selection_test.go",
         "driver/ebus_start_scan_decisions.go",
         "driver/ebus_start_scan_decisions_test.go",
-        "driver/ebus_static_seed.go"
+        "driver/ebus_static_seed.go",
+        "driver/ebus_bus_views.go",
+        "driver/ebus_bus_views_test.go",
+        "driver/vaillant/owner/acquisition_bus.go",
+        "driver/vaillant/owner/acquisition_bus_test.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

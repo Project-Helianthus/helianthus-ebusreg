@@ -41,6 +41,14 @@ func boilerStatusTierTaskKey(tier boilerStatusTier) semanticTaskKey {
 	}
 }
 
+func (p *vaillantSemanticPoller) enqueuePrimingTask(ctx context.Context, key semanticTaskKey, priority semanticTaskPriority, refresh func(context.Context)) {
+	if dispatch := admissionFromContext(ctx); dispatch != nil {
+		dispatch.owner.enqueueAdmittedTask(dispatch.generation, key, priority, refresh)
+		return
+	}
+	p.enqueueTask(key, priority, refresh)
+}
+
 func (p *vaillantSemanticPoller) enqueueBoilerStatusPriming(ctx context.Context) {
 	if p == nil {
 		return
@@ -55,7 +63,7 @@ func (p *vaillantSemanticPoller) enqueueBoilerStatusPriming(ctx context.Context)
 		return
 	}
 	for _, schedule := range p.boilerStatusTierSchedules() {
-		p.enqueueTask(boilerStatusTierTaskKey(schedule.tier), schedule.priority, p.boilerStatusTierTask(schedule.tier))
+		p.enqueuePrimingTask(ctx, boilerStatusTierTaskKey(schedule.tier), schedule.priority, p.boilerStatusTierTask(schedule.tier))
 	}
 }
 
@@ -74,11 +82,11 @@ func (p *vaillantSemanticPoller) enqueueControllerSemanticPriming(ctx context.Co
 		p.refreshEnergy(ctx)
 		return
 	}
-	p.enqueueTask(semanticTaskRefreshConfig, semanticTaskPriorityHigh, p.refreshConfig)
-	p.enqueueTask(semanticTaskRefreshCircuits, semanticTaskPriorityMedium, p.refreshCircuits)
-	p.enqueueTask(semanticTaskRefreshSystem, semanticTaskPriorityMedium, p.refreshSystem)
-	p.enqueueTask(semanticTaskRefreshRadioDevices, semanticTaskPriorityMedium, p.refreshRadioDevices)
-	p.enqueueTask(semanticTaskRefreshEnergy, semanticTaskPriorityMedium, p.refreshEnergy)
+	p.enqueuePrimingTask(ctx, semanticTaskRefreshConfig, semanticTaskPriorityHigh, p.refreshConfig)
+	p.enqueuePrimingTask(ctx, semanticTaskRefreshCircuits, semanticTaskPriorityMedium, p.refreshCircuits)
+	p.enqueuePrimingTask(ctx, semanticTaskRefreshSystem, semanticTaskPriorityMedium, p.refreshSystem)
+	p.enqueuePrimingTask(ctx, semanticTaskRefreshRadioDevices, semanticTaskPriorityMedium, p.refreshRadioDevices)
+	p.enqueuePrimingTask(ctx, semanticTaskRefreshEnergy, semanticTaskPriorityMedium, p.refreshEnergy)
 }
 
 func (p *vaillantSemanticPoller) refreshStartupSemanticPlanes(ctx context.Context) {

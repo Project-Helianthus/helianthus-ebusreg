@@ -383,13 +383,21 @@ func (p *vaillantSemanticPoller) sendSemanticFrame(ctx context.Context, frame pr
 	if p == nil {
 		return nil, fmt.Errorf("semantic poller unavailable")
 	}
-	if p.sendFrameFn != nil {
-		return p.sendFrameFn(ctx, frame)
+	if !p.admissionDispatchCurrent(ctx, frame.Source) {
+		return nil, errRawFrameSourceNotAdmitted
 	}
-	if p.bus == nil {
-		return nil, fmt.Errorf("semantic bus unavailable")
+	send := p.sendFrameFn
+	if send == nil {
+		if p.bus == nil {
+			return nil, fmt.Errorf("semantic bus unavailable")
+		}
+		send = p.bus.Send
 	}
-	return p.bus.Send(ctx, frame)
+	response, err := send(ctx, frame)
+	if !p.admissionDispatchCurrent(ctx, frame.Source) {
+		return nil, errRawFrameSourceNotAdmitted
+	}
+	return response, err
 }
 
 func (p *vaillantSemanticPoller) readB509Data2b(ctx context.Context, target byte, addr uint16) *float64 {

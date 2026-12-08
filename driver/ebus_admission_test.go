@@ -78,7 +78,7 @@ func TestFactoryAdmissionIsScopedToRunningOptedInInstances(t *testing.T) {
 		return owner.Substrate{}, nil
 	})
 	leftPlan := planInstance(t, factory, "first", 0x31, time.Hour)
-	rightPlan := planInstance(t, factory, "second", 0x31, time.Hour)
+	rightPlan := planInstance(t, factory, "second", 0, time.Hour)
 	assertAdmissionRejected(t, factory, "unknown")
 	assertAdmissionRejected(t, factory, leftPlan.Instance)
 	if err := factory.AwaitAdmission(leftPlan.Instance); err == nil {
@@ -94,7 +94,7 @@ func TestFactoryAdmissionIsScopedToRunningOptedInInstances(t *testing.T) {
 		t.Fatal("AwaitAdmission accepted a late opt-in")
 	}
 	admitFactoryInstance(t, left, 0x10, 0x15)
-	if left.acquired.Source() != 0x10 || right.acquired.Source() != 0x31 {
+	if left.acquired.Source() != 0x10 || right.acquired.Source() != 0 {
 		t.Fatal("admission changed the wrong instance")
 	}
 	if report := left.Stop(context.Background()); !report.Confirmed || report.Err != nil {

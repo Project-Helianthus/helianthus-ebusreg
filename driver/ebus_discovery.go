@@ -10,31 +10,48 @@ import (
 
 // ConfirmB524Coherent checks the target using the running instance's fixed capability probes.
 func (f *Factory) ConfirmB524Coherent(key semdriver.InstanceKey, ctx context.Context, target byte) (bool, error) {
-	acquired, err := f.runningAcquisition(key)
+	acquired, dispatch, cancel, err := f.admittedAcquisition(key, ctx)
 	if err != nil {
 		return false, err
 	}
-	return acquired.ConfirmB524Coherent(ctx, target), nil
+	defer cancel()
+	return acquired.ConfirmB524Coherent(dispatch, target), nil
 }
 
 // EnqueueDiscoveryRefresh schedules discovery on the running instance.
 func (f *Factory) EnqueueDiscoveryRefresh(key semdriver.InstanceKey) error {
-	acquired, err := f.runningAcquisition(key)
+	acquired, admission, _, err := f.admittedAcquisition(key, nil)
 	if err != nil {
 		return err
 	}
-	acquired.EnqueueDiscoveryRefresh()
+	acquired.EnqueueAdmittedDiscoveryRefresh(admission)
 	return nil
 }
 
 // EnqueueAddressIdentityProbe schedules identity discovery on the running instance.
 func (f *Factory) EnqueueAddressIdentityProbe(key semdriver.InstanceKey, addr byte) error {
-	acquired, err := f.runningAcquisition(key)
+	acquired, admission, _, err := f.admittedAcquisition(key, nil)
 	if err != nil {
 		return err
 	}
-	acquired.EnqueueAddressIdentityProbe(addr)
+	acquired.EnqueueAdmittedAddressIdentityProbe(admission, addr)
 	return nil
+}
+
+func (f *Factory) admittedAcquisition(key semdriver.InstanceKey, ctx context.Context) (*owner.Acquisition, context.Context, context.CancelFunc, error) {
+	built, err := f.admissionInstance(key)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	built.mu.Lock()
+	defer built.mu.Unlock()
+	if built.cancel != nil {
+		dispatch, cancel := built.acquired.AdmissionContext(ctx)
+		if dispatch != nil {
+			return built.acquired, dispatch, cancel, nil
+		}
+	}
+	return nil, nil, nil, fmt.Errorf("instance %q is not running", key)
 }
 
 func (f *Factory) runningAcquisition(key semdriver.InstanceKey) (*owner.Acquisition, error) {

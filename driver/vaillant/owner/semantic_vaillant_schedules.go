@@ -94,6 +94,13 @@ func b555ErrorDesc(code byte) string {
 	return fmt.Sprintf("unknown error 0x%02X", code)
 }
 
+func scheduleReadbackContext(ctx context.Context) context.Context {
+	if dispatch := admissionFromContext(ctx); dispatch != nil {
+		return dispatch.generation
+	}
+	return context.Background()
+}
+
 func (p *vaillantSemanticPoller) setZoneTimeProgram(ctx context.Context, zone int, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
 	if p == nil {
 		return nil, fmt.Errorf("schedule writer unavailable")
@@ -190,7 +197,7 @@ func (p *vaillantSemanticPoller) setZoneTimeProgram(ctx context.Context, zone in
 		}
 	}
 
-	go p.refreshScheduleForProgram(context.Background(), byte(zone), b555HCHeating, byte(weekday))
+	go p.refreshScheduleForProgram(scheduleReadbackContext(ctx), byte(zone), b555HCHeating, byte(weekday))
 
 	return result, nil
 }
@@ -292,7 +299,7 @@ func (p *vaillantSemanticPoller) setDhwTimeProgram(ctx context.Context, weekday 
 		}
 	}
 
-	go p.refreshScheduleForProgram(context.Background(), b555ZoneDHW, b555HCDHW, byte(weekday))
+	go p.refreshScheduleForProgram(scheduleReadbackContext(ctx), b555ZoneDHW, b555HCDHW, byte(weekday))
 
 	return result, nil
 }

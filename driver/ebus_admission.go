@@ -33,6 +33,7 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 		return err
 	}
 	built.acquired.Admit(source, companion)
+	built.admissionState = "active"
 	return nil
 }
 
@@ -47,6 +48,7 @@ func (f *Factory) Withdraw(key semdriver.InstanceKey) error {
 	if err := built.checkAdmission(); err != nil {
 		return err
 	}
+	built.admissionState = ""
 	return built.acquired.WithdrawAdmission()
 }
 

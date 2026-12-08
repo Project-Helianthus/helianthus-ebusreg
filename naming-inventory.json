@@ -451,6 +451,8 @@
     "driver/ebus_factory_test.go",
     "driver/ebus_host_sink.go",
     "driver/ebus_host_sink_test.go",
+    "driver/ebus_document_sink.go",
+    "driver/ebus_document_sink_test.go",
     "driver/ebus_instance.go",
     "driver/vaillant/output/descriptors.go",
     "driver/vaillant/output/view_registration.go",
@@ -8211,6 +8213,216 @@
       ]
     },
     {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 19,
+        "declaration": "DocumentSink"
+      },
+      "current_name": "DocumentSink",
+      "target": "DocumentSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "Retained"
+      },
+      "current_name": "Retained",
+      "target": "Retained",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "Published"
+      },
+      "current_name": "Published",
+      "target": "Published",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 22,
+        "declaration": "NoSupportedHeatSourcePath"
+      },
+      "current_name": "NoSupportedHeatSourcePath",
+      "target": "NoSupportedHeatSourcePath",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 23,
+        "declaration": "EnergyClock"
+      },
+      "current_name": "EnergyClock",
+      "target": "EnergyClock",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 24,
+        "declaration": "LifetimeEnergy"
+      },
+      "current_name": "LifetimeEnergy",
+      "target": "LifetimeEnergy",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 25,
+        "declaration": "WindowEnergy"
+      },
+      "current_name": "WindowEnergy",
+      "target": "WindowEnergy",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 26,
+        "declaration": "Broadcast"
+      },
+      "current_name": "Broadcast",
+      "target": "Broadcast",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 27,
+        "declaration": "Undeliverable"
+      },
+      "current_name": "Undeliverable",
+      "target": "Undeliverable",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "AttachDocumentSink"
+      },
+      "current_name": "AttachDocumentSink",
+      "target": "AttachDocumentSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
       "owning_file": "driver/ebus_host_sink.go",
       "identity": {
         "lexical_location": 18,
@@ -8228,6 +8440,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_document_sink.go",
         "driver/ebus_host_sink_test.go"
       ]
     },
@@ -8249,6 +8462,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_document_sink.go",
         "driver/ebus_host_sink.go",
         "driver/vaillant/owner/owner_config.go"
       ]
@@ -8271,6 +8485,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_document_sink.go",
         "driver/vaillant/owner/publication_broadcast_energy.go",
         "driver/vaillant/owner/host_sink_test.go",
         "driver/ebus_host_sink_test.go"

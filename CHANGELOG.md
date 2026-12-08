@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let a host attach a document sink to an eBUS instance before startup.
+  It receives named JSON planes and decoded energy callbacks in the typed
+  sink's delivery order. Closes #674.
+
 - Let a host start an eBUS instance with the registry, bus, transport and
   optional router it already runs. The host retains responsibility for
   closing its transport. Closes #673.

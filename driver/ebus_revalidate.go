@@ -287,15 +287,15 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 		return int(a.Addr) - int(b.Addr)
 	})
 	outcomes := r.probeRuntimeMembers(ctx, eligible)
-	for idx, responded := range outcomes {
+	for idx, outcome := range outcomes {
 		member := eligible[idx]
-		if responded {
+		if outcome.responded {
 			member.LastSource = runtimeSourceDirectedScan
 			member.Confidence = runtimeConfidenceVerified
 			r.hook.UpsertKnownBusMember(member)
-		} else {
+		} else if slot, observed := r.registry.LookupSlotSnapshot(member.Addr); !observed || !slot.LastObservedAt.After(outcome.completedAt) {
 			r.hook.EvictKnownBusMember(member.Addr)
-			r.blocklist.markEvicted(member.Addr, time.Now().UTC())
+			r.blocklist.markEvicted(member.Addr, outcome.completedAt)
 		}
 		r.rotation.markProbed(member.Addr)
 	}
@@ -304,14 +304,20 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 	}
 }
 
-func (r runtimeRevalidation) probeRuntimeMembers(ctx context.Context, members []KnownBusMember) []bool {
+type runtimeMemberProbeOutcome struct {
+	responded   bool
+	completedAt time.Time
+}
+
+func (r runtimeRevalidation) probeRuntimeMembers(ctx context.Context, members []KnownBusMember) []runtimeMemberProbeOutcome {
 	limit := min(len(members), runtimeRevalidationCap)
-	outcomes := make([]bool, 0, limit)
+	outcomes := make([]runtimeMemberProbeOutcome, 0, limit)
 	for _, member := range members[:limit] {
 		if ctx.Err() != nil {
 			break
 		}
 		responded, err := r.probeRuntimeMember(ctx, member.Addr)
+		completedAt := time.Now().UTC()
 		if err != nil {
 			log.Printf("runtime state revalidation: directed scan failed: %v", err)
 			break
@@ -324,7 +330,7 @@ func (r runtimeRevalidation) probeRuntimeMembers(ctx context.Context, members []
 			outcome = "responder"
 		}
 		runtimeRevalidationOutcomes().Add(outcome, 1)
-		outcomes = append(outcomes, responded)
+		outcomes = append(outcomes, runtimeMemberProbeOutcome{responded: responded, completedAt: completedAt})
 	}
 	return outcomes
 }

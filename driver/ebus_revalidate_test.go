@@ -226,6 +226,38 @@ func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) 
 	}
 }
 
+func TestRuntimeRevalidationPreservesObservationsAfterFailedProbe(t *testing.T) {
+	const source, observed, ghost, responder = 0x31, 0x08, 0x15, 0x26
+	hook := &revalidationHookFixture{members: []KnownBusMember{{Addr: observed}, {Addr: ghost}, {Addr: responder}}}
+	devices := registry.NewDeviceRegistry(nil)
+	var observedAt time.Time
+	bus := scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if frame.Target != responder {
+			return nil, ebuserrors.ErrNACK
+		}
+		observedAt = time.Now().UTC()
+		devices.RegisterPassiveObserved(registry.DeviceInfo{Address: observed}, registry.SlotRoleUnknown, observedAt)
+		return revalidationReply(frame), nil
+	})
+	cycle := runtimeRevalidation{hook: hook, registry: devices, bus: bus, source: source,
+		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist()}
+	ctx := context.Background()
+	cycle.revalidateRuntimeStateMembers(ctx)
+	if slices.ContainsFunc(hook.calls, func(call runtimeHookCall) bool { return call.addr == observed && call.verb == "evict" }) {
+		t.Errorf("member %02x was evicted despite an observation during a later probe", observed)
+	}
+	if evictedAt, evicted := cycle.blocklist.evictionTime(ghost); !evicted || !evictedAt.Before(observedAt) {
+		t.Errorf("ghost eviction = %v, %t; want a cutoff before the later probe at %v", evictedAt, evicted, observedAt)
+	}
+	hook.calls = nil
+	cycle.reconcilePresence(ctx)
+	if !slices.ContainsFunc(hook.calls, func(call runtimeHookCall) bool {
+		return call.addr == observed && call.verb == "refresh" && call.source == runtimeSourcePassiveObserved
+	}) {
+		t.Errorf("reconciliation did not refresh the observed member: %+v", hook.calls)
+	}
+}
+
 func TestRuntimeRevalidationRotatesEveryRecordedMember(t *testing.T) {
 	const source = 0x31
 	hook := &revalidationHookFixture{}

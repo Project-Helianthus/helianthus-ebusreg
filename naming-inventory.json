@@ -689,6 +689,8 @@
     "driver/ebus_broadcast_test.go",
     "driver/ebus_lent_factory.go",
     "driver/ebus_lent_factory_test.go",
+    "driver/ebus_lent_boiler_flow.go",
+    "driver/ebus_lent_boiler_flow_test.go",
     "driver/ebus_lent_passive.go",
     "driver/ebus_lent_passive_test.go",
     "driver/ebus_views.go",
@@ -8208,7 +8210,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_admission.go",
       "identity": {
-        "lexical_location": 6,
+        "lexical_location": 13,
         "declaration": "SuspendForAdmission"
       },
       "current_name": "SuspendForAdmission",
@@ -8230,7 +8232,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_admission.go",
       "identity": {
-        "lexical_location": 12,
+        "lexical_location": 19,
         "declaration": "Admit"
       },
       "current_name": "Admit",
@@ -8290,6 +8292,27 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_lent_factory_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_lent_boiler_flow.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "AdmitLentBoilerFlow"
+      },
+      "current_name": "AdmitLentBoilerFlow",
+      "target": "AdmitLentBoilerFlow",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_lent_boiler_flow.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_lent_boiler_flow_test.go"
       ]
     },
     {

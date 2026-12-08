@@ -15,6 +15,7 @@ type BoilerThermalAssetSpec struct {
 	SourceID   semreg.SourceID
 	Validators []semreg.PackValidator
 	OnControl  func() error
+	OnFenced   func(semreg.Snapshot) error
 }
 
 // BoilerThermalTransaction is the boiler thermal transaction type of the Vaillant owner.

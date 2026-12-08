@@ -151,10 +151,9 @@ func (i *instance) FenceWithdrawal() {
 		return
 	}
 	i.mu.Lock()
-	acquired := i.acquired
-	i.mu.Unlock()
-	if acquired != nil {
-		acquired.Suspend()
+	defer i.mu.Unlock()
+	if i.cancel != nil {
+		i.acquired.Suspend()
 	}
 }
 
@@ -180,6 +179,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	acquired := i.acquired
 	passive := i.passive
 	closeLentPassive := i.closeLentPassive
+	withdrawErr := acquired.WithdrawBoilerThermal()
 	acquired.StopHostSink()
 	i.cancel = nil
 	i.passive = nil
@@ -191,7 +191,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	}
 	cancel()
 	acquired.ReleaseCatalogueState()
-	err := errors.Join(passiveErr, closeSubstrate(substrate))
+	err := errors.Join(withdrawErr, passiveErr, closeSubstrate(substrate))
 	i.stopReport = semdriver.CloseReport{Confirmed: err == nil, Err: err}
 	return i.stopReport
 }

@@ -127,12 +127,25 @@ func testLentPassiveScheduledRead(t *testing.T, withEfficiency bool) {
 	f.assertPressure(t, 1.5)
 
 	f.stop(t)
-	assertPassiveWorkersStopped(t)
+	tap := lane.reconstructor.Snapshot().TapStatus
 	if f.chain.attaches.Load() != 1 || f.chain.detaches.Load() != 1 || raw.closed.Load() ||
-		lane.reconstructor.Snapshot().TapStatus.Connected {
+		tap.Connected || tap.EndpointState != engine.PassiveEndpointStateClosed {
 		t.Fatalf("stop: attaches=%d detaches=%d host closed=%t tap=%+v",
-			f.chain.attaches.Load(), f.chain.detaches.Load(), raw.closed.Load(), lane.reconstructor.Snapshot().TapStatus)
+			f.chain.attaches.Load(), f.chain.detaches.Load(), raw.closed.Load(), tap)
 	}
+	events := witness.Events()
+	for range len(events) {
+		<-events
+	}
+	select {
+	case _, open := <-events:
+		if open {
+			t.Fatal("passive subscription delivered an event after draining at Stop")
+		}
+	default:
+		t.Fatal("passive subscription remained open after Stop")
+	}
+	assertPassiveWorkersStopped(t)
 	if err := busEvent(protocol.BusEvent{Kind: protocol.BusEventObserverFault}); err != nil {
 		t.Fatal(err)
 	}

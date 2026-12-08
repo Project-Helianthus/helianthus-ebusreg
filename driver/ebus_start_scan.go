@@ -93,6 +93,7 @@ func (i *instance) startScan(ctx context.Context, cfg owner.Config, options disc
 	passive := startupSourceEngineConfig(cfg, substrate)
 	cfg.TransportConfig = passive.TransportConfig
 	rebuild := i.scanRebuild
+	var rebuildMu sync.Mutex
 	classifier, _ := substrate.Transport.(activeTxnClassifier)
 	scan := discoveryScan{
 		cfg: cfg, options: options, source: i.startupSource, registry: substrate.Registry,
@@ -101,6 +102,8 @@ func (i *instance) startScan(ctx context.Context, cfg owner.Config, options disc
 			return owner.ConfirmStartupB524Coherent(ctx, substrate.Bus, cfg.SemanticRequestTimeout, source, target)
 		},
 		rebuild: func() {
+			rebuildMu.Lock()
+			defer rebuildMu.Unlock()
 			if substrate.RefreshRouterPlanes != nil {
 				substrate.RefreshRouterPlanes()
 			}
@@ -138,6 +141,7 @@ type discoveryScanState struct {
 	fullRangeRecoveryAttempted       bool
 	restrictedConfirmationAfterRetry bool
 	delayedIdentityScheduled         bool
+	identityRetryCandidates          []engine.TransportConfig
 	directConfirmationRetries        int
 	unconfirmedPasses                int
 }
@@ -174,14 +178,15 @@ func (scan discoveryScan) start(ctx context.Context, passiveSupported bool) Star
 	}
 	go func() {
 		defer signals.done()
-		defer signals.bootstrap()
-		defer signals.firstPass()
 		var state discoveryScanState
 		for ctx.Err() == nil {
 			if scan.runPass(ctx, &state, signals, path, sourceMode, candidateAdmission, override) || !waitScanInterval(ctx, interval) {
-				return
+				break
 			}
 		}
+		signals.firstPass()
+		signals.bootstrap()
+		scan.startPostBootstrapWork(ctx, signals.AdmissionFailed, &state, path)
 	}()
 	return signals.StartupScanSignals
 }
@@ -251,7 +256,7 @@ func (scan discoveryScan) preload(ctx context.Context, pass discoveryScanPass, s
 	imported := max(0, total-before)
 	log.Printf("startup scan preload: imported=%d total=%d (ebusd-tcp)", imported, total)
 	scan.enrich(ctx, pass.cache, false)
-	scan.scheduleIdentityRetry(ctx, state, pass.cacheConfig)
+	scan.rememberIdentityRetry(state, pass.cacheConfig)
 	scan.rebuildAfterRegistryChange(state)
 	if ctx.Err() != nil {
 		return stopAfterPreload
@@ -327,7 +332,7 @@ func (scan discoveryScan) runPass(ctx context.Context, state *discoveryScanState
 			rows = pass.cache
 		}
 		scan.enrich(ctx, rows, imported > 0)
-		scan.scheduleIdentityRetry(ctx, state, pass.cacheConfig)
+		scan.rememberIdentityRetry(state, pass.cacheConfig)
 	}
 	scan.rebuildAfterRegistryChange(state)
 	if ctx.Err() != nil {

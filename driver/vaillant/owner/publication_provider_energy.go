@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -59,7 +60,22 @@ func (provider *retainedSemanticState) EnergyTotals() *output.EnergyTotals {
 	if provider == nil || provider.energyMerge == nil {
 		return nil
 	}
-	snapshot := provider.energyMerge.SnapshotWithContext(provider.energyNow(), provider.currentEnergyPassiveState())
+	return provider.energyTotalsAt(provider.energyNow())
+}
+
+// EnergyTotalsForRead projects retained energy at the host reference for this read, if supplied.
+func (provider *retainedSemanticState) EnergyTotalsForRead(ctx context.Context) *output.EnergyTotals {
+	if provider == nil || provider.energyMerge == nil {
+		return nil
+	}
+	if reference := provider.hostSink.energyReadReference(ctx); !reference.IsZero() {
+		return provider.energyTotalsAt(reference)
+	}
+	return provider.EnergyTotals()
+}
+
+func (provider *retainedSemanticState) energyTotalsAt(reference time.Time) *output.EnergyTotals {
+	snapshot := provider.energyMerge.SnapshotWithContext(reference, provider.currentEnergyPassiveState())
 	if snapshot == nil {
 		return nil
 	}

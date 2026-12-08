@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/types"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -450,6 +452,166 @@ func TestDocumentSinkSharesRetainedBroadcastObservationTime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type energyReadReferenceKey struct{}
+
+type referenceDocumentSink struct {
+	*recordingDocumentSink
+	reference func(context.Context) time.Time
+}
+
+func (s referenceDocumentSink) EnergyReadReference(ctx context.Context) time.Time {
+	return s.reference(ctx)
+}
+
+func TestDocumentSinkEnergyReadReferencesAreRequestScoped(t *testing.T) {
+	zone := time.FixedZone("fixture", 3600)
+	observed := [2]time.Time{
+		time.Date(2041, time.December, 31, 23, 58, 0, 0, zone),
+		time.Date(2042, time.January, 1, 0, 1, 0, 0, zone),
+	}
+	readAt := [2]time.Time{observed[0].Add(1250 * time.Millisecond), observed[1].Add(2750 * time.Millisecond)}
+	arrived := make(chan time.Time, len(readAt))
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	var referenceCalls atomic.Int32
+	sink := referenceDocumentSink{
+		recordingDocumentSink: &recordingDocumentSink{},
+		reference: func(ctx context.Context) time.Time {
+			referenceCalls.Add(1)
+			ref, ok := ctx.Value(energyReadReferenceKey{}).(time.Time)
+			if ok {
+				arrived <- ref
+				<-release
+			}
+			return ref
+		},
+	}
+	acquired := owner.NewAcquisition(owner.Config{HostSink: documentHostSink{sink: sink}}, owner.Substrate{})
+	state := acquired.RetainedView().(interface {
+		ApplyBroadcast(router.BroadcastEvent) (*output.EnergyTotals, bool)
+		SetEnergyClock(func() time.Time)
+	})
+	var clockReads atomic.Int32
+	now := observed[0]
+	state.SetEnergyClock(func() time.Time {
+		return now.Add(time.Duration(clockReads.Add(1)-1) * time.Second)
+	})
+	wattHours := [2]float32{12500, 30025}
+	for i, observedAt := range observed {
+		now = observedAt
+		clockReads.Store(0)
+		_, accepted := state.ApplyBroadcast(router.BroadcastEvent{Plane: "test_plane", Values: map[string]types.Value{
+			"wh": {Valid: true, Value: wattHours[i]}, "source": {Valid: true, Value: "gas"},
+			"usage": {Valid: true, Value: "heating"}, "period": {Valid: true, Value: "year"},
+			"year": {Valid: true, Value: uint16(observedAt.Year())},
+		}})
+		if !accepted {
+			t.Fatalf("broadcast at %v was not retained", observedAt)
+		}
+	}
+	if got := referenceCalls.Load(); got != 0 {
+		t.Fatalf("ingest called the request reference %d times", got)
+	}
+	now = observed[1].Add(30 * time.Second)
+	clockReads.Store(0)
+	bound := newIndexedSession("energy-fixture").registry.(*indexedRegistry)
+	if err := output.RegisterQueryView(bound, bound.instance, acquired.RetainedView()); err != nil {
+		t.Fatal(err)
+	}
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance,
+		Node: semdriver.NodeID(bound.root.ID), Local: "query.energy_totals"}
+	read := bound.members[key]
+	if read == nil {
+		t.Fatal("missing native energy reader")
+	}
+	type readResult struct {
+		ref time.Time
+		doc []byte
+		err error
+	}
+	results := make(chan readResult, len(readAt))
+	for _, ref := range readAt {
+		go func(ref time.Time) {
+			doc, err := read(context.WithValue(context.Background(), energyReadReferenceKey{}, ref))
+			results <- readResult{ref: ref, doc: doc, err: err}
+		}(ref)
+	}
+	seen := make(map[time.Time]bool)
+	for range readAt {
+		select {
+		case got := <-arrived:
+			seen[got] = true
+		case early := <-results:
+			t.Fatalf("read completed before its reference callback: %+v", early)
+		}
+	}
+	if !seen[readAt[0]] || !seen[readAt[1]] {
+		t.Fatalf("reference callbacks received %v, want %v", seen, readAt)
+	}
+	close(release)
+	for range readAt {
+		result := <-results
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		index := 0
+		if result.ref.Equal(readAt[1]) {
+			index = 1
+		}
+		assertDocumentEnergyReference(t, result.doc, float64(wattHours[index])/1000, observed[index], result.ref)
+	}
+	if got := clockReads.Load(); got != 0 {
+		t.Fatalf("explicit references sampled the clock %d times", got)
+	}
+	for sample := 0; sample < 2; sample++ {
+		doc, err := read(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertDocumentEnergyReference(t, doc, float64(wattHours[1])/1000, observed[1], now.Add(time.Duration(sample)*time.Second))
+	}
+	if got := clockReads.Load(); got != 2 {
+		t.Fatalf("two fallback reads sampled the clock %d times", got)
+	}
+	if got := referenceCalls.Load(); got != 4 {
+		t.Fatalf("four reads consulted the host %d times", got)
+	}
+}
+
+func assertDocumentEnergyReference(t *testing.T, doc []byte, want float64, observed, ref time.Time) {
+	t.Helper()
+	var totals struct {
+		Gas struct {
+			Climate struct {
+				Yearly     []float64
+				YearlyMeta []struct {
+					AgeSeconds      float64 `json:"age_seconds"`
+					LastObservedUTC string  `json:"last_observed_utc"`
+					Provenance      string
+				} `json:"yearly_meta"`
+			}
+		}
+	}
+	if err := json.Unmarshal(doc, &totals); err != nil {
+		t.Fatal(err)
+	}
+	series := totals.Gas.Climate
+	if len(series.Yearly) != 2 || len(series.YearlyMeta) != 2 {
+		t.Fatalf("yearly energy at %v = %+v, want two slots", ref, series)
+	}
+	current := series.YearlyMeta[1]
+	if series.Yearly[1] != want || current.AgeSeconds != ref.Sub(observed).Seconds() ||
+		current.LastObservedUTC != observed.UTC().Format(time.RFC3339) || current.Provenance != "broadcast" {
+		t.Fatalf("energy at %v = %+v, want %v kWh observed at %v", ref, series, want, observed)
 	}
 }
 

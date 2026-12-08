@@ -34,6 +34,9 @@ type instance struct {
 	admissionState   string
 	admissionDone    chan struct{}
 	runtimeState     RuntimeStateHook
+	addressTable     *AddressTable
+	addressObserver  RuntimeStateObserver
+	addressTableDone chan struct{}
 	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
@@ -153,10 +156,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if substrate.Bus != nil && (store != nil || (scanOptions.enabled || revalidate) && !substrate.Lent) {
 		substrate.Bus.Run(runCtx)
 	}
+	if !substrate.Lent && substrate.Registry != nil {
+		i.addressTable = NewAddressTable(substrate.Registry)
+	}
 	if manualAdmission {
 		i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
 	} else {
-		hooks = i.withRuntimeRevalidation(hooks)
+		hooks = i.withAddressTable(i.withRuntimeRevalidation(hooks))
 		afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
 		i.scanSignals = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
 		if !admissionReleasesBarrier(passiveConfig, decision) {
@@ -217,6 +223,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	scanDone := i.scanSignals.Done
 	admissionDone := i.admissionDone
 	revalidationDone := i.revalidationDone
+	addressTableDone := i.addressTableDone
 	withdrawErr := acquired.WithdrawAdmission()
 	acquired.StopHostSink()
 	i.cancel = nil
@@ -230,6 +237,9 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	}
 	if revalidationDone != nil {
 		<-revalidationDone
+	}
+	if addressTableDone != nil {
+		<-addressTableDone
 	}
 	<-scanDone
 	i.scanDelayed.Wait()

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scan for eBUS devices when a running instance starts. Expose startup scan
+  and admission signals and let the host rebuild after discovery. Closes #653.
+
 - Let hosts read a running eBUS instance's bus summary, messages, periodicity,
   protocol specimens, identification evidence and metrics. Closes #661.
 

@@ -86,6 +86,24 @@ func b524RegistryIdentity(reg *registry.DeviceRegistry, address byte) (vaillants
 	return systemconfig.ControllerIdentityFromSnapshot(snap), revision, true
 }
 
+// SetStartupScanBarrier supplies the bootstrap signal before the owner begins.
+func (a *Acquisition) SetStartupScanBarrier(ready <-chan struct{}) {
+	if a.poller.startupBarrier == nil {
+		a.poller.startupBarrier = ready
+	}
+}
+
+// ConfirmStartupB524Coherent probes using the startup candidate source.
+func ConfirmStartupB524Coherent(ctx context.Context, bus *protocol.Bus, timeout time.Duration, source, target byte) bool {
+	poller := vaillantSemanticPoller{bus: bus, source: source, requestTimeout: timeout}
+	return poller.ConfirmB524Coherent(ctx, target)
+}
+
+// EnrichB524InterfaceIdentity acquires the native interface evidence used by the owner.
+func EnrichB524InterfaceIdentity(ctx context.Context, reg *registry.DeviceRegistry, bus registry.ScanBus, source, companion byte) {
+	enrichB524InterfaceIdentity(ctx, reg, bus, source, companion)
+}
+
 func enrichB524InterfaceIdentity(ctx context.Context, reg *registry.DeviceRegistry, bus registry.ScanBus, source, companion byte) {
 	if ctx == nil || reg == nil || bus == nil {
 		return

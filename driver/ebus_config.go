@@ -72,8 +72,11 @@ type optionsDocument struct {
 	StartupSourceOverrideValidate bool   `json:"startup_source_override_validate"`
 	StartupProbeTargets           []byte `json:"startup_probe_targets"`
 
-	DiagnosticFullRangeRetry bool `json:"diagnostic_full_range_retry"`
-	EnableStaticSeedTable    bool `json:"enable_static_seed_table"`
+	DiagnosticFullRangeRetry bool         `json:"diagnostic_full_range_retry"`
+	EnableStaticSeedTable    bool         `json:"enable_static_seed_table"`
+	Scan                     *bool        `json:"scan"`
+	ScanTimeout              durationText `json:"scan_timeout"`
+	ScanInterval             durationText `json:"scan_interval"`
 
 	// Bus queue capacity (0 uses protocol default).
 	QueueCapacity int `json:"queue_capacity"`
@@ -95,11 +98,20 @@ type instanceConfig struct {
 	owner.Config
 	startupSource startupSourceOptions
 	startupScan   startupScanOptions
+	discoveryScan discoveryScanOptions
 }
 
 type startupScanOptions struct {
 	diagnosticFullRangeRetry bool
 	enableStaticSeedTable    bool
+}
+
+type discoveryScanOptions struct {
+	enabled                  bool
+	explicit                 bool
+	timeout                  time.Duration
+	interval                 time.Duration
+	diagnosticFullRangeRetry bool
 }
 
 func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConfig, error) {
@@ -108,6 +120,8 @@ func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConf
 		return instanceConfig{}, err
 	}
 	optionsDoc := optionsDocument{
+		ScanTimeout:                 durationText(defaultStartupScanTimeout),
+		ScanInterval:                durationText(defaultStartupScanInterval),
 		ScanRequestTimeout:          durationText(400 * time.Millisecond),
 		PhantomInitiatorRejectBytes: "0x71",
 		AdapterMuxIdleReleaseGrace:  durationText(200 * time.Millisecond),
@@ -140,6 +154,13 @@ func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConf
 		startupScan: startupScanOptions{
 			diagnosticFullRangeRetry: optionsDoc.DiagnosticFullRangeRetry,
 			enableStaticSeedTable:    optionsDoc.EnableStaticSeedTable,
+		},
+		discoveryScan: discoveryScanOptions{
+			diagnosticFullRangeRetry: optionsDoc.DiagnosticFullRangeRetry,
+			enabled:                  optionsDoc.Scan == nil || *optionsDoc.Scan,
+			explicit:                 optionsDoc.Scan != nil,
+			timeout:                  time.Duration(optionsDoc.ScanTimeout),
+			interval:                 time.Duration(optionsDoc.ScanInterval),
 		},
 	}, nil
 }

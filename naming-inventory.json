@@ -698,8 +698,10 @@
     "driver/vaillant/owner/topology_seed.go",
     "driver/ebus_source_selection.go",
     "driver/ebus_source_selection_test.go",
+    "driver/ebus_start_scan.go",
     "driver/ebus_start_scan_decisions.go",
     "driver/ebus_start_scan_decisions_test.go",
+    "driver/ebus_start_scan_test.go",
     "driver/ebus_static_seed.go",
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
@@ -220872,6 +220874,197 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 77,
+        "occurrence": 0
+      },
+      "current_name": "scan",
+      "target": "scan",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 78,
+        "occurrence": 0
+      },
+      "current_name": "scan_timeout",
+      "target": "scan_timeout",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 79,
+        "occurrence": 0
+      },
+      "current_name": "scan_interval",
+      "target": "scan_interval",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan.go",
+      "identity": {
+        "lexical_location": 28,
+        "declaration": "StartupScanSignals"
+      },
+      "current_name": "StartupScanSignals",
+      "target": "StartupScanSignals",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go",
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan.go",
+      "identity": {
+        "lexical_location": 68,
+        "declaration": "AttachStartupScanRebuild"
+      },
+      "current_name": "AttachStartupScanRebuild",
+      "target": "AttachStartupScanRebuild",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan.go",
+      "identity": {
+        "lexical_location": 83,
+        "declaration": "(*Factory).StartupScanSignals"
+      },
+      "current_name": "StartupScanSignals",
+      "target": "StartupScanSignals",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/vaillant_b524_interface_identity.go",
+      "identity": {
+        "lexical_location": 90,
+        "declaration": "SetStartupScanBarrier"
+      },
+      "current_name": "SetStartupScanBarrier",
+      "target": "SetStartupScanBarrier",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/vaillant_b524_interface_identity.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/vaillant_b524_interface_identity.go",
+      "identity": {
+        "lexical_location": 97,
+        "declaration": "ConfirmStartupB524Coherent"
+      },
+      "current_name": "ConfirmStartupB524Coherent",
+      "target": "ConfirmStartupB524Coherent",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/vaillant_b524_interface_identity.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/vaillant_b524_interface_identity.go",
+      "identity": {
+        "lexical_location": 103,
+        "declaration": "EnrichB524InterfaceIdentity"
+      },
+      "current_name": "EnrichB524InterfaceIdentity",
+      "target": "EnrichB524InterfaceIdentity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/vaillant_b524_interface_identity.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan.go",
+        "driver/vaillant/owner/vaillant_b524_interface_identity_test.go"
       ]
     },
     {

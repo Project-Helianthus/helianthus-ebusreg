@@ -683,6 +683,8 @@
     "driver/rows/native/b519_rows.go",
     "driver/ebus_substrate.go",
     "driver/ebus_substrate_test.go",
+    "driver/ebus_lent_factory.go",
+    "driver/ebus_lent_factory_test.go",
     "driver/ebus_views.go",
     "driver/ebus_views_test.go",
     "driver/vaillant/owner/topology_seed.go",
@@ -8185,6 +8187,27 @@
       "consumer_files": [
         "driver/ebus_admission_test.go",
         "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_lent_factory.go",
+      "identity": {
+        "lexical_location": 16,
+        "declaration": "NewLentFactory"
+      },
+      "current_name": "NewLentFactory",
+      "target": "NewLentFactory",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_lent_factory.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_lent_factory_test.go"
       ]
     },
     {

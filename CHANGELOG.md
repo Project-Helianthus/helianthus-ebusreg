@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let a host start an eBUS instance with the registry, bus, transport and
+  optional router it already runs. The host retains responsibility for
+  closing its transport. Closes #673.
+
 - Carry startup scan decisions and diagnostics in the eBUS driver and let an
   instance apply the optional static seed table at startup. Closes #652.
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Admit the eBUS instance's selected source after the active startup probe,
+  or immediately for an override or static fallback. Report transitions and
+  fence instance-keyed writers and discovery to their source admission. Closes #654.
+
 - Scan for eBUS devices when a running instance starts. Expose startup scan
   and admission signals and let the host rebuild after discovery. Closes #653.
 

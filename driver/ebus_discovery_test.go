@@ -287,6 +287,10 @@ func (w *retainedCallsWire) respond() {
 	w.frames = append(w.frames, fmt.Sprintf("%02x>%02x %02x%02x:%x", frame.Source, frame.Target, frame.Primary, frame.Secondary, frame.Data))
 	w.framesMu.Unlock()
 	response := w.reply(frame)
+	if response == nil {
+		w.pending = append(w.pending, protocol.SymbolNack)
+		return
+	}
 	telegram := append([]byte{byte(len(response))}, response...)
 	w.pending = append(w.pending, protocol.SymbolAck)
 	for _, b := range append(telegram, protocol.CRC(telegram)) {

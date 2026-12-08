@@ -2,12 +2,156 @@ package owner
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
+
+func TestAcquisitionDispatchChecksAdmissionAndAddressesBeforeSend(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		mutate      func(*Acquisition)
+		frameSource byte
+	}{
+		{"withdrawn", func(a *Acquisition) { a.Suspend() }, 0x31},
+		{"same addresses replaced without withdrawal", func(a *Acquisition) { a.Admit(0x31, 0x36) }, 0x31},
+		{"same addresses readmitted", func(a *Acquisition) { a.Suspend(); a.Admit(0x31, 0x36) }, 0x31},
+		{"current source changed", func(a *Acquisition) { a.poller.SetSourceAndCompanion(0x33, 0x36) }, 0x31},
+		{"current companion changed", func(a *Acquisition) { a.poller.SetSourceAndCompanion(0x31, 0x38) }, 0x31},
+		{"frame and current source move together", func(a *Acquisition) { a.poller.SetSourceAndCompanion(0x33, 0x36) }, 0x33},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acquired := NewAcquisition(Config{}, Substrate{})
+			acquired.Admit(0x31, 0x36)
+			ctx, cancel := acquired.AdmissionContext(context.Background())
+			defer cancel()
+			poller := acquired.poller
+			sends := 0
+			poller.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) {
+				sends++
+				return &protocol.Frame{}, nil
+			}
+			if _, err := poller.sendSemanticFrame(ctx, protocol.Frame{Source: 0x31}); err != nil || sends != 1 {
+				t.Fatalf("current admission sent %d frames, error %v", sends, err)
+			}
+			tc.mutate(acquired)
+			if _, err := poller.sendSemanticFrame(ctx, protocol.Frame{Source: tc.frameSource}); !errors.Is(err, errRawFrameSourceNotAdmitted) || sends != 1 {
+				t.Fatalf("stale dispatch sent %d total frames, error %v", sends, err)
+			}
+			if poller.scheduleDispatchCurrent(ctx, tc.frameSource, 0x15) {
+				t.Fatal("schedule send path accepted the stale dispatch")
+			}
+		})
+	}
+}
+
+func TestAcquisitionDispatchCannotUseAnotherPollerWithTheSameAddresses(t *testing.T) {
+	first := NewAcquisition(Config{}, Substrate{})
+	second := NewAcquisition(Config{}, Substrate{})
+	first.Admit(0x31, 0x36)
+	second.Admit(0x31, 0x36)
+	ctx, cancel := first.AdmissionContext(context.Background())
+	defer cancel()
+	second.poller.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) {
+		t.Fatal("sent a frame on another poller using the first poller's dispatch")
+		return nil, nil
+	}
+	if _, err := second.poller.sendSemanticFrame(ctx, protocol.Frame{Source: 0x31}); !errors.Is(err, errRawFrameSourceNotAdmitted) {
+		t.Fatalf("cross-instance send error = %v", err)
+	}
+}
+
+func TestScheduleReadbackUsesItsWriteAdmissionWithAFreshDeadline(t *testing.T) {
+	h := newVaillantPublicationHarness(t, "")
+	acquired := &Acquisition{poller: h.poller}
+	h.poller.controller = vaillantPublicationController
+	const source, companion = vaillantPublicationSource, 0x36
+	acquired.Admit(source, companion)
+
+	caller, cancelCaller := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancelCaller()
+	write, finishWrite := acquired.AdmissionContext(caller)
+	defer finishWrite()
+	readback := scheduleReadbackContext(write)
+	finishWrite()
+	cancelCaller()
+
+	if _, hasWriteDeadline := readback.Deadline(); hasWriteDeadline || readback.Err() != nil {
+		t.Fatal("readback inherited the completed write's deadline or cancellation")
+	}
+	if cfg := h.poller.readB555Config(readback, 0, b555HCHeating); cfg == nil {
+		t.Fatal("readback did not reach the synthetic wire after its caller finished")
+	}
+
+	acquired.Suspend()
+	acquired.Admit(source, companion)
+	before := h.site.clock.Now()
+	if readback.Err() != context.Canceled {
+		t.Fatal("withdrawal did not cancel the original readback")
+	}
+	h.poller.refreshScheduleForProgram(context.WithoutCancel(readback), 0, b555HCHeating, 2)
+	if h.site.clock.Now() != before {
+		t.Fatal("readback from the retired admission reached the synthetic wire")
+	}
+
+	next, finishNext := acquired.AdmissionContext(h.ctx)
+	finishNext()
+	if cfg := h.poller.readB555Config(scheduleReadbackContext(next), b555ZoneDHW, b555HCDHW); cfg == nil {
+		t.Fatal("readback from the successor admission did not reach the synthetic wire")
+	}
+}
+
+func TestDiscoveryPrimingUsesItsQueuedAdmissionAtSend(t *testing.T) {
+	h := newVaillantPublicationHarness(t, "")
+	poller := h.poller
+	poller.controller = vaillantPublicationController
+	poller.boilerAddress = vaillantPublicationBoiler
+	poller.zones = map[byte]*vaillantZoneSnapshot{0: {}}
+	acquired := &Acquisition{poller: poller}
+	const source, companion = vaillantPublicationSource, 0x36
+	acquired.Admit(source, companion)
+
+	var wantDispatch *admissionDispatch
+	sends := make(map[byte]int)
+	poller.sendFrameFn = func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if got := admissionFromContext(ctx); got == nil || got != wantDispatch {
+			t.Errorf("priming frame to %02x carried admission %p, want %p", frame.Target, got, wantDispatch)
+		}
+		sends[frame.Target]++
+		return h.site.send(ctx, frame)
+	}
+	enqueue := func() *admissionDispatch {
+		ctx, finishDiscovery := acquired.AdmissionContext(h.ctx)
+		defer finishDiscovery()
+		poller.enqueueControllerSemanticPriming(ctx)
+		poller.enqueueBoilerStatusPriming(ctx)
+		return admissionFromContext(ctx)
+	}
+
+	enqueue()
+	acquired.Suspend()
+	acquired.Admit(source, companion)
+	h.drainTasks()
+	if len(sends) != 0 {
+		t.Fatalf("priming from the retired admission sent frames: %v", sends)
+	}
+
+	enqueue()
+	acquired.Suspend()
+	acquired.Admit(source, companion)
+	wantDispatch = enqueue()
+	if got := len(poller.tasks.queue); got != 8 {
+		t.Fatalf("coalesced priming queue has %d tasks, want 5 controller and 3 boiler tasks", got)
+	}
+	h.drainTasks()
+	if sends[vaillantPublicationController] == 0 || sends[vaillantPublicationBoiler] == 0 {
+		t.Fatalf("successor priming did not reach both targets: %v", sends)
+	}
+}
 
 func TestAcquisitionAdmitClearsStateBoundToTheOldSource(t *testing.T) {
 	const oldSource, oldCompanion = 0x10, 0x15

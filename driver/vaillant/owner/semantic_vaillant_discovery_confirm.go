@@ -46,6 +46,16 @@ func (p *vaillantSemanticPoller) EnqueueDiscoveryRefresh() {
 	p.enqueueTask(semanticTaskRefreshDiscovery, semanticTaskPriorityHigh, p.refreshDiscovery)
 }
 
+// EnqueueAdmittedDiscoveryRefresh keeps the queued pass on its dispatch admission.
+func (a *Acquisition) EnqueueAdmittedDiscoveryRefresh(admission context.Context) {
+	a.enqueueAdmittedTask(admission, semanticTaskRefreshDiscovery, semanticTaskPriorityHigh, a.poller.refreshDiscovery)
+}
+
+// EnqueueAdmittedAddressIdentityProbe keeps the queued probe on its dispatch admission.
+func (a *Acquisition) EnqueueAdmittedAddressIdentityProbe(admission context.Context, addr byte) {
+	a.poller.enqueueAddressIdentityProbe(admission, addr)
+}
+
 // EnqueueAddressIdentityProbe schedules a per-address identity
 // probe for the given address. Runs registry.Scan against just
 // that address using the gateway's current scan source — on
@@ -65,6 +75,10 @@ func (p *vaillantSemanticPoller) EnqueueDiscoveryRefresh() {
 // 0x04 broadcast face does not respond to active probes by spec,
 // so retry would just spam the bus.
 func (p *vaillantSemanticPoller) EnqueueAddressIdentityProbe(addr byte) {
+	p.enqueueAddressIdentityProbe(context.Background(), addr)
+}
+
+func (p *vaillantSemanticPoller) enqueueAddressIdentityProbe(admission context.Context, addr byte) {
 	if p == nil || p.bus == nil || p.reg == nil {
 		return
 	}
@@ -130,10 +144,22 @@ func (p *vaillantSemanticPoller) EnqueueAddressIdentityProbe(addr byte) {
 	}
 	scheduler := p.tasks
 	probeFn := func(ctx context.Context) {
+		var bus registry.ScanBus = p.bus
+		if dispatch := admissionFromContext(admission); dispatch != nil {
+			dispatchCtx, cancel := withAdmissionCaller(dispatch.generation, ctx)
+			defer cancel()
+			ctx = dispatchCtx
+			source, _ := p.sourceAndCompanion()
+			if !p.admissionDispatchCurrent(ctx, source) {
+				p.identityProbedAddresses.Delete(probeAddr)
+				return
+			}
+			bus = admittedIdentityBus{poller: p}
+		}
 		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		scanSource, _ := p.sourceAndCompanion()
-		_, err := registryScanDirectedFn(probeCtx, p.bus, p.reg, scanSource, []byte{probeAddr})
+		_, err := registryScanDirectedFn(probeCtx, bus, p.reg, scanSource, []byte{probeAddr})
 		if err != nil {
 			log.Printf("semantic_address_identity_probe address=0x%02X status=fail err=%v", probeAddr, err)
 			return
@@ -170,6 +196,14 @@ func (p *vaillantSemanticPoller) EnqueueAddressIdentityProbe(addr byte) {
 		}
 		log.Printf("semantic_address_identity_probe address=0x%02X status=enqueue_failed err=%v", probeAddr, err)
 	}
+}
+
+type admittedIdentityBus struct {
+	poller *vaillantSemanticPoller
+}
+
+func (b admittedIdentityBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	return b.poller.sendSemanticFrame(ctx, frame)
 }
 
 // registerStructuralControllerIfMissing registers a minimal Vaillant

@@ -43,8 +43,9 @@ type startupSourceOptions struct {
 }
 
 type startupSourceHooks struct {
-	hint     func() (byte, bool)
-	admitted func(byte, byte, StartupSourceMethod)
+	hint       func() (byte, bool)
+	admitted   func(byte, byte, string)
+	transition func(string, byte, byte, string)
 }
 
 // AttachStartupSourceHint registers the instance's historical hint supplier before Start.
@@ -56,7 +57,7 @@ func (f *Factory) AttachStartupSourceHint(key semdriver.InstanceKey, hint func()
 }
 
 // AttachAdmittedSourceNotifier registers the instance's admission callback before Start.
-func (f *Factory) AttachAdmittedSourceNotifier(key semdriver.InstanceKey, notify func(source, companion byte, method StartupSourceMethod)) error {
+func (f *Factory) AttachAdmittedSourceNotifier(key semdriver.InstanceKey, notify func(source, companion byte, method string)) error {
 	if notify == nil {
 		return fmt.Errorf("nil admitted source notifier for instance %q", key)
 	}
@@ -82,6 +83,12 @@ func (f *Factory) attachStartupSourceHooks(key semdriver.InstanceKey, hooks star
 		}
 		current.admitted = hooks.admitted
 	}
+	if hooks.transition != nil {
+		if current.transition != nil {
+			return fmt.Errorf("instance %q already has an admission transition hook", key)
+		}
+		current.transition = hooks.transition
+	}
 	f.sourceHooks[key] = current
 	return nil
 }
@@ -93,7 +100,7 @@ func (f *Factory) startupSourceHooksFor(key semdriver.InstanceKey) startupSource
 }
 
 // SelectStartupSource decides the startup addresses for a running instance.
-// The caller owns the subsequent admission.
+// This query does not change the instance's admission.
 func (f *Factory) SelectStartupSource(ctx context.Context, key semdriver.InstanceKey) (StartupSourceSelection, error) {
 	built, err := f.admissionInstance(key)
 	if err != nil {
@@ -112,7 +119,7 @@ func (f *Factory) SelectStartupSource(ctx context.Context, key semdriver.Instanc
 	defer cancel()
 	stop := context.AfterFunc(runCtx, cancel)
 	defer stop()
-	decision, err := selectStartupSource(ctx, cfg, opts, startupSourceEngineConfig(cfg, substrate), lane, hint)
+	decision, err := selectStartupSource(ctx, cfg, opts, built.sourceSelectionEngineConfig(cfg, substrate), lane, hint)
 	if runCtx.Err() != nil {
 		return StartupSourceSelection{}, runCtx.Err()
 	}
@@ -167,7 +174,7 @@ func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 		return staticStartupSource(kind, source, companion, opts, passiveSupported), nil
 	}
 
-	observeFirst := cfg.BroadcastListen && passiveSupported
+	observeFirst := cfg.BroadcastListen && passiveSupported && lane != nil
 	if opts.override != nil {
 		source = *opts.override
 		log.Printf("startup source selection explicit_validate_only source=0x%02X confidence=low", source)

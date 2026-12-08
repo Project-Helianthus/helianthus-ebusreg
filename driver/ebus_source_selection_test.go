@@ -163,7 +163,7 @@ func TestStartupSourceWarmupValidatesOnTheInstanceBus(t *testing.T) {
 				t.Fatal(err)
 			}
 			var notices atomic.Int32
-			if err := built.factory.AttachAdmittedSourceNotifier(built.key, func(byte, byte, StartupSourceMethod) {
+			if err := built.factory.AttachAdmittedSourceNotifier(built.key, func(byte, byte, string) {
 				notices.Add(1)
 			}); err != nil {
 				t.Fatal(err)
@@ -241,9 +241,9 @@ func TestStartupSourceHookRegistrationIsPerInstanceAndBeforeStart(t *testing.T) 
 	} {
 		hint := func() (byte, bool) { return tc.source, true }
 		calls := 0
-		notify := func(source, companion byte, method StartupSourceMethod) {
+		notify := func(source, companion byte, method string) {
 			calls++
-			if source != tc.source || companion != tc.companion || method != tc.method {
+			if source != tc.source || companion != tc.companion || method != string(tc.method) {
 				t.Errorf("notifier for %s got %02x/%02x %s", tc.key, source, companion, method)
 			}
 		}
@@ -270,7 +270,7 @@ func TestStartupSourceHookRegistrationIsPerInstanceAndBeforeStart(t *testing.T) 
 		if calls != 0 || built.sourceHooks.admitted == nil {
 			t.Fatal("Start called or discarded the notifier")
 		}
-		built.sourceHooks.admitted(tc.source, tc.companion, tc.method)
+		built.sourceHooks.admitted(tc.source, tc.companion, string(tc.method))
 		if calls != 1 {
 			t.Fatal("instance did not retain its notifier")
 		}

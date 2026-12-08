@@ -26,6 +26,10 @@ const (
 // Acquisition is one Vaillant acquisition owner tied to its own history session.
 type Acquisition struct {
 	poller               *vaillantSemanticPoller
+	admissionMu          sync.Mutex
+	admission            context.Context
+	cancelAdmission      context.CancelFunc
+	queuedAdmissions     map[semanticTaskKey]context.Context
 	substrate            Substrate
 	manager              *b503session.Manager
 	dispatcher           *RawFrameDispatcher
@@ -281,6 +285,9 @@ func (a *Acquisition) WatchObserver() engine.WatchObserver {
 // Suspend stops acquisition at the next task boundary.
 func (a *Acquisition) Suspend() {
 	if a != nil && a.poller != nil {
+		a.admissionMu.Lock()
+		defer a.admissionMu.Unlock()
+		a.clearAdmission()
 		a.poller.SuspendAcquisition()
 	}
 }

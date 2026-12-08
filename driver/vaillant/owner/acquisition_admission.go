@@ -9,10 +9,134 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
+type admissionDispatch struct {
+	owner             *Acquisition
+	generation        context.Context
+	source, companion byte
+}
+
+type admissionDispatchKey struct{}
+
+func admissionFromContext(ctx context.Context) *admissionDispatch {
+	if ctx == nil {
+		return nil
+	}
+	dispatch, _ := ctx.Value(admissionDispatchKey{}).(*admissionDispatch)
+	return dispatch
+}
+
+// AdmissionContext binds a dispatch to the current source admission.
+func (a *Acquisition) AdmissionContext(caller context.Context) (context.Context, context.CancelFunc) {
+	a.admissionMu.Lock()
+	admission := a.admission
+	a.admissionMu.Unlock()
+	if admission == nil {
+		return nil, nil
+	}
+	return withAdmissionCaller(admission, caller)
+}
+
+type admissionCallerContext struct {
+	context.Context
+	caller context.Context
+}
+
+func (ctx admissionCallerContext) Value(key any) any {
+	if value := ctx.Context.Value(key); value != nil {
+		return value
+	}
+	return ctx.caller.Value(key)
+}
+
+func withAdmissionCaller(admission, caller context.Context) (context.Context, context.CancelFunc) {
+	if caller == nil {
+		return admission, func() {}
+	}
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if deadline, ok := caller.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(admission, deadline)
+	} else {
+		ctx, cancel = context.WithCancel(admission)
+	}
+	stop := context.AfterFunc(caller, cancel)
+	if caller.Err() != nil {
+		cancel()
+	}
+	return admissionCallerContext{ctx, caller}, func() {
+		stop()
+		cancel()
+	}
+}
+
+func (p *vaillantSemanticPoller) admissionDispatchCurrent(ctx context.Context, source byte) bool {
+	dispatch := admissionFromContext(ctx)
+	if dispatch == nil {
+		return true
+	}
+	currentSource, companion := p.sourceAndCompanion()
+	return ctx.Err() == nil && dispatch.generation.Err() == nil && dispatch.owner.poller == p && source == dispatch.source &&
+		source == currentSource && companion == dispatch.companion
+}
+
+func (a *Acquisition) enqueueAdmittedTask(admission context.Context, key semanticTaskKey, priority semanticTaskPriority, refresh func(context.Context)) {
+	a.admissionMu.Lock()
+	if a.admission != admission {
+		a.admissionMu.Unlock()
+		return
+	}
+	if a.queuedAdmissions == nil {
+		a.queuedAdmissions = make(map[semanticTaskKey]context.Context)
+	}
+	a.queuedAdmissions[key] = admission
+	a.admissionMu.Unlock()
+	a.poller.enqueueTask(key, priority, func(taskCtx context.Context) {
+		a.admissionMu.Lock()
+		admission := a.queuedAdmissions[key]
+		delete(a.queuedAdmissions, key)
+		a.admissionMu.Unlock()
+		if admission == nil || admission.Err() != nil {
+			return
+		}
+		ctx, cancel := withAdmissionCaller(admission, taskCtx)
+		defer cancel()
+		if ctx.Err() == nil {
+			refresh(ctx)
+		}
+	})
+}
+
+func (a *Acquisition) clearAdmission() {
+	if a.cancelAdmission != nil {
+		a.cancelAdmission()
+		a.cancelAdmission = nil
+		a.admission = nil
+	}
+	clear(a.queuedAdmissions)
+}
+
+func (a *Acquisition) bindAdmission(source, companion byte) {
+	a.admissionMu.Lock()
+	defer a.admissionMu.Unlock()
+	a.clearAdmission()
+	a.poller.SetSourceAndCompanion(source, companion)
+	dispatch := &admissionDispatch{owner: a, source: source, companion: companion}
+	ctx := context.WithValue(context.Background(), admissionDispatchKey{}, dispatch)
+	dispatch.generation, a.cancelAdmission = context.WithCancel(ctx)
+	a.admission = dispatch.generation
+	a.poller.ResumeAcquisition()
+}
+
 // SuspendForAdmission starts suspended and releases the gate when the instance stops.
 func (a *Acquisition) SuspendForAdmission(ctx context.Context) {
 	a.Suspend()
 	context.AfterFunc(ctx, a.poller.ResumeAcquisition)
+}
+
+// ReleaseStoppedAdmission removes the suspension after cancellation.
+// Waiters leave through their cancelled contexts.
+func (a *Acquisition) ReleaseStoppedAdmission() {
+	semanticPollSuspensions.Delete(&a.poller.pollMu)
 }
 
 // Admit binds the addresses at a task boundary before resuming polling.
@@ -24,8 +148,7 @@ func (a *Acquisition) Admit(source, companion byte) {
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
 	_ = a.WithdrawBoilerThermal()
-	poller.SetSourceAndCompanion(source, companion)
-	poller.ResumeAcquisition()
+	a.bindAdmission(source, companion)
 }
 
 // AdmitBoilerThermal binds the host's admitted generation and resumes acquisition.
@@ -64,8 +187,7 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 	}
 	pub.mu.Unlock()
 	poller.clearBoilerThermalScalar()
-	poller.SetSourceAndCompanion(source, companion)
-	poller.ResumeAcquisition()
+	a.bindAdmission(source, companion)
 	return nil
 }
 

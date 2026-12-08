@@ -36,6 +36,9 @@ func (s boundSchedule) dispatch(ctx context.Context) (context.Context, error) {
 }
 
 func (p *vaillantSemanticPoller) scheduleDispatchCurrent(ctx context.Context, source, target byte) bool {
+	if !p.admissionDispatchCurrent(ctx, source) {
+		return false
+	}
 	dispatch, bound := ctx.Value(scheduleDispatchKey{}).(scheduleDispatch)
 	if !bound {
 		return true

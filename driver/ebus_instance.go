@@ -31,6 +31,8 @@ type instance struct {
 	passive          *passiveLane
 	closeLentPassive func() error
 	sourceHooks      startupSourceHooks
+	admissionState   string
+	admissionDone    chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
 	scanRebuild      func() error
@@ -76,7 +78,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	runCtx = owner.ContextWithInstallationSession(runCtx, session)
 	i.mu.Lock()
-	defer i.mu.Unlock()
+	var afterStart func()
+	defer func() {
+		i.mu.Unlock()
+		if afterStart != nil {
+			afterStart()
+		}
+	}()
 	if i.started {
 		cancel()
 		_ = closeSubstrate(substrate)
@@ -111,6 +119,17 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if err == nil {
 		err = bindSubstrateObservability(runCtx, store, acquired, passive)
 	}
+	manualAdmission := i.awaitAdmission
+	hooks := i.factory.startupSourceHooksFor(i.key)
+	passiveConfig := i.sourceSelectionEngineConfig(cfg, substrate)
+	scanOptions := planned.discoveryScan
+	if (hold || i.stepped.enabled) && !scanOptions.explicit {
+		scanOptions.enabled = false
+	}
+	var decision StartupSourceSelection
+	if err == nil && !manualAdmission {
+		decision, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
+	}
 	if err == nil {
 		err = registerFactoryIndex(registry, i.key, acquired)
 	}
@@ -127,17 +146,19 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
 		applyStaticSeedTable(substrate.Registry)
 	}
-	if i.awaitAdmission {
-		acquired.SuspendForAdmission(runCtx)
-	}
-	scanOptions := planned.discoveryScan
-	if (hold || i.stepped.enabled) && !scanOptions.explicit {
-		scanOptions.enabled = false
-	}
+	acquired.Suspend()
 	if substrate.Bus != nil && (store != nil || scanOptions.enabled && !substrate.Lent) {
 		substrate.Bus.Run(runCtx)
 	}
-	i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
+	if manualAdmission {
+		i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
+	} else {
+		afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
+		i.scanSignals = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
+		if !admissionReleasesBarrier(passiveConfig, decision) {
+			acquired.HoldStartup()
+		}
+	}
 	if !i.stepped.enabled {
 		acquired.SetStartupScanBarrier(i.scanSignals.SemanticBootstrapReady)
 		acquired.Begin(runCtx)
@@ -149,7 +170,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.substrate = substrate
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
-	i.sourceHooks = i.factory.startupSourceHooksFor(i.key)
+	i.sourceHooks = hooks
 	i.startupScan = planned.startupScan
 	return nil
 }
@@ -163,6 +184,7 @@ func (i *instance) FenceWithdrawal() {
 	defer i.mu.Unlock()
 	if i.cancel != nil {
 		i.acquired.Suspend()
+		i.admissionState = ""
 	}
 }
 
@@ -189,13 +211,18 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	passive := i.passive
 	closeLentPassive := i.closeLentPassive
 	scanDone := i.scanSignals.Done
-	withdrawErr := acquired.WithdrawBoilerThermal()
+	admissionDone := i.admissionDone
+	withdrawErr := acquired.WithdrawAdmission()
 	acquired.StopHostSink()
 	i.cancel = nil
 	i.passive = nil
 	i.mu.Unlock()
 	defer close(done)
 	cancel()
+	acquired.ReleaseStoppedAdmission()
+	if admissionDone != nil {
+		<-admissionDone
+	}
 	<-scanDone
 	i.scanDelayed.Wait()
 	passiveErr := passive.close(acquired)

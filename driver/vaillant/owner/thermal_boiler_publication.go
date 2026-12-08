@@ -16,9 +16,6 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
-// Boiler flow meaning remains Hypothesis under the public M14 mapping. An
-// exact native product/route/codec witness and policy must be supplied by the
-// native owner independently. Production supplies neither today.
 type boilerThermalIdentity struct {
 	Asset                                           semreg.AssetID
 	Source                                          semreg.SourceID
@@ -53,28 +50,66 @@ type boilerThermalPublisher struct {
 	// No runtime qualification is inferred from family discovery or controller identity.
 	binding        *boilerThermalBinding
 	attempt, good  *boilerThermalObservation
-	start          time.Time
 	now            func() (semreg.TimePoint, semreg.MonotonicPoint)
 	lastError      error
 	published      *boilerThermalBinding
 	onControl      func() error
+	onFenced       func(semreg.Snapshot) error
+	onWithheld     func()
+	suspended      func() bool
 	withheldNative *boilerThermalObservation
 }
 
-func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handle func() (BoilerThermalHandle, error)) {
+func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handle func() (BoilerThermalHandle, error)) *boilerThermalPublisher {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.boilerThermal != nil {
-		return
+		return p.boilerThermal
 	}
-	pub := &boilerThermalPublisher{hub: hub, handle: handle, start: time.Now()}
-	pub.onControl = func() error {
+	start := p.now()
+	pub := &boilerThermalPublisher{hub: hub, handle: handle, onControl: func() error { return nil }}
+	pub.onFenced = func(snapshot semreg.Snapshot) error {
+		lock := p.boilerPublishLock()
+		lock.Lock()
+		defer lock.Unlock()
+		pub.mu.Lock()
+		defer pub.mu.Unlock()
+		if pub.binding != nil && pub.binding.fencedBy(snapshot) ||
+			pub.published != nil && pub.published.fencedBy(snapshot) {
+			pub.published = nil
+			pub.clearAdmission()
+			p.clearBoilerThermalScalar()
+		}
 		return nil
 	}
 	pub.now = func() (semreg.TimePoint, semreg.MonotonicPoint) {
-		return semreg.TimePoint{UnixNanoseconds: semreg.Int64(strconv.FormatInt(time.Now().UnixNano(), 10)), ClockID: "clock.utc", UncertaintyNS: "0"}, semreg.MonotonicPoint{ClockEpochID: semreg.ClockEpochID("clock:boiler:" + strconv.FormatInt(pub.start.UnixNano(), 10)), Nanoseconds: semreg.Uint64(strconv.FormatInt(time.Since(pub.start).Nanoseconds(), 10))}
+		now := p.now()
+		return semreg.TimePoint{UnixNanoseconds: semreg.Int64(strconv.FormatInt(now.UnixNano(), 10)), ClockID: "clock.utc", UncertaintyNS: "0"}, semreg.MonotonicPoint{ClockEpochID: semreg.ClockEpochID("clock:boiler:" + strconv.FormatInt(start.UnixNano(), 10)), Nanoseconds: semreg.Uint64(strconv.FormatInt(now.Sub(start).Nanoseconds(), 10))}
 	}
 	p.boilerThermal = pub
+	return pub
+}
+
+func (p *vaillantSemanticPoller) clearBoilerThermalScalar() {
+	p.mu.Lock()
+	if p.boiler != nil {
+		p.boiler.FlowTemperatureC = nil
+	}
+	p.boilerFlowCached = false
+	p.boilerFlowObservedAt = time.Time{}
+	p.mu.Unlock()
+	p.publication.withdrawBoilerFlowTemperature()
+}
+
+func (p *boilerThermalPublisher) clearAdmission() {
+	if p.good != nil {
+		p.withheldNative = p.good
+	}
+	p.binding = nil
+	p.good, p.attempt = nil, nil
+	if p.published == nil {
+		p.handle = nil
+	}
 }
 
 // Called only inside an actual existing scheduler fetch. Cache hits never
@@ -102,19 +137,31 @@ func (p *vaillantSemanticPoller) retainBoilerThermalRead(request protocol.Frame,
 	pub.attempt = o
 }
 
-func boilerThermalValue(o *boilerThermalObservation, b *boilerThermalBinding) (*semreg.Value, bool) {
-	if o == nil || b == nil || !b.Qualified || !o.Valid || o.Identity != b.Identity || len(b.Basis) == 0 || b.Policy.Validate() != nil {
-		return nil, false
+func (b *boilerThermalBinding) matches(handle BoilerThermalHandle) bool {
+	return handle != nil && handle.Source() == b.Identity.Source && handle.Epoch() == b.Identity.Epoch && handle.GenerationID() == b.Identity.Generation
+}
+
+func (b *boilerThermalBinding) valid() bool {
+	if b == nil || !b.Qualified || len(b.Basis) == 0 || b.Policy.Validate() != nil {
+		return false
 	}
 	id := b.Identity
-	if id.Asset.Validate() != nil || id.Source.Validate() != nil || id.Epoch.Validate() != nil || id.Generation.Validate() != nil || id.Generation == "0" || id.Binding.Validate() != nil || id.Service.Validate() != nil || id.Product == "" || id.Profile == "" || semreg.Uint64(id.Revision).Validate() != nil || id.Revision == "0" || id.Codec != "DATA2c" || id.Target == 0 || id.PB != 0xb5 || id.SB != 9 || id.Operation != 0x0d || id.Selector != [2]byte{0x18, 0} || o.Received.Validate() != nil || o.Receipt.Validate() != nil {
-		return nil, false
+	if id.Asset.Validate() != nil || id.Source.Validate() != nil || id.Epoch.Validate() != nil || id.Generation.Validate() != nil || id.Generation == "0" || id.Binding.Validate() != nil || id.Service.Validate() != nil || id.Product == "" || id.Profile == "" || semreg.Uint64(id.Revision).Validate() != nil || id.Revision == "0" || id.Codec != "DATA2c" || id.Target == 0 || id.PB != 0xb5 || id.SB != 9 || id.Operation != 0x0d || id.Selector != [2]byte{0x18, 0} {
+		return false
 	}
 	for _, e := range b.Basis {
 		if e.Validate() != nil {
-			return nil, false
+			return false
 		}
 	}
+	return id.ResponseForm == "payload" || id.ResponseForm == "selector" || id.ResponseForm == "operation_selector"
+}
+
+func boilerThermalValue(o *boilerThermalObservation, b *boilerThermalBinding) (*semreg.Value, bool) {
+	if o == nil || !b.valid() || !o.Valid || o.Identity != b.Identity || o.Received.Validate() != nil || o.Receipt.Validate() != nil {
+		return nil, false
+	}
+	id := b.Identity
 	if !bytes.Equal(o.Request, []byte{0x0d, 0x18, 0}) {
 		return nil, false
 	}
@@ -264,44 +311,26 @@ func boilerThermalEvidence(o *boilerThermalObservation) semreg.EvidenceRef {
 	return semreg.EvidenceRef{Owner: "helianthus.gateway.runtime", Kind: "boiler.native.observation", Digest: semreg.Digest(fmt.Sprintf("sha256:%x", h.Sum(nil))), Contract: semreg.ContractKernelV1, Access: semreg.EvidenceAccessAuthorized, Redaction: semreg.RedactionMetadataOnly}
 }
 
-func (p *boilerThermalPublisher) scalar(target byte) *float64 {
+func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	wall, mono := p.now()
-	if p.published != nil && (p.binding == nil || !p.binding.Qualified || !reflect.DeepEqual(p.binding, p.published) || p.binding.Identity.Target != target) {
-		handle, err := p.handle()
-		if err != nil || handle == nil {
-			p.lastError = err
-			return nil
+	defer func() {
+		if flow == nil && p.onWithheld != nil {
+			p.onWithheld()
 		}
-		old := p.published.Identity
-		// Lifecycle control retires candidates of predecessor epochs and
-		// generations. Never send their identity through a successor handle.
-		if handle.Source() == old.Source && handle.Epoch() == old.Epoch && handle.GenerationID() == old.Generation {
-			current := p.binding
-			p.binding = p.published
-			p.lastError = p.publish(handle, wall, mono, false)
-			p.binding = current
-			if p.lastError != nil {
-				return nil
-			}
-		}
-		p.withheldNative = p.good
-		p.good = nil
-		if p.attempt != nil && (p.binding == nil || p.attempt.Identity != p.binding.Identity) {
-			p.attempt = nil
-		}
-		p.published = nil
-	}
-	if p.binding == nil || !p.binding.Qualified || p.binding.Identity.Target != target {
-		p.good = nil
+	}()
+	if p.suspended != nil && p.suspended() {
 		return nil
 	}
+	wall, mono := p.now()
 	b := p.binding
-	handle, err := p.handle()
-	if err != nil || handle == nil || handle.Source() != b.Identity.Source || handle.Epoch() != b.Identity.Epoch || handle.GenerationID() != b.Identity.Generation {
-		p.withheldNative = p.good
-		p.good = nil
+	handle := p.currentHandle()
+	if b == nil || !b.valid() || b.Identity.Target != target || !b.matches(handle) {
+		p.withdrawPublished(handle, wall, mono)
+		if p.good != nil {
+			p.withheldNative = p.good
+		}
+		p.attempt, p.good = nil, nil
 		return nil
 	}
 	if boilerThermalFresh(p.attempt, b, mono) {
@@ -313,15 +342,18 @@ func (p *boilerThermalPublisher) scalar(target byte) *float64 {
 		}
 	}
 	eligible := boilerThermalFresh(p.good, b, mono)
-	// A failed acquisition cannot change receipt or seed retention.
-	err = p.publish(handle, wall, mono, eligible)
-	p.lastError = err
-	if err == nil && eligible {
-		copy := *b
-		copy.Basis = append([]semreg.EvidenceRef(nil), b.Basis...)
-		p.published = &copy
+	if !eligible {
+		p.withdrawPublished(handle, wall, mono)
+		return nil
 	}
-	if err != nil || !eligible || !p.hub.ReadAdmitted(b.Identity.Asset) {
+	p.lastError = p.publish(handle, b, wall, mono, true)
+	if p.lastError != nil {
+		return nil
+	}
+	copy := *b
+	copy.Basis = append([]semreg.EvidenceRef(nil), b.Basis...)
+	p.published = &copy
+	if !p.hub.ReadAdmitted(b.Identity.Asset) {
 		return nil
 	}
 	snapshot, err := p.hub.Snapshot(b.Identity.Asset)
@@ -330,7 +362,9 @@ func (p *boilerThermalPublisher) scalar(target byte) *float64 {
 	}
 	for _, envelope := range snapshot.Facts {
 		for _, fact := range envelope.Candidates {
-			if fact.CandidateID == p.candidateID() && fact.Value != nil && fact.Value.Quantity != nil && fact.Value.Quantity.Unit == thermalKelvin && fact.Quality.Availability == semreg.AvailabilityAvailable {
+			if fact.CandidateID == b.candidateID() && fact.SourceEpochID != nil && *fact.SourceEpochID == b.Identity.Epoch &&
+				fact.DriverGeneration != nil && *fact.DriverGeneration == b.Identity.Generation &&
+				fact.Value != nil && fact.Value.Quantity != nil && fact.Value.Quantity.Unit == thermalKelvin && fact.Quality.Availability == semreg.AvailabilityAvailable {
 				// The legacy native scalar stays in degree Celsius; the admitted
 				// registry value is kelvin.
 				celsius, ok := thermalCelsiusFromKelvin(fact.Value.Quantity.Number)
@@ -351,14 +385,35 @@ func (p *boilerThermalPublisher) scalar(target byte) *float64 {
 	return nil
 }
 
-func (p *boilerThermalPublisher) candidateID() semreg.CandidateID {
-	return semreg.CandidateID("candidate:boiler-flow:" + string(p.binding.Identity.Binding))
+func (p *boilerThermalPublisher) currentHandle() BoilerThermalHandle {
+	if p.handle == nil {
+		return nil
+	}
+	handle, err := p.handle()
+	if err != nil {
+		return nil
+	}
+	return handle
 }
 
-func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, wall semreg.TimePoint, mono semreg.MonotonicPoint, eligible bool) error {
-	b := p.binding
+func (p *boilerThermalPublisher) withdrawPublished(handle BoilerThermalHandle, wall semreg.TimePoint, mono semreg.MonotonicPoint) {
+	b := p.published
+	if b == nil || !b.matches(handle) {
+		return
+	}
+	p.lastError = p.publish(handle, b, wall, mono, false)
+	if p.lastError == nil {
+		p.published = nil
+	}
+}
+
+func (b *boilerThermalBinding) candidateID() semreg.CandidateID {
+	return semreg.CandidateID("candidate:boiler-flow:" + string(b.Identity.Binding))
+}
+
+func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerThermalBinding, wall semreg.TimePoint, mono semreg.MonotonicPoint, eligible bool) error {
 	id := b.Identity
-	if err := p.hub.Declare(BoilerThermalAssetSpec{AssetID: id.Asset, SourceID: id.Source, Validators: []semreg.PackValidator{thermal.New()}, OnControl: p.onControl}); err != nil {
+	if err := p.hub.Declare(BoilerThermalAssetSpec{AssetID: id.Asset, SourceID: id.Source, Validators: []semreg.PackValidator{thermal.New()}, OnControl: p.onControl, OnFenced: p.onFenced}); err != nil {
 		return err
 	}
 	tx, err := p.hub.Begin(handle, id.Asset)
@@ -386,7 +441,7 @@ func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, wall semreg
 	var prior *semreg.FactCandidate
 	for _, envelope := range current.Facts {
 		for _, fact := range envelope.Candidates {
-			if fact.CandidateID == p.candidateID() {
+			if fact.CandidateID == b.candidateID() {
 				copy := fact
 				prior = &copy
 			}
@@ -423,7 +478,7 @@ func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, wall semreg
 			n, _ := strconv.ParseUint(string(prior.Revision), 10, 64)
 			revision = semreg.Uint64(strconv.FormatUint(n+1, 10))
 		}
-		batch.FactUpserts = []semreg.FactCandidate{{CandidateID: p.candidateID(), Key: boilerThermalKey(), Value: value, Quality: semreg.Quality{Assertion: semreg.AssertionObserved, Qualification: semreg.QualificationQualified, Promotion: semreg.PromotionPromoted, Validity: semreg.ValidityGood, Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: []semreg.DefinitionID{}}, Times: semreg.Times{ReceivedAt: o.Received, ReceiptMonotonic: o.Receipt, EvaluatedAt: wall, EvaluateMonotonic: mono}, FreshnessPolicy: b.Policy, BindingID: &id.Binding, SourceEpochID: &id.Epoch, DriverGeneration: &id.Generation, Origin: semreg.OriginRef{OriginID: semreg.OriginID("origin:boiler-flow:" + string(id.Binding)), Kind: semreg.OriginNativeObservation, SourceID: &id.Source, SourceEpochID: &id.Epoch, BindingID: &id.Binding, Evidence: []semreg.EvidenceRef{evidence}}, Evidence: []semreg.EvidenceRef{evidence}, Revision: revision}}
+		batch.FactUpserts = []semreg.FactCandidate{{CandidateID: b.candidateID(), Key: boilerThermalKey(), Value: value, Quality: semreg.Quality{Assertion: semreg.AssertionObserved, Qualification: semreg.QualificationQualified, Promotion: semreg.PromotionPromoted, Validity: semreg.ValidityGood, Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: []semreg.DefinitionID{}}, Times: semreg.Times{ReceivedAt: o.Received, ReceiptMonotonic: o.Receipt, EvaluatedAt: wall, EvaluateMonotonic: mono}, FreshnessPolicy: b.Policy, BindingID: &id.Binding, SourceEpochID: &id.Epoch, DriverGeneration: &id.Generation, Origin: semreg.OriginRef{OriginID: semreg.OriginID("origin:boiler-flow:" + string(id.Binding)), Kind: semreg.OriginNativeObservation, SourceID: &id.Source, SourceEpochID: &id.Epoch, BindingID: &id.Binding, Evidence: []semreg.EvidenceRef{evidence}}, Evidence: []semreg.EvidenceRef{evidence}, Revision: revision}}
 	}
 	batch.BatchDigest, err = batch.ComputedDigest()
 	if err != nil {

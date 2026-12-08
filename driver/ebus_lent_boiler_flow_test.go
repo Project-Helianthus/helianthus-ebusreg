@@ -1,0 +1,359 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+)
+
+func TestLentBoilerFlowFollowsAdmission(t *testing.T) {
+	built, wire, clock := newLentBoilerFlowFixture(t)
+	assertAdmissionBlocksDiscovery(t, built, nil)
+	if requests := wire.drainRequests(); len(requests) != 0 {
+		t.Fatalf("suspended instance read the bus: %v", requests)
+	}
+
+	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: first}
+	firstDoc := lentFlowQualification(first, "binding:first", 0x31)
+	wire.replyMode.Store(1)
+	admitLentFlow(t, built, hub, 0x31, firstDoc)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowAbsent(t, built, hub)
+
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(2)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+
+	clock.Add(int64(10 * time.Second))
+	assertSteppedRefresh(t, built.RunRefreshStep, "boiler_medium")
+	if got := lentFlowReadCount(wire.drainRequests()); got != 0 {
+		t.Fatalf("freshness assessment read flow %d times", got)
+	}
+	assertLentFlowAbsent(t, built, hub)
+
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+	before := len(hub.batches)
+	hub.beginErr = errors.New("synthetic transaction failure")
+	if err := built.factory.Withdraw(built.key); !errors.Is(err, hub.beginErr) {
+		t.Fatalf("withdrawal error = %v, want hub error", err)
+	}
+	if status := built.acquired.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC != nil {
+		t.Fatalf("withdrawal failure left a typed flow: %+v", status)
+	}
+	hub.beginErr = nil
+	if err := built.factory.Withdraw(built.key); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowAbsent(t, built, hub)
+	if len(hub.batches) != before+1 || !reflect.DeepEqual(hub.batches[before].FactWithdrawals, []semreg.CandidateID{"candidate:boiler-flow:binding:first"}) {
+		t.Fatalf("withdrawal batches = %+v", hub.batches[before:])
+	}
+	if status := built.acquired.RetainedView().BoilerStatus(); status == nil || status.State.WaterPressureBar == nil {
+		t.Fatalf("withdrawal cleared an unrelated boiler field: %+v", status)
+	}
+
+	second := &lentFlowHandle{first.source, "epoch:second", "2"}
+	hub.current = second
+	if err := built.factory.AdmitLentBoilerFlow(built.key, 0x31, 0x15, second, firstDoc, hub.declare, hub.begin, hub.readAdmitted, hub.snapshot); err == nil {
+		t.Fatal("successor accepted the predecessor qualification")
+	}
+	admitLentFlow(t, built, hub, 0x31, lentFlowQualification(second, "binding:second", 0x31))
+	before = len(hub.batches)
+	assertSteppedRefresh(t, built.RunRefreshStep, "boiler_fast")
+	if got := lentFlowReadCount(wire.drainRequests()); got != 0 {
+		t.Fatalf("expected the scheduler cache to supply the old bytes, got %d new reads", got)
+	}
+	assertLentFlowAbsent(t, built, hub)
+	if len(hub.batches) != before {
+		t.Fatalf("successor published without a new observation: %+v", hub.batches[before:])
+	}
+
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(3)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, second, "binding:second", 25, "29815")
+	if err := hub.onControl(lentFlowFence(hub.state.AssetID, first)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowFact(t, built, hub, second, "binding:second", 25, "29815")
+	hub.current = nil
+	hub.state.Facts = nil
+	if err := hub.onControl(lentFlowFence(hub.state.AssetID, second)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowAbsent(t, built, hub)
+	built.FenceWithdrawal()
+	assertLentFlowAbsent(t, built, hub)
+}
+
+func lentFlowFence(asset semreg.AssetID, handle *lentFlowHandle) semreg.Snapshot {
+	return semreg.Snapshot{AssetID: asset, Cursors: []semreg.PublicationCursor{{
+		SourceID: handle.source, SourceEpochID: handle.epoch, DriverGeneration: handle.generation, Fenced: true,
+	}}}
+}
+
+func TestLentBoilerFlowRejectsWrongAdmissionIdentity(t *testing.T) {
+	built, _, _ := newLentBoilerFlowFixture(t)
+	handle := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: handle}
+	for _, field := range []struct {
+		name  string
+		value any
+	}{
+		{"Source", "source:other-boiler"},
+		{"Epoch", "epoch:other"},
+		{"Generation", "2"},
+		{"Initiator", 0x33},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			qualification := map[string]any{}
+			if err := json.Unmarshal([]byte(lentFlowQualification(handle, "binding:first", 0x31)), &qualification); err != nil {
+				t.Fatal(err)
+			}
+			qualification["Identity"].(map[string]any)[field.name] = field.value
+			doc, err := json.Marshal(qualification)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := built.factory.AdmitLentBoilerFlow(built.key, 0x31, 0x15, handle, string(doc), hub.declare, hub.begin, hub.readAdmitted, hub.snapshot); err == nil {
+				t.Fatal("accepted a qualification under different publication authority")
+			}
+		})
+	}
+	assertAdmissionBlocksDiscovery(t, built, nil)
+}
+
+func newLentBoilerFlowFixture(t *testing.T) (*instance, *lentFlowWire, *atomic.Int64) {
+	t.Helper()
+	wire := &lentFlowWire{steppedPassWire: steppedPassWire{requested: make(chan struct{})}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
+	bus.Run(ctx)
+	devices := registry.NewDeviceRegistry(nil)
+	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
+	factory := NewLentFactory(func(context.Context) (any, any, any, any, func() int, func() string, error) {
+		return devices, bus, wire, nil, nil, nil, nil
+	})
+	built := constructHeld(t, factory, planInstance(t, factory, "lent-flow", 0x31, time.Second))
+	built.HoldPolling()
+	clock := new(atomic.Int64)
+	start := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
+	built.SetPollTiming(func() time.Time { return start.Add(time.Duration(clock.Load())) }, func(context.Context, time.Duration) bool { return true })
+	awaitFactoryAdmission(t, built)
+	startSteppedPassFixture(t, built, newIndexedSession(built.key))
+	return built, wire, clock
+}
+
+func admitLentFlow(t *testing.T, built *instance, hub *lentFlowHub, source byte, qualification string) {
+	t.Helper()
+	if err := built.factory.AdmitLentBoilerFlow(built.key, source, 0x15, hub.current, qualification, hub.declare, hub.begin, hub.readAdmitted, hub.snapshot); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertLentFlowRead(t *testing.T, built *instance, wire *lentFlowWire) {
+	t.Helper()
+	assertSteppedRefresh(t, built.RunRefreshStep, "boiler_fast")
+	if requests := wire.drainRequests(); lentFlowReadCount(requests) != 1 {
+		t.Fatalf("expected one qualifying read among %v", requests)
+	}
+}
+
+func lentFlowReadCount(requests []string) int {
+	count := 0
+	for _, request := range requests {
+		if request == "b509:0d1800" {
+			count++
+		}
+	}
+	return count
+}
+
+func assertLentFlowAbsent(t *testing.T, built *instance, hub *lentFlowHub) {
+	t.Helper()
+	if len(hub.state.Facts) != 0 {
+		t.Fatalf("flow facts still published: %+v", hub.state.Facts)
+	}
+	if status := built.acquired.RetainedView().BoilerStatus(); status != nil && status.State.FlowTemperatureC != nil {
+		t.Fatalf("flow still present in typed boiler status: %v", *status.State.FlowTemperatureC)
+	}
+}
+
+func assertLentFlowFact(t *testing.T, built *instance, hub *lentFlowHub, handle *lentFlowHandle, binding semreg.NativeBindingID, celsius float64, kelvin string) {
+	t.Helper()
+	if len(hub.state.Facts) != 1 || len(hub.state.Facts[0].Candidates) != 1 {
+		t.Fatalf("expected one flow fact, got %+v", hub.state.Facts)
+	}
+	fact := hub.state.Facts[0].Candidates[0]
+	if fact.Value == nil || fact.Value.Quantity == nil || fact.Value.Quantity.Unit != "unit.kelvin" ||
+		fact.Value.Quantity.Number != (semreg.Decimal{Coefficient: kelvin, Exponent10: -2}) ||
+		fact.SourceEpochID == nil || *fact.SourceEpochID != handle.epoch ||
+		fact.DriverGeneration == nil || *fact.DriverGeneration != handle.generation ||
+		fact.BindingID == nil || *fact.BindingID != binding || fact.Origin.SourceID == nil || *fact.Origin.SourceID != handle.source ||
+		len(fact.Evidence) != 1 || fact.Evidence[0].Digest.Validate() != nil {
+		t.Fatalf("unexpected flow fact: %+v", fact)
+	}
+	provider, mcp, err := built.SteppedPublicViews()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphStatus, graphOK := provider["BoilerStatus"].(*output.BoilerStatus)
+	mcpStatus, mcpOK := mcp["BoilerStatus"].(*output.MCPBoilerStatus)
+	if !graphOK || graphStatus == nil || graphStatus.State.FlowTemperatureC == nil || *graphStatus.State.FlowTemperatureC != celsius ||
+		!mcpOK || mcpStatus == nil || mcpStatus.State.FlowTemperatureC == nil || *mcpStatus.State.FlowTemperatureC != celsius {
+		t.Fatalf("GraphQL boiler status %+v and MCP status %+v, expected %g C", graphStatus, mcpStatus, celsius)
+	}
+}
+
+type lentFlowWire struct {
+	steppedPassWire
+	replyMode atomic.Int32
+}
+
+func (w *lentFlowWire) Write(symbols []byte) (int, error) {
+	alreadyReplied, echoEnd := w.replied, len(w.pending)+len(symbols)
+	n, err := w.steppedPassWire.Write(symbols)
+	if err != nil || alreadyReplied || !w.replied || len(w.command) != 9 || !bytes.Equal(w.command[2:8], []byte{0xb5, 9, 3, 0x0d, 0x18, 0}) {
+		return n, err
+	}
+	reply := []byte{5, 0x0d, 0x18, 0, 0x20, 3}
+	switch w.replyMode.Load() {
+	case 1:
+		reply[3] = 1
+	case 3:
+		reply[4], reply[5] = 0x90, 1
+	}
+	w.pending = append(w.pending[:echoEnd], protocol.SymbolAck)
+	for _, b := range append(reply, protocol.CRC(reply)) {
+		if b == protocol.SymbolEscape || b == protocol.SymbolSyn {
+			w.pending = append(w.pending, protocol.SymbolEscape, b-protocol.SymbolEscape)
+		} else {
+			w.pending = append(w.pending, b)
+		}
+	}
+	return n, err
+}
+
+type lentFlowHandle struct {
+	source     semreg.SourceID
+	epoch      semreg.SourceEpochID
+	generation semreg.Uint64
+}
+
+func (h *lentFlowHandle) Source() semreg.SourceID     { return h.source }
+func (h *lentFlowHandle) Epoch() semreg.SourceEpochID { return h.epoch }
+func (h *lentFlowHandle) GenerationID() semreg.Uint64 { return h.generation }
+
+func lentFlowQualification(handle *lentFlowHandle, binding semreg.NativeBindingID, source byte) string {
+	basis := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("synthetic flow qualification")))
+	return fmt.Sprintf(`{
+		"Identity": {
+			"Asset":"asset:synthetic-boiler", "Source":%q, "Epoch":%q, "Generation":%q, "Binding":%q,
+			"Service":"service:synthetic-boiler", "Product":"synthetic-boiler-family", "Profile":"boiler.synthetic",
+			"Revision":"1", "Codec":"DATA2c", "ResponseForm":"operation_selector",
+			"Initiator":%d, "Target":8, "PB":181, "SB":9, "Operation":13, "Selector":[24,0]
+		},
+		"Qualified":true,
+		"Basis":[{"owner":"test.synthetic","kind":"identity.witness","digest":%q,"contract":"semreg.kernel.v1","access":"authorized","redaction":"metadata_only"}],
+		"Policy":{"policy_id":"policy:synthetic-boiler","version":"1.0.0","fresh_for_ns":"10000000000","retain_for_ns":"20000000000","max_wall_uncertainty_ns":"0"}
+	}`, handle.source, handle.epoch, handle.generation, binding, source, basis)
+}
+
+type lentFlowHub struct {
+	current   *lentFlowHandle
+	state     semreg.Snapshot
+	batches   []semreg.PublicationBatch
+	onControl func(semreg.Snapshot) error
+	beginErr  error
+}
+
+func (h *lentFlowHub) declare(asset semreg.AssetID, source semreg.SourceID, validators []semreg.PackValidator, control func(semreg.Snapshot) error) error {
+	if asset != "asset:synthetic-boiler" || source != "source:synthetic-boiler" || len(validators) != 1 || control == nil {
+		return fmt.Errorf("invalid declaration for %s on %s", asset, source)
+	}
+	if h.onControl == nil {
+		h.onControl = control
+	}
+	return nil
+}
+
+func (h *lentFlowHub) begin(handle any, asset semreg.AssetID) (any, error) {
+	if h.beginErr != nil {
+		return nil, h.beginErr
+	}
+	if handle != h.current || asset != "asset:synthetic-boiler" {
+		return nil, fmt.Errorf("unadmitted transaction for %s", asset)
+	}
+	return &lentFlowTx{hub: h}, nil
+}
+
+func (*lentFlowHub) readAdmitted(semreg.AssetID) bool { return true }
+
+func (h *lentFlowHub) snapshot(semreg.AssetID) (semreg.Snapshot, error) { return h.state, nil }
+
+type lentFlowTx struct {
+	hub   *lentFlowHub
+	batch semreg.PublicationBatch
+}
+
+func (tx *lentFlowTx) Current() (semreg.Snapshot, bool) {
+	return tx.hub.state, len(tx.hub.batches) != 0
+}
+
+func (tx *lentFlowTx) NextSequence() semreg.Uint64 {
+	return semreg.Uint64(strconv.Itoa(len(tx.hub.batches) + 1))
+}
+
+func (*lentFlowTx) SourceRetirements() []semreg.SourceEpochID { return []semreg.SourceEpochID{} }
+
+func (tx *lentFlowTx) Apply(batch semreg.PublicationBatch, _ semreg.MonotonicPoint) error {
+	if err := batch.Validate(); err != nil {
+		return err
+	}
+	handle := tx.hub.current
+	if batch.SourceID != handle.source || batch.SourceEpochID != handle.epoch || batch.DriverGeneration != handle.generation {
+		return fmt.Errorf("batch does not belong to admitted handle")
+	}
+	tx.batch = batch
+	return nil
+}
+
+func (tx *lentFlowTx) Commit() error {
+	batch := tx.batch
+	tx.hub.batches = append(tx.hub.batches, batch)
+	state := &tx.hub.state
+	state.AssetID = batch.AssetID
+	state.Revisions.Semantic = batch.Sequence
+	state.Sources = append(state.Sources, batch.SourceUpserts...)
+	state.Bindings = append(state.Bindings, batch.BindingUpserts...)
+	if len(batch.FactUpserts) != 0 {
+		state.Facts = []semreg.FactEnvelope{{Candidates: batch.FactUpserts}}
+	}
+	if len(batch.FactWithdrawals) != 0 {
+		state.Facts = nil
+	}
+	return nil
+}
+
+func (*lentFlowTx) Abort() {}

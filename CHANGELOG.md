@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Publish qualified boiler flow from the lent eBUS instance's admitted
+  generation and withdraw it from SemReg and boiler status when admission
+  ends. Closes #688.
+
 - Forward passive broadcasts through the router of an eBUS instance that owns
   its bus. Reuse its passive reconstructor and recover the critical subscription
   after router overflow. Closes #658.

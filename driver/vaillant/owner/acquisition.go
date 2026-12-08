@@ -280,10 +280,18 @@ func (a *Acquisition) WatchObserver() engine.WatchObserver {
 
 // Suspend stops acquisition at the next task boundary.
 func (a *Acquisition) Suspend() {
-	if a == nil || a.poller == nil {
-		return
+	if a != nil && a.poller != nil {
+		a.poller.SuspendAcquisition()
 	}
-	a.poller.SuspendAcquisition()
+}
+
+// WithdrawAdmission suspends polling and withdraws the admitted boiler-flow state.
+func (a *Acquisition) WithdrawAdmission() error {
+	if a == nil || a.poller == nil {
+		return nil
+	}
+	a.Suspend()
+	return a.WithdrawBoilerThermal()
 }
 
 // ReleaseCatalogueState drops this owner's codebook, boiler-dictionary and energy-catalogue state.

@@ -47,8 +47,7 @@ func (f *Factory) Withdraw(key semdriver.InstanceKey) error {
 	if err := built.checkAdmission(); err != nil {
 		return err
 	}
-	built.acquired.Suspend()
-	return nil
+	return built.acquired.WithdrawAdmission()
 }
 
 func (f *Factory) admissionInstance(key semdriver.InstanceKey) (*instance, error) {

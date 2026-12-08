@@ -52,11 +52,7 @@ func TestFactoryConfirmB524CoherentUsesSelectedInstanceAndFixedProbes(t *testing
 func TestFactoryEnqueueDiscoveryRefreshRunsOneScheduledPass(t *testing.T) {
 	direct := constructRetainedDiscovery(t, nil)
 	startSteppedPassFixture(t, direct, newIndexedSession(direct.key))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := direct.RunRefreshStep(ctx, "discovery"); err != nil || ctx.Err() != nil {
-		t.Fatalf("direct discovery: %v (context: %v)", err, ctx.Err())
-	}
+	assertSteppedRefresh(t, direct.RunRefreshStep, "discovery")
 	drainRetainedCalls(t, direct)
 	want := retainedCallsFrames(direct)
 
@@ -240,7 +236,8 @@ func startAdmittedRetainedCalls(t *testing.T, factory *Factory, name string, sou
 
 func drainRetainedCalls(t *testing.T, built *instance) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// A drain can run discovery and every follow-up it enqueues before the queue is empty.
+	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
 	defer cancel()
 	if err := built.DrainSteppedTasks(ctx); err != nil || ctx.Err() != nil {
 		t.Fatalf("scheduled work: %v (context: %v)", err, ctx.Err())

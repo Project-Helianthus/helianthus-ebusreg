@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let a configured eBUS instance open its transport and own its bus,
+  device registry, router and bus observability. Closes #649.
+
 - Let a host operate the Vaillant B503 live monitor, read its shared session
   state, and check its availability on a running eBUS instance. Closes #648.
 

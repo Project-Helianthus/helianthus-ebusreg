@@ -75,6 +75,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i.stepped.enabled {
 		cfg.SteppedPassObserver = i.stepped.observer
 	}
+	store := substrate.Observability
+	if substrate.Lent {
+		store = nil
+	}
+	if store != nil {
+		cfg.WatchEfficiencyObserver = store
+	}
 	cfg.HostSink = i.factory.startHostSink(i.key)
 	acquired := owner.NewAcquisition(cfg, substrate)
 	if hold {
@@ -84,6 +91,12 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
 	passive, err := startPassiveLane(runCtx, cfg, substrate, acquired)
+	if err == nil && i.factory.ownedTransport && cfg.BroadcastListen {
+		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
+	}
+	if err == nil {
+		err = bindSubstrateObservability(runCtx, store, acquired, passive)
+	}
 	if err == nil {
 		err = registerFactoryIndex(registry, i.key, acquired)
 	}
@@ -96,6 +109,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	}
 	if i.awaitAdmission {
 		acquired.SuspendForAdmission(runCtx)
+	}
+	if store != nil {
+		substrate.Bus.Run(runCtx)
 	}
 	if !i.stepped.enabled {
 		acquired.Begin(runCtx)
@@ -166,8 +182,19 @@ func (i *instance) running() bool {
 }
 
 func closeSubstrate(substrate owner.Substrate) error {
-	if !substrate.Lent && substrate.Transport != nil {
-		return substrate.Transport.Close()
+	if substrate.Lent {
+		return nil
 	}
-	return nil
+	var storeErr error
+	if store := substrate.Observability; store != nil {
+		store.SetPassiveStateCallback(nil)
+		storeErr = store.Close()
+	}
+	if substrate.CloseTransport != nil {
+		return errors.Join(storeErr, substrate.CloseTransport())
+	}
+	if substrate.Transport != nil {
+		return errors.Join(storeErr, substrate.Transport.Close())
+	}
+	return storeErr
 }

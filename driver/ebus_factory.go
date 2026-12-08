@@ -22,13 +22,14 @@ const (
 
 // Factory is the SemReg constructor of the eBUS driver.
 type Factory struct {
-	mu             sync.Mutex
-	planned        map[semdriver.InstanceKey]instanceConfig
-	instances      map[semdriver.InstanceKey]*instance
-	open           openFunc
-	hostSinks      map[semdriver.InstanceKey]hostSinkRegistration
-	sourceHooks    map[semdriver.InstanceKey]startupSourceHooks
-	ownedTransport bool
+	mu               sync.Mutex
+	planned          map[semdriver.InstanceKey]instanceConfig
+	instances        map[semdriver.InstanceKey]*instance
+	open             openFunc
+	hostSinks        map[semdriver.InstanceKey]hostSinkRegistration
+	lentObservations map[semdriver.InstanceKey]lentObservation
+	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
+	ownedTransport   bool
 }
 
 type openFunc func(context.Context, owner.Config) (owner.Substrate, error)
@@ -45,11 +46,12 @@ func NewFactory() *Factory {
 // NewFactoryWithTransport constructs an eBUS factory with the supplied transport connector.
 func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
-		planned:     make(map[semdriver.InstanceKey]instanceConfig),
-		instances:   make(map[semdriver.InstanceKey]*instance),
-		hostSinks:   make(map[semdriver.InstanceKey]hostSinkRegistration),
-		sourceHooks: make(map[semdriver.InstanceKey]startupSourceHooks),
-		open:        open,
+		planned:          make(map[semdriver.InstanceKey]instanceConfig),
+		instances:        make(map[semdriver.InstanceKey]*instance),
+		hostSinks:        make(map[semdriver.InstanceKey]hostSinkRegistration),
+		lentObservations: make(map[semdriver.InstanceKey]lentObservation),
+		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
+		open:             open,
 	}
 }
 

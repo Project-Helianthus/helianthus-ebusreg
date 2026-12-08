@@ -19,20 +19,21 @@ type instance struct {
 	open          openFunc
 	factory       *Factory
 
-	mu             sync.Mutex
-	started        bool
-	awaitAdmission bool
-	holdPolling    bool
-	stepped        steppedPass
-	cancel         context.CancelFunc
-	runCtx         context.Context
-	acquired       *owner.Acquisition
-	substrate      owner.Substrate
-	passive        *passiveLane
-	sourceHooks    startupSourceHooks
-	startupScan    startupScanOptions
-	stopDone       chan struct{}
-	stopReport     semdriver.CloseReport
+	mu               sync.Mutex
+	started          bool
+	awaitAdmission   bool
+	holdPolling      bool
+	stepped          steppedPass
+	cancel           context.CancelFunc
+	runCtx           context.Context
+	acquired         *owner.Acquisition
+	substrate        owner.Substrate
+	passive          *passiveLane
+	closeLentPassive func() error
+	sourceHooks      startupSourceHooks
+	startupScan      startupScanOptions
+	stopDone         chan struct{}
+	stopReport       semdriver.CloseReport
 }
 
 // Start opens the instance transport, prepares its passive lane and starts its owner.
@@ -89,6 +90,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		cfg.WatchEfficiencyObserver = store
 	}
 	cfg.HostSink = i.factory.startHostSink(i.key)
+	closeLentPassive := i.factory.startLentObservation(i.key, &cfg, &substrate)
 	acquired := owner.NewAcquisition(cfg, substrate)
 	if hold {
 		acquired.HoldStartup()
@@ -100,7 +102,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if err == nil && i.factory.ownedTransport && cfg.BroadcastListen {
 		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
 	}
-	if err == nil && passive == nil && substrate.PassiveTransport != nil {
+	if err == nil && passive == nil && substrate.PassiveTransport != nil && closeLentPassive == nil {
 		passive, err = startStartupSourceLane(runCtx, cfg, substrate)
 	}
 	if err == nil {
@@ -113,6 +115,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		acquired.StopHostSink()
 		_ = passive.close(acquired)
 		cancel()
+		if closeLentPassive != nil {
+			_ = closeLentPassive()
+		}
 		_ = closeSubstrate(substrate)
 		return err
 	}
@@ -134,6 +139,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.acquired = acquired
 	i.substrate = substrate
 	i.passive = passive
+	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = i.factory.startupSourceHooksFor(i.key)
 	i.startupScan = startupScan
 	return nil
@@ -173,12 +179,16 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	substrate := i.substrate
 	acquired := i.acquired
 	passive := i.passive
+	closeLentPassive := i.closeLentPassive
 	acquired.StopHostSink()
 	i.cancel = nil
 	i.passive = nil
 	i.mu.Unlock()
 	defer close(done)
 	passiveErr := passive.close(acquired)
+	if closeLentPassive != nil {
+		passiveErr = errors.Join(passiveErr, closeLentPassive())
+	}
 	cancel()
 	acquired.ReleaseCatalogueState()
 	err := errors.Join(passiveErr, closeSubstrate(substrate))

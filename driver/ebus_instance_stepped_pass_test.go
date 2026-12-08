@@ -237,6 +237,9 @@ func cacheFixtureDirectory(t *testing.T) []string {
 	return names
 }
 
+// Bound each fixture operation independently while its bus work completes.
+const steppedRefreshWatchdog = 20 * time.Second
+
 func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 	built, session, wire := constructSteppedPassFixture(t)
 	steps := built.(interface {
@@ -279,11 +282,13 @@ func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	beforeUnknown := clockReads.Load()
-	if err := steps.RunRefreshStep(ctx, "unknown"); err == nil {
-		t.Fatal("unknown step succeeded")
+	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
+	err := steps.RunRefreshStep(ctx, "unknown")
+	ctxErr := ctx.Err()
+	cancel()
+	if err == nil || ctxErr != nil {
+		t.Fatalf("unknown step: %v (context: %v), want a step error", err, ctxErr)
 	}
 	if got := wire.drainRequests(); len(got) != 0 || clockReads.Load() != beforeUnknown || pauses.Load() != 0 {
 		t.Fatalf("Start or unknown step ran polling: %v", got)
@@ -311,11 +316,9 @@ func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 		switch step.name {
 		case "boiler_fast":
 			holdPause.Store(true)
-			assertRefreshWaitsForPause(t, ctx, steps.RunRefreshStep, waiting, resume)
+			assertRefreshWaitsForPause(t, steps.RunRefreshStep, waiting, resume)
 		default:
-			if err := steps.RunRefreshStep(ctx, step.name); err != nil {
-				t.Fatalf("%s: %v", step.name, err)
-			}
+			assertSteppedRefresh(t, steps.RunRefreshStep, step.name)
 		}
 		assertSteppedPassRequests(t, step.name, step.firstRead, wire.drainRequests())
 		if step.firstRead == "" && clockReads.Load()-before != step.clockReads {
@@ -330,6 +333,15 @@ func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 	}
 	if pauses.Load() == 0 || elapsed.Load() == 0 {
 		t.Fatal("read attempts did not use the supplied pause")
+	}
+}
+
+func assertSteppedRefresh(t *testing.T, run func(context.Context, string) error, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
+	defer cancel()
+	if err := run(ctx, name); err != nil || ctx.Err() != nil {
+		t.Fatalf("%s: %v (context: %v)", name, err, ctx.Err())
 	}
 }
 
@@ -351,8 +363,10 @@ func assertSteppedPassRequests(t *testing.T, step, firstRead string, requests []
 	}
 }
 
-func assertRefreshWaitsForPause(t *testing.T, ctx context.Context, run func(context.Context, string) error, waiting <-chan time.Duration, resume chan<- struct{}) {
+func assertRefreshWaitsForPause(t *testing.T, run func(context.Context, string) error, waiting <-chan time.Duration, resume chan<- struct{}) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
+	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, "boiler_fast") }()
 	select {
@@ -373,8 +387,8 @@ func assertRefreshWaitsForPause(t *testing.T, ctx context.Context, run func(cont
 	close(resume)
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || ctx.Err() != nil {
+			t.Fatalf("fast boiler refresh after resuming: %v (context: %v)", err, ctx.Err())
 		}
 	case <-ctx.Done():
 		t.Fatal("fast boiler refresh did not return after resuming")

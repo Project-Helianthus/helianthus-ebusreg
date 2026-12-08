@@ -689,6 +689,8 @@
     "driver/ebus_substrate_test.go",
     "driver/ebus_broadcast.go",
     "driver/ebus_broadcast_test.go",
+    "driver/ebus_address_table.go",
+    "driver/ebus_address_table_test.go",
     "driver/ebus_lent_factory.go",
     "driver/ebus_lent_factory_test.go",
     "driver/ebus_lent_boiler_flow.go",
@@ -718,6 +720,177 @@
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 50,
+        "occurrence": 0
+      },
+      "current_name": "initiator",
+      "target": "initiator",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 51,
+        "occurrence": 0
+      },
+      "current_name": "target",
+      "target": "target",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 65,
+        "occurrence": 0
+      },
+      "current_name": "never_observed",
+      "target": "never_observed",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 102,
+        "occurrence": 0
+      },
+      "current_name": "static_seed",
+      "target": "static_seed",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 104,
+        "occurrence": 0
+      },
+      "current_name": "active_confirmed",
+      "target": "active_confirmed",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 112,
+        "occurrence": 0
+      },
+      "current_name": "candidate",
+      "target": "candidate",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 114,
+        "occurrence": 0
+      },
+      "current_name": "corroborated",
+      "target": "corroborated",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 116,
+        "occurrence": 0
+      },
+      "current_name": "identity_confirmed",
+      "target": "identity_confirmed",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_address_table.go",
+      "identity": {
+        "lexical_location": 470,
+        "occurrence": 0
+      },
+      "current_name": "address_table_inserter",
+      "target": "address_table_inserter",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_address_table.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
     {
       "owning_file": "driver/ebus_broadcast.go",
       "identity": {

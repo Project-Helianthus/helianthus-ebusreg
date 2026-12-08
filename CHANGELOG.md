@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep the eBUS address table and registry current from the instance's passive
+  traffic after automatic or explicit source admission. Expose address lookups,
+  the canonical snapshot and a runtime observation callback. Closes #659.
+
 - Declare GraphQL scalar names and qualify eBUS query-view record types.
   Let document sinks supply the native energy read reference from the request
   context so both Gateway projections can use the same instant. Closes #699.

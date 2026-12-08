@@ -34,6 +34,7 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	}
 	built.acquired.Admit(source, companion)
 	built.admissionState = "active"
+	built.startAddressTableLocked(source, companion)
 	return nil
 }
 

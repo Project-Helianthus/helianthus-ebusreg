@@ -23,10 +23,11 @@ const (
 // Factory is the SemReg constructor of the eBUS driver.
 type Factory struct {
 	mu             sync.Mutex
-	planned        map[semdriver.InstanceKey]owner.Config
+	planned        map[semdriver.InstanceKey]instanceConfig
 	instances      map[semdriver.InstanceKey]*instance
 	open           openFunc
 	hostSinks      map[semdriver.InstanceKey]hostSinkRegistration
+	sourceHooks    map[semdriver.InstanceKey]startupSourceHooks
 	ownedTransport bool
 }
 
@@ -44,10 +45,11 @@ func NewFactory() *Factory {
 // NewFactoryWithTransport constructs an eBUS factory with the supplied transport connector.
 func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Substrate, error)) *Factory {
 	return &Factory{
-		planned:   map[semdriver.InstanceKey]owner.Config{},
-		instances: make(map[semdriver.InstanceKey]*instance),
-		hostSinks: make(map[semdriver.InstanceKey]hostSinkRegistration),
-		open:      open,
+		planned:     make(map[semdriver.InstanceKey]instanceConfig),
+		instances:   make(map[semdriver.InstanceKey]*instance),
+		hostSinks:   make(map[semdriver.InstanceKey]hostSinkRegistration),
+		sourceHooks: make(map[semdriver.InstanceKey]startupSourceHooks),
+		open:        open,
 	}
 }
 
@@ -107,7 +109,7 @@ func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if !ok {
 		return nil, fmt.Errorf("instance %q was not planned by this factory", plan.Instance)
 	}
-	built := &instance{key: plan.Instance, cfg: cfg, open: f.open, factory: f}
+	built := &instance{key: plan.Instance, cfg: cfg.Config, startupSource: cfg.startupSource, open: f.open, factory: f}
 	f.instances[plan.Instance] = built
 	return built, nil
 }

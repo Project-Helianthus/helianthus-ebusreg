@@ -685,7 +685,9 @@
     "driver/ebus_substrate_test.go",
     "driver/ebus_views.go",
     "driver/ebus_views_test.go",
-    "driver/vaillant/owner/topology_seed.go"
+    "driver/vaillant/owner/topology_seed.go",
+    "driver/ebus_source_selection.go",
+    "driver/ebus_source_selection_test.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
@@ -220014,6 +220016,428 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_substrate.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 40,
+        "occurrence": 0
+      },
+      "current_name": "scan_source_auto",
+      "target": "scan_source_auto",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 71,
+        "occurrence": 0
+      },
+      "current_name": "startup_source_override",
+      "target": "startup_source_override",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 72,
+        "occurrence": 0
+      },
+      "current_name": "startup_source_override_validate",
+      "target": "startup_source_override_validate",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 73,
+        "occurrence": 0
+      },
+      "current_name": "startup_probe_targets",
+      "target": "startup_probe_targets",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 17,
+        "declaration": "StartupSourceMethod"
+      },
+      "current_name": "StartupSourceMethod",
+      "target": "StartupSourceMethod",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "StartupSourceWarmup"
+      },
+      "current_name": "StartupSourceWarmup",
+      "target": "StartupSourceWarmup",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 22,
+        "declaration": "StartupSourceExplicitValidateOnly"
+      },
+      "current_name": "StartupSourceExplicitValidateOnly",
+      "target": "StartupSourceExplicitValidateOnly",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 24,
+        "declaration": "StartupSourceEbusdTCPFallback"
+      },
+      "current_name": "StartupSourceEbusdTCPFallback",
+      "target": "StartupSourceEbusdTCPFallback",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 30,
+        "declaration": "StartupSourceSelection"
+      },
+      "current_name": "StartupSourceSelection",
+      "target": "StartupSourceSelection",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 51,
+        "declaration": "AttachStartupSourceHint"
+      },
+      "current_name": "AttachStartupSourceHint",
+      "target": "AttachStartupSourceHint",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 59,
+        "declaration": "AttachAdmittedSourceNotifier"
+      },
+      "current_name": "AttachAdmittedSourceNotifier",
+      "target": "AttachAdmittedSourceNotifier",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 97,
+        "declaration": "SelectStartupSource"
+      },
+      "current_name": "SelectStartupSource",
+      "target": "SelectStartupSource",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 137,
+        "declaration": "startStartupSourceLane"
+      },
+      "current_name": "startStartupSourceLane",
+      "target": "startStartupSourceLane",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 89,
+        "declaration": "startupSourceHooksFor"
+      },
+      "current_name": "startupSourceHooksFor",
+      "target": "startupSourceHooksFor",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 38,
+        "declaration": "startupSourceOptions"
+      },
+      "current_name": "startupSourceOptions",
+      "target": "startupSourceOptions",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go",
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 45,
+        "declaration": "startupSourceHooks"
+      },
+      "current_name": "startupSourceHooks",
+      "target": "startupSourceHooks",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_factory.go",
+        "driver/ebus_instance.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 280,
+        "declaration": "startupProbeTargetCapable"
+      },
+      "current_name": "startupProbeTargetCapable",
+      "target": "startupProbeTargetCapable",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_config.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 21,
+        "occurrence": 0
+      },
+      "current_name": "source_selection_warmup",
+      "target": "source_selection_warmup",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 23,
+        "occurrence": 0
+      },
+      "current_name": "explicit_validate_only",
+      "target": "explicit_validate_only",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_source_selection.go",
+      "identity": {
+        "lexical_location": 25,
+        "occurrence": 0
+      },
+      "current_name": "ebusd-tcp-fallback",
+      "target": "ebusd-tcp-fallback",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_source_selection.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_source_selection_test.go"
       ]
     }
   ],

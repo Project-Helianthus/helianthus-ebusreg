@@ -59,7 +59,10 @@
         "driver/ebus_substrate_test.go",
         "driver/ebus_views.go",
         "driver/ebus_views_test.go",
-        "driver/vaillant/owner/topology_seed.go"
+        "driver/vaillant/owner/topology_seed.go",
+        "driver/ebus_factory.go",
+        "driver/ebus_source_selection.go",
+        "driver/ebus_source_selection_test.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -113,7 +116,10 @@
         "driver/ebus_substrate.go",
         "driver/ebus_substrate_test.go",
         "driver/ebus_views_test.go",
-        "driver/vaillant/owner/topology_seed.go"
+        "driver/vaillant/owner/topology_seed.go",
+        "driver/ebus_factory.go",
+        "driver/ebus_source_selection.go",
+        "driver/ebus_source_selection_test.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

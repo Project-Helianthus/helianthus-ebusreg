@@ -704,6 +704,8 @@
     "driver/ebus_start_scan_decisions.go",
     "driver/ebus_start_scan_decisions_test.go",
     "driver/ebus_start_scan_test.go",
+    "driver/ebus_start_identity.go",
+    "driver/ebus_start_identity_test.go",
     "driver/ebus_static_seed.go",
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
@@ -221066,6 +221068,7 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_instance.go",
+        "driver/ebus_start_identity_test.go",
         "driver/ebus_start_scan_test.go"
       ]
     },
@@ -221087,6 +221090,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_start_identity_test.go",
         "driver/ebus_start_scan_test.go"
       ]
     },
@@ -221171,7 +221175,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
-        "driver/ebus_start_scan.go",
+        "driver/ebus_start_identity.go",
         "driver/vaillant/owner/vaillant_b524_interface_identity_test.go"
       ]
     },

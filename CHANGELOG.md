@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Revalidate recorded eBUS members immediately after the startup admission
+  probe and every 15 minutes. Report presence, verified responders, evictions
+  and the admitted startup source through an instance runtime-state hook.
+  Closes #657.
+
 - Register the native eBUS view under `ebusreg_query` with its existing
   `query.*` member keys. Let document sinks implement `BroadcastAt` to
   receive the retained driver's broadcast observation time. Closes #694.

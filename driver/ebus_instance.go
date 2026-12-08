@@ -33,6 +33,8 @@ type instance struct {
 	sourceHooks      startupSourceHooks
 	admissionState   string
 	admissionDone    chan struct{}
+	runtimeState     RuntimeStateHook
+	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
 	scanRebuild      func() error
@@ -147,12 +149,14 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		applyStaticSeedTable(substrate.Registry)
 	}
 	acquired.Suspend()
-	if substrate.Bus != nil && (store != nil || scanOptions.enabled && !substrate.Lent) {
+	revalidate := !manualAdmission && i.runtimeState != nil && decision.Method != "" && substrate.Registry != nil
+	if substrate.Bus != nil && (store != nil || (scanOptions.enabled || revalidate) && !substrate.Lent) {
 		substrate.Bus.Run(runCtx)
 	}
 	if manualAdmission {
 		i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
 	} else {
+		hooks = i.withRuntimeRevalidation(hooks)
 		afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
 		i.scanSignals = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
 		if !admissionReleasesBarrier(passiveConfig, decision) {
@@ -212,6 +216,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	closeLentPassive := i.closeLentPassive
 	scanDone := i.scanSignals.Done
 	admissionDone := i.admissionDone
+	revalidationDone := i.revalidationDone
 	withdrawErr := acquired.WithdrawAdmission()
 	acquired.StopHostSink()
 	i.cancel = nil
@@ -222,6 +227,9 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	acquired.ReleaseStoppedAdmission()
 	if admissionDone != nil {
 		<-admissionDone
+	}
+	if revalidationDone != nil {
+		<-revalidationDone
 	}
 	<-scanDone
 	i.scanDelayed.Wait()

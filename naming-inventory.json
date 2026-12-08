@@ -708,6 +708,8 @@
     "driver/ebus_start_identity_test.go",
     "driver/ebus_start_background.go",
     "driver/ebus_start_background_test.go",
+    "driver/ebus_revalidate.go",
+    "driver/ebus_revalidate_test.go",
     "driver/ebus_static_seed.go",
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
@@ -221778,6 +221780,112 @@
         "driver/ebus_bus_views_test.go",
         "driver/vaillant/owner/acquisition_bus.go",
         "driver/vaillant/owner/acquisition_bus_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_revalidate.go",
+      "identity": {
+        "lexical_location": 29,
+        "declaration": "RuntimeStateHook"
+      },
+      "current_name": "RuntimeStateHook",
+      "target": "RuntimeStateHook",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_revalidate.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go",
+        "driver/ebus_revalidate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_revalidate.go",
+      "identity": {
+        "lexical_location": 38,
+        "declaration": "KnownBusMember"
+      },
+      "current_name": "KnownBusMember",
+      "target": "KnownBusMember",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_revalidate.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_revalidate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_revalidate.go",
+      "identity": {
+        "lexical_location": 48,
+        "declaration": "KnownBusMemberIdentity"
+      },
+      "current_name": "KnownBusMemberIdentity",
+      "target": "KnownBusMemberIdentity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_revalidate.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_revalidate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_revalidate.go",
+      "identity": {
+        "lexical_location": 55,
+        "declaration": "RuntimeBusSelf"
+      },
+      "current_name": "RuntimeBusSelf",
+      "target": "RuntimeBusSelf",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_revalidate.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_revalidate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_revalidate.go",
+      "identity": {
+        "lexical_location": 64,
+        "declaration": "AttachRuntimeState"
+      },
+      "current_name": "AttachRuntimeState",
+      "target": "AttachRuntimeState",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_revalidate.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_revalidate_test.go"
       ]
     }
   ],

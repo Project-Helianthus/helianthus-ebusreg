@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Register the native eBUS view under `ebusreg_query` with its existing
+  `query.*` member keys. Let document sinks implement `BroadcastAt` to
+  receive the retained driver's broadcast observation time. Closes #694.
+
 - Retry missing device identity after semantic bootstrap and scan the bus in
   the background every two hours. Pace the probes, refresh router planes and
   notify the host when the inventory grows. Stop joins both tasks. Closes #656.

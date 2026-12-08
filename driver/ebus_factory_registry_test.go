@@ -31,6 +31,22 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 	tree := make(map[semdriver.MemberKey]semdriver.NativeReader)
 	var keys []semdriver.MemberKey
 	var addresses []string
+	rootFields := map[string]semdriver.ViewType{
+		"zones":                         {Name: "zone", Record: true, List: true, Nullable: true},
+		"dhw":                           {Name: "dhw_status", Record: true, Nullable: true},
+		"circuits":                      {Name: "circuit_status", Record: true, List: true, Nullable: true},
+		"radio_devices":                 {Name: "radio_device", Record: true, List: true, Nullable: true},
+		"fm5_semantic_mode":             {Name: "FunctionModuleSemanticMode"},
+		"fm5_interpretation":            {Name: "fm5_interpretation", Record: true},
+		"solar":                         {Name: "solar_status", Record: true, Nullable: true},
+		"cylinders":                     {Name: "cylinder_status", Record: true, List: true, Nullable: true},
+		"energy_totals":                 {Name: "energy_totals", Record: true, Nullable: true},
+		"boiler_status":                 {Name: "boiler_status", Record: true, Nullable: true},
+		"system":                        {Name: "system_status", Record: true, Nullable: true},
+		"schedules":                     {Name: "schedule_status", Record: true, Nullable: true},
+		"adapter_hardware_info":         {Name: "adapter_hardware_info", Record: true, Nullable: true},
+		"vaillant_regulator_capability": {Name: "VaillantRegulatorCapability"},
+	}
 	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
 		bound := &indexedRegistry{
 			root:     semdriver.NodeRef{Bridge: "bridge", ID: semreg.ResourceID("installations/" + indexedSegment("site") + "/instances/" + indexedSegment("ebusreg") + "/" + indexedSegment(string(id)))},
@@ -41,13 +57,26 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { inst.Stop(context.Background()) })
-		if bound.view.Root != "query" || len(bound.view.Records) == 0 {
+		if bound.view.Root != "ebusreg_query" || len(bound.view.Records) == 0 {
 			t.Fatalf("instance %s registered view %+v", id, bound.view)
 		}
-		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: id, Node: semdriver.NodeID(bound.root.ID), Local: "query.zones"}
-		for _, field := range bound.view.Records[0].Fields {
-			if field.Name == "zones" && field.Member == key && field.Type.List && field.Type.Record && field.Type.Name == "zone" {
-				keys = append(keys, key)
+		root := bound.view.Records[0]
+		if root.Name != bound.view.Root || len(root.Fields) != len(rootFields) {
+			t.Fatalf("instance %s registered root %+v", id, root)
+		}
+		seen := map[string]bool{}
+		for _, field := range root.Fields {
+			key := semdriver.MemberKey{
+				Namespace: "ebusreg", Instance: id, Node: semdriver.NodeID(bound.root.ID),
+				Local: semdriver.MemberID("query." + field.Name),
+			}
+			shape, expected := rootFields[field.Name]
+			if !expected || seen[field.Name] || field.Type != shape || field.Member != key || field.Unit != "" {
+				t.Fatalf("instance %s registered root field %+v, want member %+v and shape %+v", id, field, key, shape)
+			}
+			seen[field.Name] = true
+			if field.Name == "zones" {
+				keys = append(keys, field.Member)
 				addresses = append(addresses, indexedAddress(field.Member))
 			}
 		}
@@ -130,7 +159,7 @@ func TestEbusFactoryRejectsMissingNativeRegistry(t *testing.T) {
 			if err := inst.Start(context.Background(), indexedSession{registry: bound}); err != nil {
 				t.Fatal(err)
 			}
-			if opened != 1 || !inst.running() || bound.view.Root != "query" {
+			if opened != 1 || !inst.running() || bound.view.Root != "ebusreg_query" {
 				t.Fatalf("start with native registry: opens %d, running %t, view root %q", opened, inst.running(), bound.view.Root)
 			}
 		})

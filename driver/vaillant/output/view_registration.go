@@ -137,7 +137,7 @@ func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewTyp
 func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instance semdriver.InstanceKey) error {
 	node := registry.Root()
 	positions := map[string]int{}
-	spec := semdriver.ViewSpec{Root: "query"}
+	spec := semdriver.ViewSpec{Root: "ebusreg_query"}
 	for _, attr := range viewAttributes {
 		shape, ok := index.types[attr.Key.Local]
 		if !ok {
@@ -153,11 +153,15 @@ func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instanc
 		}, index.reader(attr)); err != nil {
 			return fmt.Errorf("register %s: %w", key.Local, err)
 		}
-		position, exists := positions[attr.Record]
+		recordName := attr.Record
+		if recordName == "query" {
+			recordName = spec.Root
+		}
+		position, exists := positions[recordName]
 		if !exists {
 			position = len(spec.Records)
-			positions[attr.Record] = position
-			spec.Records = append(spec.Records, semdriver.ViewRecord{Name: attr.Record})
+			positions[recordName] = position
+			spec.Records = append(spec.Records, semdriver.ViewRecord{Name: recordName})
 		}
 		record := &spec.Records[position]
 		record.Fields = append(record.Fields, semdriver.ViewField{Name: attr.Field, Type: shape, Unit: attr.Unit, Member: key})

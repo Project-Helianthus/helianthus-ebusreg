@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Carry startup scan decisions and diagnostics in the eBUS driver and let an
+  instance apply the optional static seed table at startup. Closes #652.
+
 - Let a running eBUS instance resolve its startup source, companion and probe
   targets, with optional host-provided source hints. Closes #651.
 

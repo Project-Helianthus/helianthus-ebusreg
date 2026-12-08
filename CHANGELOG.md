@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts feed a lent eBUS instance's passive observation lane and receive
+  read-efficiency and direct-apply events as JSON documents. Closes #675.
+
 - Let a host attach a document sink to an eBUS instance before startup.
   It receives named JSON planes and decoded energy callbacks in the typed
   sink's delivery order. Closes #674.

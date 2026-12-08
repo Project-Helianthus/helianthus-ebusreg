@@ -687,6 +687,8 @@
     "driver/ebus_substrate_test.go",
     "driver/ebus_lent_factory.go",
     "driver/ebus_lent_factory_test.go",
+    "driver/ebus_lent_passive.go",
+    "driver/ebus_lent_passive_test.go",
     "driver/ebus_views.go",
     "driver/ebus_views_test.go",
     "driver/vaillant/owner/topology_seed.go",
@@ -8210,6 +8212,48 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_lent_factory_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_lent_passive.go",
+      "identity": {
+        "lexical_location": 23,
+        "declaration": "AttachLentPassive"
+      },
+      "current_name": "AttachLentPassive",
+      "target": "AttachLentPassive",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_lent_passive.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_lent_passive_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_lent_passive.go",
+      "identity": {
+        "lexical_location": 42,
+        "declaration": "AttachLentWatchEfficiency"
+      },
+      "current_name": "AttachLentWatchEfficiency",
+      "target": "AttachLentWatchEfficiency",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_lent_passive.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_lent_passive_test.go"
       ]
     },
     {

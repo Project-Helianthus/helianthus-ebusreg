@@ -685,6 +685,8 @@
     "driver/rows/native/b519_rows.go",
     "driver/ebus_substrate.go",
     "driver/ebus_substrate_test.go",
+    "driver/ebus_broadcast.go",
+    "driver/ebus_broadcast_test.go",
     "driver/ebus_lent_factory.go",
     "driver/ebus_lent_factory_test.go",
     "driver/ebus_lent_passive.go",
@@ -700,6 +702,82 @@
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
+    {
+      "owning_file": "driver/ebus_broadcast.go",
+      "identity": {
+        "lexical_location": 26,
+        "occurrence": 0
+      },
+      "current_name": "observe_first_broadcast_supervisor_state",
+      "target": "observe_first_broadcast_supervisor_state",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_broadcast.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_broadcast.go",
+      "identity": {
+        "lexical_location": 27,
+        "occurrence": 0
+      },
+      "current_name": "observe_first_broadcast_supervisor_transitions_total",
+      "target": "observe_first_broadcast_supervisor_transitions_total",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_broadcast.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_broadcast.go",
+      "identity": {
+        "lexical_location": 28,
+        "occurrence": 0
+      },
+      "current_name": "observe_first_broadcast_supervisor_faults_total",
+      "target": "observe_first_broadcast_supervisor_faults_total",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_broadcast.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_broadcast.go",
+      "identity": {
+        "lexical_location": 29,
+        "occurrence": 0
+      },
+      "current_name": "observe_first_broadcast_supervisor_resubscribe_total",
+      "target": "observe_first_broadcast_supervisor_resubscribe_total",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_broadcast.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
     {
       "owning_file": "driver/vaillant/output/descriptors.go",
       "identity": {
@@ -169151,6 +169229,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_broadcast.go",
         "gateway/broadcast_listener.go"
       ]
     },
@@ -169655,6 +169734,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_broadcast.go",
         "gateway/broadcast_listener.go",
         "gateway/gateway_test.go",
         "gateway/graphql/subscriptions_integration_test.go"

@@ -1,7 +1,16 @@
 package output
 
 import (
+	"context"
+	"fmt"
+	"math"
+	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 func TestVaillantZoneViewsDeriveRadioStateOnlyForMissingZoneValues(t *testing.T) {
@@ -37,5 +46,197 @@ func TestVaillantZoneViewsDeriveRadioStateOnlyForMissingZoneValues(t *testing.T)
 	own := ZoneFromView(views[0])
 	if own.Name != "Zone 1" || own.State.CurrentTempC == nil || *own.State.CurrentTempC != 22.0 {
 		t.Fatalf("zone with its own values = %#v", own)
+	}
+
+	t.Run("registered field contracts", testRegisteredQueryViewMatchesLegacyFieldContracts)
+	t.Run("registered native values", testRegisteredQueryViewPreservesNativeValues)
+	t.Run("unsupported types", testQueryViewRejectsUnsupportedTypes)
+}
+
+type registeredQueryView struct {
+	semdriver.NativeRegistry
+	spec    semdriver.ViewSpec
+	readers map[semdriver.MemberID]semdriver.NativeReader
+}
+
+func (r *registeredQueryView) Root() semdriver.NodeRef {
+	return semdriver.NodeRef{Bridge: "fixture-bridge", ID: "fixture-node"}
+}
+
+func (r *registeredQueryView) ReadMember(node semdriver.NodeRef, spec semdriver.MemberSpec, read semdriver.NativeReader) error {
+	if node != r.Root() || spec.Scope != "ebusreg" || spec.Mode != "retained" ||
+		spec.Schema != semdriver.SchemaRef("ebusreg."+string(spec.Local)) || r.readers[spec.Local] != nil {
+		return fmt.Errorf("invalid retained registration for %s on %+v: %+v", spec.Local, node, spec)
+	}
+	r.readers[spec.Local] = read
+	return nil
+}
+
+func (r *registeredQueryView) View(spec semdriver.ViewSpec) error {
+	r.spec = spec
+	return nil
+}
+
+func registerTestQueryView(t *testing.T, source ViewSource) *registeredQueryView {
+	t.Helper()
+	registry := &registeredQueryView{readers: make(map[semdriver.MemberID]semdriver.NativeReader)}
+	if err := RegisterQueryView(registry, "fixture-instance", source); err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
+	fixture := readFixture[struct {
+		Response struct {
+			Schema struct {
+				Types []struct {
+					Name   string
+					Fields []schemaField
+				}
+			} `json:"__schema"`
+		}
+	}](t, "query_schema_introspection.golden.json")
+	legacy := make(map[string][]schemaField)
+	for _, record := range fixture.Response.Schema.Types {
+		legacy[record.Name] = record.Fields
+	}
+	roots := frozenRootTools()
+	expected := reachableGraphQLFields(t, legacy, roots)
+	units := make(map[string]string)
+	for _, field := range viewAttributes {
+		units[field.Key.Local] = field.Unit
+	}
+	registry := registerTestQueryView(t, queryViewValues{})
+	if registry.spec.Root != "ebusreg_query" || len(registry.spec.Records) != 34 {
+		t.Fatalf("registered root %q and %d records, want ebusreg_query and 34 records", registry.spec.Root, len(registry.spec.Records))
+	}
+	seenRecords := make(map[string]bool)
+	for _, record := range registry.spec.Records {
+		localRecord, qualified := strings.CutPrefix(record.Name, "ebusreg_")
+		_, collides := legacy[record.Name]
+		if !qualified || legacy[localRecord] == nil || collides || seenRecords[record.Name] {
+			t.Fatalf("duplicate, unqualified or unknown record %q", record.Name)
+		}
+		seenRecords[record.Name] = true
+		for _, field := range record.Fields {
+			local := localRecord + "." + field.Name
+			if !expected[local] {
+				t.Fatalf("unexpected or duplicate field %s", local)
+			}
+			delete(expected, local)
+			var legacyType *schemaTypeRef
+			for _, candidate := range legacy[localRecord] {
+				if candidate.Name == field.Name {
+					legacyType = candidate.Type
+					break
+				}
+			}
+			want := legacyQueryViewShape(local, legacyType, legacy)
+			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: "fixture-instance", Node: "fixture-node", Local: semdriver.MemberID(local)}
+			if field.Type != want || field.Member != key || field.Unit != units[local] || registry.readers[key.Local] == nil {
+				t.Errorf("%s = %+v, want type %+v, member %+v and unit %q", local, field, want, key, units[local])
+			}
+		}
+	}
+	if len(expected) != 0 || len(registry.readers) != 246 {
+		t.Fatalf("missing fields %v, registered %d readers, want 246", expected, len(registry.readers))
+	}
+	t.Logf("checked all %d registered records and %d fields against the legacy schema", len(seenRecords), len(registry.readers))
+}
+
+func legacyQueryViewShape(local string, ref *schemaTypeRef, legacy map[string][]schemaField) semdriver.ViewType {
+	name := ref.named()
+	wrappers := 0
+	for ref.Name == "" {
+		wrappers++
+		ref = ref.OfType
+	}
+	// Retained slices are nullable even where the legacy resolver supplies an empty list.
+	shape := semdriver.ViewType{Name: name, List: wrappers >= 2, Nullable: wrappers != 1}
+	if legacy[name] != nil {
+		shape.Name, shape.Record = "ebusreg_"+name, true
+	}
+	switch name {
+	case "managing_device_role", "fm5_semantic_degraded_reason", "fm5_semantic_mode", "vaillant_regulator_capability":
+		shape.Name = "String"
+	}
+	// These retained value fields keep their zero values when the legacy field is nullable.
+	switch local {
+	case "query.fm5_interpretation", "fm5_interpretation.degraded_reason",
+		"zone_state.hvac_action", "zone_state.zone_special_function_mode",
+		"zone_config.circuit_type", "zone_config.operating_mode", "zone_config.preset", "zone_config.quick_veto_expiry",
+		"zone_config.zone_holiday_start_clock_time", "zone_config.zone_holiday_end_clock_time",
+		"zone_config.zone_holiday_start_date", "zone_config.zone_holiday_end_date",
+		"energy_point_meta.age_seconds", "energy_point_meta.last_observed_utc",
+		"dhw_state.dhw_special_function_mode", "dhw_config.dhw_operating_mode", "dhw_config.preset",
+		"dhw_config.dhw_holiday_start_date", "dhw_config.dhw_holiday_end_date",
+		"circuit_state.circuit_state", "circuit_config.circuit_room_temperature_influence_mode",
+		"radio_device.device_model", "system_config_bound.profile", "system_config_bound.reason":
+		shape.Nullable = false
+	}
+	return shape
+}
+
+type queryViewValues struct {
+	ViewSource
+	zones   []Zone
+	adapter *AdapterHardwareInfo
+	boiler  *BoilerStatus
+}
+
+func (v queryViewValues) Zones() []Zone                             { return v.zones }
+func (v queryViewValues) AdapterHardwareInfo() *AdapterHardwareInfo { return v.adapter }
+func (v queryViewValues) BoilerStatus() *BoilerStatus               { return v.boiler }
+func (v queryViewValues) FunctionModuleSemanticMode() FunctionModuleSemanticMode {
+	return FunctionModuleSemanticModeGPIOOnly
+}
+
+func testRegisteredQueryViewPreservesNativeValues(t *testing.T) {
+	stamp := time.Date(2041, time.February, 3, 4, 5, 6, 123456789, time.FixedZone("fixture", 3600))
+	maxCount := uint32(math.MaxUint32)
+	if strconv.IntSize == 32 {
+		maxCount = math.MaxInt32
+	}
+	count := int(maxCount)
+	resetCode := byte(0)
+	temperature := 12.125
+	registry := registerTestQueryView(t, queryViewValues{
+		zones: []Zone{{ID: "zone-a", Config: ZoneConfig{AllowedModes: []string{}}}},
+		adapter: &AdapterHardwareInfo{Features: 255, ResetCauseCode: &resetCode, LastIdentityQuery: &stamp,
+			TemperatureC: &temperature, JumperFlags: []string{"auto", "heat"}},
+		boiler: &BoilerStatus{Diagnostics: BoilerDiagnostics{CentralHeatingStarts: &count}},
+	})
+	wants := map[semdriver.MemberID]string{
+		"zone.id": `"zone-a"`, "zone_config.allowed_modes": `[]`, "zone_config.source_label": `null`,
+		"zone_config.quick_veto": `false`, "zone_state.hvac_action": `""`,
+		"adapter_hardware_info.features": `255`, "adapter_hardware_info.reset_cause_code": `0`,
+		"adapter_hardware_info.last_identity_query": `"2041-02-03T04:05:06.123456789+01:00"`,
+		"adapter_hardware_info.temperature_c":       `12.125`, "adapter_hardware_info.jumper_flags": `["auto","heat"]`,
+		"boiler_diagnostics.central_heating_start_count": strconv.FormatUint(uint64(maxCount), 10),
+		"query.fm5_semantic_mode":                        `"GPIO_ONLY"`,
+	}
+	for key, want := range wants {
+		if got, err := registry.readers[key](context.Background()); err != nil || string(got) != want {
+			t.Errorf("%s = %s, %v, want %s", key, got, err, want)
+		}
+	}
+	registry = registerTestQueryView(t, queryViewValues{})
+	if got, err := registry.readers["query.zones"](context.Background()); err != nil || string(got) != `null` {
+		t.Fatalf("nil zone list = %s, %v, want null", got, err)
+	}
+}
+
+func testQueryViewRejectsUnsupportedTypes(t *testing.T) {
+	type otherString string
+	var index queryViewIndex
+	for _, value := range []any{
+		otherString(""), uint64(0), complex128(0), struct{}{}, map[string]string{}, []byte{},
+		[][]string{}, []*string{}, new(*string), new([]string), [1][]string{},
+	} {
+		field := reflect.TypeOf(value)
+		if _, _, err := index.viewType(field); err == nil {
+			t.Errorf("accepted unsupported view type %s", field)
+		}
 	}
 }

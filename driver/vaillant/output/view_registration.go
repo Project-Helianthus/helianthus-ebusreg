@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"time"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
@@ -27,6 +28,10 @@ type ViewSource interface {
 	VaillantRegulatorCapability() VaillantRegulatorCapability
 }
 
+type energyReadSource interface {
+	EnergyTotalsForRead(context.Context) *EnergyTotals
+}
+
 // RegisterQueryView publishes the instance-scoped native fields declared by the query view.
 func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource) error {
 	query := map[string]viewRoot{
@@ -44,6 +49,9 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 		"schedules":                     viewGetter(source.Schedules),
 		"adapter_hardware_info":         viewGetter(source.AdapterHardwareInfo),
 		"vaillant_regulator_capability": viewGetter(source.VaillantRegulatorCapability),
+	}
+	if energy, ok := source.(energyReadSource); ok {
+		query["energy_totals"] = contextualViewGetter(energy.EnergyTotalsForRead)
 	}
 	records := make(map[string]string, len(viewTreeNodes))
 	for _, record := range viewTreeNodes {
@@ -68,13 +76,17 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 }
 
 type viewRoot struct {
-	get       func() reflect.Value
+	get       func(context.Context) reflect.Value
 	fieldType reflect.Type
 }
 
 func viewGetter[T any](get func() T) viewRoot {
+	return contextualViewGetter(func(context.Context) T { return get() })
+}
+
+func contextualViewGetter[T any](get func(context.Context) T) viewRoot {
 	return viewRoot{
-		get:       func() reflect.Value { return reflect.ValueOf(get()) },
+		get:       func(ctx context.Context) reflect.Value { return reflect.ValueOf(get(ctx)) },
 		fieldType: reflect.TypeOf((*T)(nil)).Elem(),
 	}
 }
@@ -91,7 +103,10 @@ type viewPath struct {
 }
 
 func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflect.Type) error {
-	viewType, element := index.viewType(fieldType)
+	viewType, element, err := index.viewType(fieldType)
+	if err != nil {
+		return fmt.Errorf("%s: %w", attr.Key.Local, err)
+	}
 	index.paths[attr.Key.Local] = append(index.paths[attr.Key.Local], path)
 	index.types[attr.Key.Local] = viewType
 	if !viewType.Record {
@@ -113,31 +128,60 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	return nil
 }
 
-func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewType, reflect.Type) {
+func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewType, reflect.Type, error) {
 	var shape semdriver.ViewType
-	for {
-		switch fieldType.Kind() {
-		case reflect.Pointer:
-			shape.Nullable = true
-		case reflect.Slice:
-			shape.List, shape.Nullable = true, true
-		case reflect.Array:
-			shape.List = true
-		default:
-			shape.Name = fieldType.Name()
-			if record := index.records[shape.Name]; record != "" {
-				shape.Name, shape.Record = record, true
-			}
-			return shape, fieldType
+	element := fieldType
+	switch fieldType.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		element = fieldType.Elem()
+		shape.List = fieldType.Kind() != reflect.Pointer
+		shape.Nullable = fieldType.Kind() != reflect.Array
+		if fieldType.Name() != "" || (fieldType.Kind() == reflect.Slice && element.Kind() == reflect.Uint8) {
+			return shape, nil, fmt.Errorf("unsupported view type %s", fieldType)
 		}
-		fieldType = fieldType.Elem()
+	}
+	if record := index.recordName(element); record != "" {
+		shape.Name, shape.Record = record, true
+	} else {
+		shape.Name = queryViewScalar(element)
+	}
+	if shape.Name == "" {
+		return shape, nil, fmt.Errorf("unsupported view type %s", fieldType)
+	}
+	return shape, element, nil
+}
+
+func (index *queryViewIndex) recordName(t reflect.Type) string {
+	if t.Kind() == reflect.Struct && t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() {
+		return index.records[t.Name()]
+	}
+	return ""
+}
+
+func queryViewScalar(t reflect.Type) string {
+	switch t {
+	case reflect.TypeOf(""), reflect.TypeOf(time.Time{}),
+		reflect.TypeOf(ManagingDeviceRole("")), reflect.TypeOf(FunctionModuleSemanticMode("")),
+		reflect.TypeOf(FunctionModuleSemanticDegradedReason("")), reflect.TypeOf(VaillantRegulatorCapability("")),
+		reflect.TypeOf(EnergyFreshnessState("")), reflect.TypeOf(EnergyProvenance("")):
+		return "String"
+	case reflect.TypeOf(false):
+		return "Boolean"
+	case reflect.TypeOf(int(0)), reflect.TypeOf(byte(0)):
+		return "Int"
+	case reflect.TypeOf(float64(0)):
+		return "Float"
+	default:
+		return ""
 	}
 }
+
+const queryViewRecordPrefix = "ebusreg_"
 
 func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instance semdriver.InstanceKey) error {
 	node := registry.Root()
 	positions := map[string]int{}
-	spec := semdriver.ViewSpec{Root: "ebusreg_query"}
+	spec := semdriver.ViewSpec{Root: queryViewRecordPrefix + "query"}
 	for _, attr := range viewAttributes {
 		shape, ok := index.types[attr.Key.Local]
 		if !ok {
@@ -153,9 +197,9 @@ func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instanc
 		}, index.reader(attr)); err != nil {
 			return fmt.Errorf("register %s: %w", key.Local, err)
 		}
-		recordName := attr.Record
-		if recordName == "query" {
-			recordName = spec.Root
+		recordName := queryViewRecordPrefix + attr.Record
+		if shape.Record {
+			shape.Name = queryViewRecordPrefix + shape.Name
 		}
 		position, exists := positions[recordName]
 		if !exists {
@@ -170,13 +214,13 @@ func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instanc
 }
 
 func (index *queryViewIndex) reader(attr viewField) semdriver.NativeReader {
-	return func(context.Context) ([]byte, error) {
+	return func(ctx context.Context) ([]byte, error) {
 		var values []reflect.Value
 		snapshots := map[*viewRoot]reflect.Value{}
 		for _, path := range index.paths[attr.Key.Local] {
 			snapshot, held := snapshots[path.root]
 			if !held {
-				snapshot = path.root.get()
+				snapshot = path.root.get(ctx)
 				snapshots[path.root] = snapshot
 			}
 			values = retainedValues(snapshot, path.fields, values)
@@ -212,10 +256,6 @@ func retainedValues(value reflect.Value, fields []int, out []reflect.Value) []re
 }
 
 func (index *queryViewIndex) encode(value reflect.Value) any {
-	shape, _ := index.viewType(value.Type())
-	if !shape.Record {
-		return value.Interface()
-	}
 	switch value.Kind() {
 	case reflect.Pointer:
 		if value.IsNil() {
@@ -231,13 +271,19 @@ func (index *queryViewIndex) encode(value reflect.Value) any {
 			list[i] = index.encode(value.Index(i))
 		}
 		return list
-	default:
+	case reflect.Struct:
+		name := index.recordName(value.Type())
+		if name == "" {
+			return value.Interface()
+		}
 		record := map[string]any{}
 		for _, attr := range viewAttributes {
-			if attr.Record == shape.Name {
+			if attr.Record == name {
 				record[attr.Field] = index.encode(value.FieldByName(attr.GoField))
 			}
 		}
 		return record
+	default:
+		return value.Interface()
 	}
 }

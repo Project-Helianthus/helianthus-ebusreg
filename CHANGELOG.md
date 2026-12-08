@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Declare GraphQL scalar names and qualify eBUS query-view record types.
+  Let document sinks supply the native energy read reference from the request
+  context so both Gateway projections can use the same instant. Closes #699.
+
 - Revalidate recorded eBUS members immediately after the startup admission
   probe and every 15 minutes. Report presence, verified responders, evictions
   and the admitted startup source through an instance runtime-state hook.

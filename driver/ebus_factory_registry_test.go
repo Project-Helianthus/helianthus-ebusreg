@@ -32,20 +32,20 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 	var keys []semdriver.MemberKey
 	var addresses []string
 	rootFields := map[string]semdriver.ViewType{
-		"zones":                         {Name: "zone", Record: true, List: true, Nullable: true},
-		"dhw":                           {Name: "dhw_status", Record: true, Nullable: true},
-		"circuits":                      {Name: "circuit_status", Record: true, List: true, Nullable: true},
-		"radio_devices":                 {Name: "radio_device", Record: true, List: true, Nullable: true},
-		"fm5_semantic_mode":             {Name: "FunctionModuleSemanticMode"},
-		"fm5_interpretation":            {Name: "fm5_interpretation", Record: true},
-		"solar":                         {Name: "solar_status", Record: true, Nullable: true},
-		"cylinders":                     {Name: "cylinder_status", Record: true, List: true, Nullable: true},
-		"energy_totals":                 {Name: "energy_totals", Record: true, Nullable: true},
-		"boiler_status":                 {Name: "boiler_status", Record: true, Nullable: true},
-		"system":                        {Name: "system_status", Record: true, Nullable: true},
-		"schedules":                     {Name: "schedule_status", Record: true, Nullable: true},
-		"adapter_hardware_info":         {Name: "adapter_hardware_info", Record: true, Nullable: true},
-		"vaillant_regulator_capability": {Name: "VaillantRegulatorCapability"},
+		"zones":                         {Name: "ebusreg_zone", Record: true, List: true, Nullable: true},
+		"dhw":                           {Name: "ebusreg_dhw_status", Record: true, Nullable: true},
+		"circuits":                      {Name: "ebusreg_circuit_status", Record: true, List: true, Nullable: true},
+		"radio_devices":                 {Name: "ebusreg_radio_device", Record: true, List: true, Nullable: true},
+		"fm5_semantic_mode":             {Name: "String"},
+		"fm5_interpretation":            {Name: "ebusreg_fm5_interpretation", Record: true},
+		"solar":                         {Name: "ebusreg_solar_status", Record: true, Nullable: true},
+		"cylinders":                     {Name: "ebusreg_cylinder_status", Record: true, List: true, Nullable: true},
+		"energy_totals":                 {Name: "ebusreg_energy_totals", Record: true, Nullable: true},
+		"boiler_status":                 {Name: "ebusreg_boiler_status", Record: true, Nullable: true},
+		"system":                        {Name: "ebusreg_system_status", Record: true, Nullable: true},
+		"schedules":                     {Name: "ebusreg_schedule_status", Record: true, Nullable: true},
+		"adapter_hardware_info":         {Name: "ebusreg_adapter_hardware_info", Record: true, Nullable: true},
+		"vaillant_regulator_capability": {Name: "String"},
 	}
 	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
 		bound := &indexedRegistry{

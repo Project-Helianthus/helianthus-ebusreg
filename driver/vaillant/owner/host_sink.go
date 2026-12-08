@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 
@@ -62,6 +63,15 @@ func (d *hostSinkDelivery) active() HostSink {
 		return nil
 	}
 	return d.sink
+}
+
+func (d *hostSinkDelivery) energyReadReference(ctx context.Context) time.Time {
+	if sink, ok := d.active().(interface {
+		EnergyReadReference(context.Context) time.Time
+	}); ok {
+		return sink.EnergyReadReference(ctx)
+	}
+	return time.Time{}
 }
 
 // StopHostSink ends delivery to the host before the instance cancels polling.

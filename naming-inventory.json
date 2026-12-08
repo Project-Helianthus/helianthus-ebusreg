@@ -7011,7 +7011,7 @@
     {
       "owning_file": "driver/vaillant/output/view_registration.go",
       "identity": {
-        "lexical_location": 29,
+        "lexical_location": 36,
         "declaration": "RegisterQueryView"
       },
       "current_name": "RegisterQueryView",
@@ -7032,7 +7032,7 @@
     {
       "owning_file": "driver/vaillant/output/view_registration.go",
       "identity": {
-        "lexical_location": 140,
+        "lexical_location": 184,
         "occurrence": 0
       },
       "current_name": "ebusreg_query",
@@ -7047,6 +7047,28 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_factory_registry_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/view_registration.go",
+      "identity": {
+        "lexical_location": 179,
+        "occurrence": 0
+      },
+      "current_name": "ebusreg_",
+      "target": "ebusreg_",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/view_registration.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/views_test.go",
         "driver/ebus_factory_registry_test.go"
       ]
     },
@@ -8626,7 +8648,50 @@
     {
       "owning_file": "driver/ebus_document_sink.go",
       "identity": {
-        "lexical_location": 38,
+        "lexical_location": 40,
+        "declaration": "EnergyReadReferenceDocumentSink"
+      },
+      "current_name": "EnergyReadReferenceDocumentSink",
+      "target": "EnergyReadReferenceDocumentSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 42,
+        "declaration": "EnergyReadReference"
+      },
+      "current_name": "EnergyReadReference",
+      "target": "EnergyReadReference",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go",
+        "driver/vaillant/owner/host_sink.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 46,
         "declaration": "AttachDocumentSink"
       },
       "current_name": "AttachDocumentSink",

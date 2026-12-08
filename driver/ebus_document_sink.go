@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -32,6 +33,13 @@ type DocumentSink interface {
 type TimestampedDocumentSink interface {
 	DocumentSink
 	BroadcastAt(plane string, values map[string]any, observedAt time.Time)
+}
+
+// EnergyReadReferenceDocumentSink can return a reference instant for a native energy read.
+// Return the zero time to use the driver's clock.
+type EnergyReadReferenceDocumentSink interface {
+	DocumentSink
+	EnergyReadReference(context.Context) time.Time
 }
 
 // AttachDocumentSink registers a document sink for the instance before Start.
@@ -196,6 +204,14 @@ func (s documentHostSink) SetNoSupportedHeatSourcePath(active bool) {
 
 func (s documentHostSink) SetEnergyClock(clock func() time.Time) {
 	s.sink.EnergyClock(clock)
+}
+
+// EnergyReadReference forwards the native reader context to the optional document sink capability.
+func (s documentHostSink) EnergyReadReference(ctx context.Context) time.Time {
+	if sink, ok := s.sink.(EnergyReadReferenceDocumentSink); ok {
+		return sink.EnergyReadReference(ctx)
+	}
+	return time.Time{}
 }
 
 func (s documentHostSink) ApplyLifetimeEnergy(channel, usage string, kwh float64) {

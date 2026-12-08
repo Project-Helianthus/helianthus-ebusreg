@@ -99,7 +99,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
 	passive, err := startPassiveLane(runCtx, cfg, substrate, acquired)
-	if err == nil && i.factory.ownedTransport && cfg.BroadcastListen {
+	if err == nil && i.factory.ownedTransport {
 		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
 	}
 	if err == nil && passive == nil && substrate.PassiveTransport != nil && closeLentPassive == nil {

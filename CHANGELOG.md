@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Forward passive broadcasts through the router of an eBUS instance that owns
+  its bus. Reuse its passive reconstructor and recover the critical subscription
+  after router overflow. Closes #658.
+
 - Let hosts feed a lent eBUS instance's passive observation lane and receive
   read-efficiency and direct-apply events as JSON documents. Closes #675.
 

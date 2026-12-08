@@ -72,6 +72,9 @@ type optionsDocument struct {
 	StartupSourceOverrideValidate bool   `json:"startup_source_override_validate"`
 	StartupProbeTargets           []byte `json:"startup_probe_targets"`
 
+	DiagnosticFullRangeRetry bool `json:"diagnostic_full_range_retry"`
+	EnableStaticSeedTable    bool `json:"enable_static_seed_table"`
+
 	// Bus queue capacity (0 uses protocol default).
 	QueueCapacity int `json:"queue_capacity"`
 	// Startup scan per-request timeout.
@@ -91,6 +94,12 @@ type optionsDocument struct {
 type instanceConfig struct {
 	owner.Config
 	startupSource startupSourceOptions
+	startupScan   startupScanOptions
+}
+
+type startupScanOptions struct {
+	diagnosticFullRangeRetry bool
+	enableStaticSeedTable    bool
 }
 
 func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConfig, error) {
@@ -127,6 +136,10 @@ func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConf
 		startupSource: startupSourceOptions{
 			auto: transportDoc.ScanSourceAuto, override: optionsDoc.StartupSourceOverride,
 			validateOverride: optionsDoc.StartupSourceOverrideValidate, probeTargets: optionsDoc.StartupProbeTargets,
+		},
+		startupScan: startupScanOptions{
+			diagnosticFullRangeRetry: optionsDoc.DiagnosticFullRangeRetry,
+			enableStaticSeedTable:    optionsDoc.EnableStaticSeedTable,
 		},
 	}, nil
 }

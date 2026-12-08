@@ -687,7 +687,10 @@
     "driver/ebus_views_test.go",
     "driver/vaillant/owner/topology_seed.go",
     "driver/ebus_source_selection.go",
-    "driver/ebus_source_selection_test.go"
+    "driver/ebus_source_selection_test.go",
+    "driver/ebus_start_scan_decisions.go",
+    "driver/ebus_start_scan_decisions_test.go",
+    "driver/ebus_static_seed.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
@@ -220438,6 +220441,300 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_source_selection_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 75,
+        "occurrence": 0
+      },
+      "current_name": "diagnostic_full_range_retry",
+      "target": "diagnostic_full_range_retry",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_config.go",
+      "identity": {
+        "lexical_location": 76,
+        "occurrence": 0
+      },
+      "current_name": "enable_static_seed_table",
+      "target": "enable_static_seed_table",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 262,
+        "declaration": "startupScanWithFullRangeGuard"
+      },
+      "current_name": "startupScanWithFullRangeGuard",
+      "target": "startupScanWithFullRangeGuard",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 276,
+        "declaration": "aliasCanonicalCompanionsForDevices"
+      },
+      "current_name": "aliasCanonicalCompanionsForDevices",
+      "target": "aliasCanonicalCompanionsForDevices",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 306,
+        "declaration": "shouldStopDiscoveryScan"
+      },
+      "current_name": "shouldStopDiscoveryScan",
+      "target": "shouldStopDiscoveryScan",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 319,
+        "declaration": "sourceAdmissionProbeSatisfied"
+      },
+      "current_name": "sourceAdmissionProbeSatisfied",
+      "target": "sourceAdmissionProbeSatisfied",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 326,
+        "declaration": "shouldStopSourceAdmissionScan"
+      },
+      "current_name": "shouldStopSourceAdmissionScan",
+      "target": "shouldStopSourceAdmissionScan",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 343,
+        "declaration": "startupScanConfirmationSatisfied"
+      },
+      "current_name": "startupScanConfirmationSatisfied",
+      "target": "startupScanConfirmationSatisfied",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 333,
+        "declaration": "updateStartupScanConfirmationState"
+      },
+      "current_name": "updateStartupScanConfirmationState",
+      "target": "updateStartupScanConfirmationState",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 353,
+        "declaration": "shouldRetryDiscoveryWithFullRange"
+      },
+      "current_name": "shouldRetryDiscoveryWithFullRange",
+      "target": "shouldRetryDiscoveryWithFullRange",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 382,
+        "declaration": "startupScanInventoryHasNoRegulatorIdentity"
+      },
+      "current_name": "startupScanInventoryHasNoRegulatorIdentity",
+      "target": "startupScanInventoryHasNoRegulatorIdentity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 402,
+        "declaration": "startupScanHasCoherentVaillantRoot"
+      },
+      "current_name": "startupScanHasCoherentVaillantRoot",
+      "target": "startupScanHasCoherentVaillantRoot",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_scan_decisions.go",
+      "identity": {
+        "lexical_location": 504,
+        "declaration": "startupProbeTargetsForSelection"
+      },
+      "current_name": "startupProbeTargetsForSelection",
+      "target": "startupProbeTargetsForSelection",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_scan_decisions.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_scan_decisions_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_static_seed.go",
+      "identity": {
+        "lexical_location": 11,
+        "declaration": "applyStaticSeedTable"
+      },
+      "current_name": "applyStaticSeedTable",
+      "target": "applyStaticSeedTable",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_static_seed.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go"
       ]
     }
   ],

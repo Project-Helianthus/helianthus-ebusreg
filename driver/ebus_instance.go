@@ -30,6 +30,7 @@ type instance struct {
 	substrate      owner.Substrate
 	passive        *passiveLane
 	sourceHooks    startupSourceHooks
+	startupScan    startupScanOptions
 	stopDone       chan struct{}
 	stopReport     semdriver.CloseReport
 }
@@ -61,6 +62,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	i.factory.mu.Lock()
+	startupScan := i.factory.planned[i.key].startupScan
+	i.factory.mu.Unlock()
 	substrate, err := open(ctx, cfg)
 	if err != nil {
 		return err
@@ -112,6 +116,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		_ = closeSubstrate(substrate)
 		return err
 	}
+	if startupScan.enableStaticSeedTable && substrate.Registry != nil {
+		applyStaticSeedTable(substrate.Registry)
+	}
 	if i.awaitAdmission {
 		acquired.SuspendForAdmission(runCtx)
 	}
@@ -128,6 +135,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.substrate = substrate
 	i.passive = passive
 	i.sourceHooks = i.factory.startupSourceHooksFor(i.key)
+	i.startupScan = startupScan
 	return nil
 }
 

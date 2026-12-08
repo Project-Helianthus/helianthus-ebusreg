@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retry missing device identity after semantic bootstrap and scan the bus in
+  the background every two hours. Pace the probes, refresh router planes and
+  notify the host when the inventory grows. Stop joins both tasks. Closes #656.
+
 - Complete scanned device identity at startup with the native serial and
   B524 interface reads and the ebusd TCP scan result. Refresh router planes
   and notify the host when active recovery changes identity at the same

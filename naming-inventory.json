@@ -706,6 +706,8 @@
     "driver/ebus_start_scan_test.go",
     "driver/ebus_start_identity.go",
     "driver/ebus_start_identity_test.go",
+    "driver/ebus_start_background.go",
+    "driver/ebus_start_background_test.go",
     "driver/ebus_static_seed.go",
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
@@ -221197,6 +221199,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_start_background_test.go",
         "driver/ebus_start_scan_decisions_test.go"
       ]
     },
@@ -221218,6 +221221,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_start_background.go",
         "driver/ebus_start_scan_decisions_test.go"
       ]
     },

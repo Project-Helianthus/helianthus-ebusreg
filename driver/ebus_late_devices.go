@@ -95,7 +95,7 @@ func (p *lateDevicePromoter) run(ctx context.Context) {
 
 func (p *lateDevicePromoter) processOnce(ctx context.Context, now time.Time) {
 	admission, source := p.admission(ctx)
-	if source == 0 || ctx.Err() != nil || admission.Err() != nil {
+	if admission == nil || ctx.Err() != nil || admission.Err() != nil {
 		return
 	}
 	registered := false

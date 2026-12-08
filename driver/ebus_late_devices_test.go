@@ -329,17 +329,13 @@ func TestPassiveDiscoveryPromoterGatesProbesOnAdmittedSource(t *testing.T) {
 	buf.Record(engine.EvidenceRecord{Address: 0x15, Strength: engine.EvidenceStrong, Observed: time.Now(), Kind: "test"})
 
 	confirmCalls := 0
-	admittedSource := byte(0)
+	var admission context.Context
 
-	promoter := newLateDeviceTestPromoterWithCallbacks(lateDeviceTestCallbacks{
-		Registry:       reg,
-		EvidenceBuffer: buf,
-		ConfirmFn: func(_ context.Context, _ byte) bool {
-			confirmCalls++
-			return true
-		},
-		AdmittedSourceFn: func() byte { return admittedSource },
+	promoter := newLateDeviceTestPromoter(t, reg, buf, func(byte) bool {
+		confirmCalls++
+		return true
 	})
+	promoter.admission = func(context.Context) (context.Context, byte) { return admission, 0x71 }
 
 	promoter.processOnce(context.Background(), time.Now())
 	if confirmCalls != 0 {
@@ -349,7 +345,7 @@ func TestPassiveDiscoveryPromoterGatesProbesOnAdmittedSource(t *testing.T) {
 		t.Fatal("registry mutated while admission pending; promotion side effects must defer until admission resolves")
 	}
 
-	admittedSource = 0x71
+	admission = context.Background()
 	promoter.processOnce(context.Background(), time.Now())
 	if confirmCalls != 1 {
 		t.Fatalf("confirm called %d times after admission active; want 1", confirmCalls)
@@ -543,6 +539,35 @@ func TestLateDevicePromoterRetriesOnTheAdmittedInstance(t *testing.T) {
 	case <-promoter.done:
 	default:
 		t.Fatal("Stop returned before the promoter exited")
+	}
+}
+
+func TestLateDevicePromoterRegistersWithAdmittedZeroSource(t *testing.T) {
+	const target = 0x15
+	store := newLateDeviceTestStore(t)
+	devices := registry.NewDeviceRegistry(nil)
+	wire := &retainedCallsWire{reply: retainedDiscoveryReply}
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		return owner.Substrate{
+			Bus: protocol.NewBus(wire, protocol.BusConfig{}, 0), Transport: wire, Registry: devices,
+			Observability: store,
+		}, nil
+	})
+	built := constructRetainedCalls(t, factory, "late-device-zero-source", 0x31)
+	awaitFactoryAdmission(t, built)
+	startSteppedPassFixture(t, built, newIndexedSession(built.key))
+	admitFactoryInstance(t, built, 0x00, 0x05)
+
+	now := time.Now()
+	store.EvidenceBuffer().Record(engine.EvidenceRecord{Address: target, Strength: engine.EvidenceStrong, Observed: now, Kind: "test"})
+	built.lateDevices.processOnce(context.Background(), now)
+
+	want := []string{"00>15 b524:020000000100", "00>15 b524:020001000300"}
+	if got := retainedCallsFrames(built); !slices.Equal(got, want) {
+		t.Fatalf("confirmation requests = %v, want %v", got, want)
+	}
+	if entry, ok := devices.LookupEntrySnapshot(target); !ok || entry.Manufacturer != "Vaillant" {
+		t.Fatalf("confirmed controller was not registered: %+v (present=%t)", entry, ok)
 	}
 }
 

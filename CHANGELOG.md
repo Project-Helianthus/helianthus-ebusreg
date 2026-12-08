@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let a running eBUS instance resolve its startup source, companion and probe
+  targets, with optional host-provided source hints. Closes #651.
+
 - Let a host list devices and planes and invoke device methods through the
   registry and router of a running eBUS instance. Closes #650.
 

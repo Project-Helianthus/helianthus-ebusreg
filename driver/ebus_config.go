@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
@@ -36,6 +37,7 @@ func (d *durationText) UnmarshalJSON(raw []byte) error {
 
 type transportDocument struct {
 	ScanSource      byte         `json:"scan_source"`
+	ScanSourceAuto  bool         `json:"scan_source_auto"`
 	CompanionTarget byte         `json:"companion_target"`
 	Protocol        string       `json:"protocol"`
 	Network         string       `json:"network"`
@@ -66,6 +68,10 @@ type optionsDocument struct {
 	BroadcastListen   bool         `json:"broadcast_listen"`
 	SemanticCachePath string       `json:"semantic_cache_path"`
 
+	StartupSourceOverride         *byte  `json:"startup_source_override"`
+	StartupSourceOverrideValidate bool   `json:"startup_source_override_validate"`
+	StartupProbeTargets           []byte `json:"startup_probe_targets"`
+
 	// Bus queue capacity (0 uses protocol default).
 	QueueCapacity int `json:"queue_capacity"`
 	// Startup scan per-request timeout.
@@ -82,10 +88,15 @@ type optionsDocument struct {
 	AdapterMuxReadTimeout durationText `json:"adapter_mux_read_timeout"`
 }
 
-func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (owner.Config, error) {
+type instanceConfig struct {
+	owner.Config
+	startupSource startupSourceOptions
+}
+
+func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (instanceConfig, error) {
 	var transportDoc transportDocument
 	if err := decodeObject(transportJSON, &transportDoc); err != nil {
-		return owner.Config{}, err
+		return instanceConfig{}, err
 	}
 	optionsDoc := optionsDocument{
 		ScanRequestTimeout:          durationText(400 * time.Millisecond),
@@ -95,15 +106,29 @@ func decodeOwnerConfig(transportJSON, optionsJSON json.RawMessage) (owner.Config
 		AdapterMuxReadTimeout:       durationText(50 * time.Millisecond),
 	}
 	if err := decodeObject(optionsJSON, &optionsDoc); err != nil {
-		return owner.Config{}, err
+		return instanceConfig{}, err
+	}
+	if optionsDoc.StartupSourceOverride != nil && *optionsDoc.StartupSourceOverride == 0 {
+		return instanceConfig{}, errors.New("startup source override must be non-zero")
+	}
+	for _, target := range optionsDoc.StartupProbeTargets {
+		if !startupProbeTargetCapable(target) {
+			return instanceConfig{}, fmt.Errorf("startup-probe-targets address 0x%02X outside target-capable range", target)
+		}
 	}
 	if optionsDoc.AdapterMuxIdleReleaseGrace <= 0 || optionsDoc.AdapterMuxMaxOwnership <= 0 || optionsDoc.AdapterMuxReadTimeout <= 0 {
-		return owner.Config{}, errors.New("adapter mux timing durations must be positive")
+		return instanceConfig{}, errors.New("adapter mux timing durations must be positive")
 	}
 	if optionsDoc.ScanRequestTimeout == 0 {
 		optionsDoc.ScanRequestTimeout = durationText(150 * time.Millisecond)
 	}
-	return ownerConfig(transportDoc, optionsDoc), nil
+	return instanceConfig{
+		Config: ownerConfig(transportDoc, optionsDoc),
+		startupSource: startupSourceOptions{
+			auto: transportDoc.ScanSourceAuto, override: optionsDoc.StartupSourceOverride,
+			validateOverride: optionsDoc.StartupSourceOverrideValidate, probeTargets: optionsDoc.StartupProbeTargets,
+		},
+	}, nil
 }
 
 func decodeObject(raw json.RawMessage, dest any) error {

@@ -13,10 +13,11 @@ import (
 var _ semdriver.Instance = (*instance)(nil)
 
 type instance struct {
-	key     semdriver.InstanceKey
-	cfg     owner.Config
-	open    openFunc
-	factory *Factory
+	key           semdriver.InstanceKey
+	cfg           owner.Config
+	startupSource startupSourceOptions
+	open          openFunc
+	factory       *Factory
 
 	mu             sync.Mutex
 	started        bool
@@ -28,6 +29,7 @@ type instance struct {
 	acquired       *owner.Acquisition
 	substrate      owner.Substrate
 	passive        *passiveLane
+	sourceHooks    startupSourceHooks
 	stopDone       chan struct{}
 	stopReport     semdriver.CloseReport
 }
@@ -94,6 +96,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if err == nil && i.factory.ownedTransport && cfg.BroadcastListen {
 		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
 	}
+	if err == nil && passive == nil && substrate.PassiveTransport != nil {
+		passive, err = startStartupSourceLane(runCtx, cfg, substrate)
+	}
 	if err == nil {
 		err = bindSubstrateObservability(runCtx, store, acquired, passive)
 	}
@@ -122,6 +127,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.acquired = acquired
 	i.substrate = substrate
 	i.passive = passive
+	i.sourceHooks = i.factory.startupSourceHooksFor(i.key)
 	return nil
 }
 

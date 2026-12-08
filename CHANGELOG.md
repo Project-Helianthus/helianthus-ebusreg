@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Confirm late eBUS controllers from passive evidence on driver-owned buses,
+  register the confirmed devices, refresh router planes and queue discovery.
+  Closes #660.
+
 - Keep the eBUS address table and registry current from the instance's passive
   traffic after automatic or explicit source admission. Expose address lookups,
   the canonical snapshot and a runtime observation callback. Closes #659.

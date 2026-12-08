@@ -102,14 +102,11 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 
 func refreshRouterPlanes(devices *registry.DeviceRegistry, eventRouter *router.BusEventRouter) int {
 	var planes []router.Plane
-	devices.Iterate(func(entry registry.DeviceEntry) bool {
-		for _, plane := range entry.Planes() {
-			if route, ok := plane.(router.Plane); ok {
-				planes = append(planes, route)
-			}
+	for _, plane := range devices.PlaneReferences() {
+		if route, ok := plane.(router.Plane); ok {
+			planes = append(planes, route)
 		}
-		return true
-	})
+	}
 	eventRouter.SetPlanes(planes)
 	return len(planes)
 }

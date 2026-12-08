@@ -37,6 +37,7 @@ type instance struct {
 	addressTable     *AddressTable
 	addressObserver  RuntimeStateObserver
 	addressTableDone chan struct{}
+	lateDevices      *lateDevicePromoter
 	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
@@ -182,6 +183,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks
 	i.startupScan = planned.startupScan
+	i.startLateDevices()
 	return nil
 }
 
@@ -224,6 +226,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	admissionDone := i.admissionDone
 	revalidationDone := i.revalidationDone
 	addressTableDone := i.addressTableDone
+	lateDevices := i.lateDevices
 	withdrawErr := acquired.WithdrawAdmission()
 	acquired.StopHostSink()
 	i.cancel = nil
@@ -240,6 +243,10 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	}
 	if addressTableDone != nil {
 		<-addressTableDone
+	}
+	if lateDevices != nil {
+		<-lateDevices.done
+		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	<-scanDone
 	i.scanDelayed.Wait()

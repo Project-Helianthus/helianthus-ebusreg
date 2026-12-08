@@ -522,18 +522,32 @@ func countPassiveWatchClass(classes []engine.WatchSummaryClassCount, name string
 
 func assertPassiveWorkersStopped(t *testing.T) {
 	t.Helper()
-	var stacks bytes.Buffer
-	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{
+	names := []string{
 		"engine.(*PassiveBusTap).run(",
 		"engine.(*ActivePassiveDeduplicator).runPassiveLoop(",
 		"engine.(*ActivePassiveDeduplicator).runExpiryLoop(",
 		"owner.(*vaillantSemanticPoller).attachPassiveShadowProducer.func",
-	} {
-		if bytes.Contains(stacks.Bytes(), []byte(name)) {
-			t.Errorf("passive worker %s remained after Stop", name)
+	}
+	// A worker can still appear in the profile while returning from its deferred Done.
+	deadline := time.Now().Add(2 * time.Second)
+	var stacks bytes.Buffer
+	for {
+		stacks.Reset()
+		if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+			t.Fatal(err)
 		}
+		var remaining []string
+		for _, name := range names {
+			if bytes.Contains(stacks.Bytes(), []byte(name)) {
+				remaining = append(remaining, name)
+			}
+		}
+		if len(remaining) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("passive workers remained after Stop: %v", remaining)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

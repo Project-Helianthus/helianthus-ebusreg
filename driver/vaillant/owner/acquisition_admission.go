@@ -28,6 +28,7 @@ func (a *Acquisition) Admit(source, companion byte) {
 	poller.ResumeAcquisition()
 }
 
+// AdmitBoilerThermal binds the host's admitted generation and resumes acquisition.
 func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string) error {
 	var binding *boilerThermalBinding
 	if qualification != "" {
@@ -68,6 +69,7 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 	return nil
 }
 
+// WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
 func (a *Acquisition) WithdrawBoilerThermal() error {
 	poller := a.poller
 	poller.mu.Lock()

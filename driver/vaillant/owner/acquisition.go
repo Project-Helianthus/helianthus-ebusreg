@@ -285,6 +285,7 @@ func (a *Acquisition) Suspend() {
 	}
 }
 
+// WithdrawAdmission suspends polling and withdraws the admitted boiler-flow state.
 func (a *Acquisition) WithdrawAdmission() error {
 	if a == nil || a.poller == nil {
 		return nil

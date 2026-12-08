@@ -9,6 +9,7 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// AdmitLentBoilerFlow admits a lent instance with the host's boiler-flow publication hub.
 func (f *Factory) AdmitLentBoilerFlow(
 	key semdriver.InstanceKey, source, companion byte, handle any, qualification string,
 	declare func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error,

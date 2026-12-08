@@ -67,7 +67,7 @@ func assertB524InterfaceBound(t *testing.T, poller *vaillantSemanticPoller, max 
 
 func TestVaillantOwnerB524InterfaceIdentityDiscoveryToBound(t *testing.T) {
 	reg, poller, bus := newB524InterfaceIdentityFixture(t)
-	enrichB524InterfaceIdentity(context.Background(), reg, &timeoutBus{bus: bus, timeout: time.Second}, 0x71, 0)
+	EnrichB524InterfaceIdentity(context.Background(), reg, &timeoutBus{bus: bus, timeout: time.Second}, 0x71, 0)
 	frames := bus.requests()
 	if len(frames) != 2 {
 		t.Fatalf("requests = %d; want exactly two", len(frames))

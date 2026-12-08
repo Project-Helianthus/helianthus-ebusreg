@@ -32,6 +32,9 @@ type instance struct {
 	closeLentPassive func() error
 	sourceHooks      startupSourceHooks
 	startupScan      startupScanOptions
+	scanSignals      StartupScanSignals
+	scanRebuild      func() error
+	scanDelayed      sync.WaitGroup
 	stopDone         chan struct{}
 	stopReport       semdriver.CloseReport
 }
@@ -64,7 +67,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		ctx = context.Background()
 	}
 	i.factory.mu.Lock()
-	startupScan := i.factory.planned[i.key].startupScan
+	planned := i.factory.planned[i.key]
 	i.factory.mu.Unlock()
 	substrate, err := open(ctx, cfg)
 	if err != nil {
@@ -121,16 +124,22 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		_ = closeSubstrate(substrate)
 		return err
 	}
-	if startupScan.enableStaticSeedTable && substrate.Registry != nil {
+	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
 		applyStaticSeedTable(substrate.Registry)
 	}
 	if i.awaitAdmission {
 		acquired.SuspendForAdmission(runCtx)
 	}
-	if store != nil {
+	scanOptions := planned.discoveryScan
+	if (hold || i.stepped.enabled) && !scanOptions.explicit {
+		scanOptions.enabled = false
+	}
+	if substrate.Bus != nil && (store != nil || scanOptions.enabled && !substrate.Lent) {
 		substrate.Bus.Run(runCtx)
 	}
+	i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
 	if !i.stepped.enabled {
+		acquired.SetStartupScanBarrier(i.scanSignals.SemanticBootstrapReady)
 		acquired.Begin(runCtx)
 	}
 	i.started = true
@@ -141,7 +150,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = i.factory.startupSourceHooksFor(i.key)
-	i.startupScan = startupScan
+	i.startupScan = planned.startupScan
 	return nil
 }
 
@@ -179,17 +188,20 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	acquired := i.acquired
 	passive := i.passive
 	closeLentPassive := i.closeLentPassive
+	scanDone := i.scanSignals.Done
 	withdrawErr := acquired.WithdrawBoilerThermal()
 	acquired.StopHostSink()
 	i.cancel = nil
 	i.passive = nil
 	i.mu.Unlock()
 	defer close(done)
+	cancel()
+	<-scanDone
+	i.scanDelayed.Wait()
 	passiveErr := passive.close(acquired)
 	if closeLentPassive != nil {
 		passiveErr = errors.Join(passiveErr, closeLentPassive())
 	}
-	cancel()
 	acquired.ReleaseCatalogueState()
 	err := errors.Join(withdrawErr, passiveErr, closeSubstrate(substrate))
 	i.stopReport = semdriver.CloseReport{Confirmed: err == nil, Err: err}

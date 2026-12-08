@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts read a running eBUS instance's bus summary, messages, periodicity,
+  protocol specimens, identification evidence and metrics. Closes #661.
+
 - Publish qualified boiler flow from the lent eBUS instance's admitted
   generation and withdraw it from SemReg and boiler status when admission
   ends. Closes #688.

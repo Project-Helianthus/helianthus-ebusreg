@@ -36,22 +36,24 @@ func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substr
 		return owner.Substrate{}, err
 	}
 	store := engine.NewBusObservabilityStore(cfg)
+	identification := engine.NewIdentificationEvidenceStore(nil)
 	active := &activeObserverSlot{}
-	cfg.BusConfig.Observer = engine.ChainBusObservers(cfg.BusConfig.Observer, store, active)
+	cfg.BusConfig.Observer = engine.ChainBusObservers(cfg.BusConfig.Observer, store, identification, active)
 	bus := protocol.NewBus(cfg.Transport, cfg.BusConfig, options.QueueCapacity)
 	devices := registry.NewDeviceRegistry(vaillant.Default())
 	eventRouter := router.NewBusEventRouter(bus)
 	return owner.Substrate{
-		Bus:                  bus,
-		Registry:             devices,
-		Router:               eventRouter,
-		Transport:            cfg.Transport,
-		PassiveTransport:     cfg.PassiveTransport,
-		AttachActiveObserver: active.attach,
-		RefreshRouterPlanes:  func() int { return refreshRouterPlanes(devices, eventRouter) },
-		PassiveState:         store.PassiveState,
-		Observability:        store,
-		CloseTransport:       closeTransport,
+		Bus:                    bus,
+		Registry:               devices,
+		Router:                 eventRouter,
+		Transport:              cfg.Transport,
+		PassiveTransport:       cfg.PassiveTransport,
+		AttachActiveObserver:   active.attach,
+		RefreshRouterPlanes:    func() int { return refreshRouterPlanes(devices, eventRouter) },
+		PassiveState:           store.PassiveState,
+		Observability:          store,
+		IdentificationEvidence: identification,
+		CloseTransport:         closeTransport,
 	}, nil
 }
 

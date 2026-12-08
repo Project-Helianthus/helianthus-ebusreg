@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
@@ -59,9 +62,52 @@ func compareControllerFields(t *testing.T, frozen frozenSession, results *rowRes
 		wire.replies[requestKey{source, target, 0xb5, 0x24, "020000000e00"}] = hexBytes(t, "03000e003c00")
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		t.Cleanup(cancel)
-		reg := startFactory(t, ctx, source, wire, inventory...)
+		reg := startQualifiedControllerFixture(t, ctx, source, wire, inventory)
 		compareControllerWrite(t, ctx, reg, wire, frozen, true, nil)
 	})
+}
+
+func startQualifiedControllerFixture(t *testing.T, ctx context.Context, source byte, wire *replayWire, inventory []registry.DeviceInfo) *replayRegistry {
+	t.Helper()
+	bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
+	bus.Run(ctx)
+	devices := registry.NewDeviceRegistry(nil)
+	for _, device := range inventory {
+		devices.Register(device)
+	}
+	factory := driver.NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		return owner.Substrate{Registry: devices, Bus: bus, Transport: wire}, nil
+	})
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "replay", Enabled: true, Transport: json.RawMessage(fmt.Sprintf(`{"scan_source":%d}`, source)),
+		Options: json.RawMessage(`{"request_timeout":"250ms","read_breaker_failure_budget":10}`),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("factory plan: %v, %v", plans, err)
+	}
+	instance, err := factory.Construct(ctx, plans[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := instance.(sessionControls)
+	steps.HoldPolling()
+	steps.SetPollTiming(nil, func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil })
+	reg := &replayRegistry{readers: make(map[semdriver.MemberID]semdriver.NativeReader), methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
+	if err := instance.Start(ctx, replaySession{reg: reg}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if report := instance.Stop(ctx); !report.Confirmed || report.Err != nil {
+			t.Errorf("stop factory: %+v", report)
+		}
+	})
+	// Discovery registers the controller. The system refresh publishes its humidity configuration.
+	for _, step := range []string{"discovery", "system"} {
+		if err := steps.RunRefreshStep(ctx, step); err != nil || ctx.Err() != nil {
+			t.Fatalf("controller fixture %s: %v (context: %v)", step, err, ctx.Err())
+		}
+	}
+	return reg
 }
 
 func compareControllerViews(t *testing.T, ctx context.Context, reg *replayRegistry, frozen frozenSession, results *rowResultWriter) {
@@ -372,10 +418,29 @@ func compareControllerWrite(t *testing.T, ctx context.Context, reg *replayRegist
 		receipt.old.complete = recordedIndex >= 0
 	}
 	read := requestKey{send.source, send.target, send.primary, send.secondary, "020000000e00"}
-	invoke := waitMethod(t, ctx, reg, "ebusreg.operation.room_humidity_limit_maximum")
-	waitMember(t, ctx, reg, "system_config.room_humidity_limit_maximum", func(raw []byte) bool {
-		return bytes.Equal(raw, []byte("60"))
-	})
+	const (
+		humidityMethod = "ebusreg.operation.room_humidity_limit_maximum"
+		humidityMember = "system_config.room_humidity_limit_maximum"
+	)
+	var invoke semdriver.NativeMethod
+	if qualified {
+		invoke = reg.method(humidityMethod)
+		if invoke == nil {
+			t.Fatalf("factory did not register method %s during discovery", humidityMethod)
+		}
+		readHumidity := reg.readers[humidityMember]
+		if readHumidity == nil {
+			t.Fatalf("missing retained member %s", humidityMember)
+		}
+		if raw, err := readHumidity(ctx); err != nil || !bytes.Equal(raw, []byte("60")) {
+			t.Fatalf("%s did not publish: %s (%v)", humidityMember, raw, err)
+		}
+	} else {
+		invoke = waitMethod(t, ctx, reg, humidityMethod)
+		waitMember(t, ctx, reg, humidityMember, func(raw []byte) bool {
+			return bytes.Equal(raw, []byte("60"))
+		})
+	}
 	initialWrites := len(wire.writes())
 	for _, input := range []string{`{"value":"101"}`, `{"field":"installer_access_code","value":"55"}`} {
 		if _, err := invoke(ctx, []byte(input)); err == nil || len(wire.writes()) != initialWrites {

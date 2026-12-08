@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Complete scanned device identity at startup with the native serial and
+  B524 interface reads and the ebusd TCP scan result. Refresh router planes
+  and notify the host when active recovery changes identity at the same
+  device count. Closes #655.
+
 - Admit the eBUS instance's selected source after the active startup probe,
   or immediately for an override or static fallback. Report transitions and
   fence instance-keyed writers and discovery to their source admission. Closes #654.

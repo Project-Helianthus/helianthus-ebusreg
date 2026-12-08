@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"log"
+	"reflect"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
@@ -89,7 +90,7 @@ func (scan discoveryScan) runBackgroundFullScan(ctx context.Context, path engine
 		bus:   &timeoutBus{bus: scan.bus, timeout: scan.cfg.ScanRequestTimeout},
 		delay: backgroundScanThrottle,
 	}
-	before := countRegistryDevices(scan.registry)
+	before := backgroundRegistrySnapshot(scan.registry)
 	devices, err := scan.discover(ctx, bus, scan.registry, scan.cfg.ScanSource, targets, path, scan.options.diagnosticFullRangeRetry, false)
 	if ctx.Err() != nil {
 		return
@@ -99,12 +100,26 @@ func (scan discoveryScan) runBackgroundFullScan(ctx context.Context, path engine
 	}
 	aliasCanonicalCompanionsForDevices(scan.registry, devices)
 	after := countRegistryDevices(scan.registry)
-	if after > before {
+	if after > len(before) {
 		scan.enrichVaillantIdentity(ctx)
 	}
 	scan.enrichVaillantB524InterfaceIdentity(ctx)
-	if after > before && ctx.Err() == nil {
+	if ctx.Err() == nil && !reflect.DeepEqual(before, backgroundRegistrySnapshot(scan.registry)) {
 		scan.rebuild()
 	}
-	log.Printf("background scan: found=%d before=%d after=%d", len(devices), before, after)
+	log.Printf("background scan: found=%d before=%d after=%d", len(devices), len(before), after)
+}
+
+func backgroundRegistrySnapshot(reg *registry.DeviceRegistry) []registry.DeviceEntrySnapshot {
+	var snapshots []registry.DeviceEntrySnapshot
+	reg.IterateSnapshots(func(device registry.DeviceEntrySnapshot) bool {
+		// Startup publication also ignores discovery and verification labels.
+		for i := range device.Faces {
+			device.Faces[i].DiscoverySource = 0
+			device.Faces[i].VerificationState = 0
+		}
+		snapshots = append(snapshots, device)
+		return true
+	})
+	return snapshots
 }

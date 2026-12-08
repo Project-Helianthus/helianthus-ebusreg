@@ -12,6 +12,7 @@ import (
 	buserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -214,6 +215,74 @@ func TestBackgroundScanRefreshesInterfaceIdentityAtSameDeviceCount(t *testing.T)
 	scan.runBackgroundFullScan(context.Background(), path)
 	if want := []byte{0x06, 0x07}; !slices.Equal(selectors, want) || countRegistryDevices(scan.registry) != 1 {
 		t.Fatalf("background interface selectors = %x, want %x at the same device count", selectors, want)
+	}
+}
+
+func TestBackgroundScanRefreshesPlanesAfterIdentityChange(t *testing.T) {
+	qualified := registry.DeviceInfo{Address: 0xf1, Manufacturer: "Vaillant", DeviceID: "NETX3", SerialNumber: "SYNTHETIC"}
+	missingSerial := qualified
+	missingSerial.SerialNumber = ""
+	oldModel := missingSerial
+	oldModel.DeviceID = "NETX0"
+	knownCompanion := qualified
+	knownCompanion.Address = 0xf6
+	for _, test := range []struct {
+		name    string
+		initial []registry.DeviceInfo
+		learned registry.DeviceInfo
+	}{
+		{"serial completion", []registry.DeviceInfo{missingSerial}, qualified},
+		{"model correction", []registry.DeviceInfo{oldModel}, missingSerial},
+		{"identity merge", []registry.DeviceInfo{{Address: 0xf1}, knownCompanion}, qualified},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scan := scanFixture(engine.TransportEbusdTCP)
+			routed := make(chan registry.DeviceInfo, 1)
+			scan.registry = registry.NewDeviceRegistry([]registry.PlaneProvider{startupIdentityRouteProvider{routed: routed}})
+			for _, info := range test.initial {
+				scan.registry.Register(info)
+			}
+			if len(test.initial) == 1 {
+				if err := scan.registry.AliasAddresses(0xf1, 0xf6); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eventRouter := router.NewBusEventRouter(nil)
+			refreshRouterPlanes(scan.registry, eventRouter)
+			learned := test.learned
+			scan.discover = func(_ context.Context, _ registry.ScanBus, reg *registry.DeviceRegistry, _ byte, _ []byte, _ engine.TransportSourceSelectionPath, _, _ bool) ([]registry.DeviceEntry, error) {
+				return []registry.DeviceEntry{reg.Register(learned)}, nil
+			}
+			rebuilds := 0
+			scan.rebuild = func() {
+				rebuilds++
+				refreshRouterPlanes(scan.registry, eventRouter)
+				got, found := scan.registry.LookupEntrySnapshot(learned.Address)
+				if !found || got.DeviceID != learned.DeviceID || got.SerialNumber != learned.SerialNumber || countRegistryDevices(scan.registry) != 1 {
+					t.Fatalf("host rebuilt before the corrected identity was registered: %+v", got)
+				}
+			}
+			path, _ := engine.ResolveSourceSelectionPath(scan.cfg.TransportConfig.Protocol)
+			scan.runBackgroundFullScan(context.Background(), path)
+			if errs := eventRouter.HandleBroadcast(protocol.Frame{Primary: 0xfe, Secondary: 0x01}); len(errs) != 0 {
+				t.Fatalf("broadcast routing failed: %v", errs)
+			}
+			select {
+			case got := <-routed:
+				if got.DeviceID != learned.DeviceID || got.SerialNumber != learned.SerialNumber {
+					t.Errorf("router plane identity = %+v, want device ID %q and serial %q", got, learned.DeviceID, learned.SerialNumber)
+				}
+			default:
+				t.Error("refreshed plane did not receive the broadcast")
+			}
+			if rebuilds != 1 {
+				t.Fatalf("identity change caused %d rebuilds, want 1", rebuilds)
+			}
+			scan.runBackgroundFullScan(context.Background(), path)
+			if rebuilds != 1 {
+				t.Fatalf("repeated discovery raised rebuild count to %d, want 1", rebuilds)
+			}
+		})
 	}
 }
 

@@ -19,6 +19,7 @@ type instance struct {
 	startupSource startupSourceOptions
 	open          openFunc
 	factory       *Factory
+	attempts      *attemptObserverRegistration
 
 	mu               sync.Mutex
 	started          bool
@@ -55,6 +56,15 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i == nil {
 		return errors.New("nil instance")
 	}
+	i.attempts.begin()
+	err := i.start(ctx, session)
+	if err != nil {
+		i.attempts.failed(err)
+	}
+	return err
+}
+
+func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	i.mu.Lock()
 	if i.started {
 		i.mu.Unlock()
@@ -191,12 +201,13 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
-	i.failure.Store(failure)
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks
 	i.startupScan = planned.startupScan
 	i.startLateDevices()
+	failure.started(i.attempts)
+	i.failure.Store(failure)
 	return nil
 }
 

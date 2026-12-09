@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let hosts observe eBUS start outcomes and first connection losses by key.
+  Failed starts carry an endpoint-free cause and the available INIT summary.
+  Successful starts are counted across rebuilds. Closes #665.
+
 - Report the first terminal eBUS connection loss to the host with its failure
   class and trigger. This covers adapter and proxy listener loss, closed active
   transports, and terminal passive read errors. Closes #664.

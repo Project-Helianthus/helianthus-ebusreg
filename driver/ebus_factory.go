@@ -28,6 +28,7 @@ type Factory struct {
 	instances        map[semdriver.InstanceKey]*instance
 	open             openFunc
 	hostSinks        map[semdriver.InstanceKey]hostSinkRegistration
+	attemptObservers map[semdriver.InstanceKey]*attemptObserverRegistration
 	lentObservations map[semdriver.InstanceKey]lentObservation
 	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
 	ownedTransport   bool
@@ -50,6 +51,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		planned:          make(map[semdriver.InstanceKey]instanceConfig),
 		instances:        make(map[semdriver.InstanceKey]*instance),
 		hostSinks:        make(map[semdriver.InstanceKey]hostSinkRegistration),
+		attemptObservers: make(map[semdriver.InstanceKey]*attemptObserverRegistration),
 		lentObservations: make(map[semdriver.InstanceKey]lentObservation),
 		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
 		open:             open,
@@ -123,7 +125,10 @@ func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if !ok {
 		return nil, fmt.Errorf("instance %q was not planned by this factory", plan.Instance)
 	}
-	built := &instance{key: plan.Instance, cfg: cfg.Config, startupSource: cfg.startupSource, open: f.open, factory: f}
+	built := &instance{
+		key: plan.Instance, cfg: cfg.Config, startupSource: cfg.startupSource,
+		open: f.open, factory: f, attempts: f.attemptObserverFor(plan.Instance),
+	}
 	f.instances[plan.Instance] = built
 	return built, nil
 }

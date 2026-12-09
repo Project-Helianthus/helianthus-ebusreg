@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
@@ -78,6 +79,17 @@ func (f *Factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 	plan := semdriver.InstancePlan{
 		Driver:   Kind,
 		Instance: semdriver.InstanceKey(cfg.Instance),
+		RetryPolicy: semdriver.RetryPolicy{
+			Budget:       5,
+			InitialDelay: time.Second,
+			MaxDelay:     30 * time.Second,
+			JitterRatio:  0.2,
+			Persistent: semdriver.PersistentRetry{
+				Enabled:      true,
+				InitialDelay: time.Second,
+				MaxDelay:     5 * time.Minute,
+			},
+		},
 		Transports: []semdriver.TransportClaim{{
 			Provider:     transportProvider,
 			ConfigKey:    cfg.Instance,

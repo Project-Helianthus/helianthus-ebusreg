@@ -18,6 +18,7 @@ type instance struct {
 	key           semdriver.InstanceKey
 	cfg           owner.Config
 	startupSource startupSourceOptions
+	startupUnits  startupUnits
 	open          openFunc
 	factory       *Factory
 	attempts      *attemptObserverRegistration
@@ -62,6 +63,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i == nil {
 		return errors.New("nil instance")
 	}
+	i.startupUnits.begin()
 	i.attempts.begin()
 	err := i.startGeneration(ctx, session)
 	if err != nil {
@@ -106,9 +108,15 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	runCtx = context.WithValue(runCtx, terminalFailureKey{}, failure)
 	runCtx = owner.ContextWithInstallationSession(runCtx, session)
 	i.mu.Lock()
-	var afterStart func()
+	var reportUnitFailure, reportScanFailure, afterStart func()
 	defer func() {
 		i.mu.Unlock()
+		if reportUnitFailure != nil {
+			reportUnitFailure()
+		}
+		if reportScanFailure != nil {
+			reportScanFailure()
+		}
 		if afterStart != nil {
 			afterStart()
 		}
@@ -129,14 +137,10 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	if i.stepped.enabled {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
-	passive, err := startPassiveLane(runCtx, cfg, substrate, acquired)
-	if err == nil && i.factory.ownedTransport {
-		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
-	}
-	if err == nil && passive == nil && substrate.PassiveTransport != nil && closeLentPassive == nil {
-		passive, err = startReportingSourceLane(runCtx, cfg, substrate)
-	}
-	if err == nil {
+	passive, err := i.startInstancePassiveLane(runCtx, cfg, substrate, acquired, closeLentPassive != nil)
+	if err != nil {
+		reportUnitFailure = i.startupUnits.fail(passiveObserveFirstUnit, err)
+	} else {
 		err = bindSubstrateObservability(runCtx, store, acquired, passive)
 	}
 	manualAdmission := i.awaitAdmission
@@ -148,7 +152,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	}
 	var decision StartupSourceSelection
 	if err == nil && !manualAdmission {
-		decision, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
+		decision, reportUnitFailure, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
 		var admission func() busAdmissionTransition
@@ -181,11 +185,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	}
 	var localBarrier <-chan struct{}
 	if manualAdmission {
-		i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
+		i.scanSignals, reportScanFailure = i.startScan(runCtx, cfg, scanOptions, substrate)
 	} else {
 		hooks = i.withAddressTable(i.withRuntimeRevalidation(hooks))
 		localBarrier, afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
-		i.scanSignals = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
+		i.scanSignals, reportScanFailure = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
 		hold = hold || !admissionReleasesBarrier(passiveConfig, decision)
 	}
 	if hold {

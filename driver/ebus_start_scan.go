@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -89,7 +90,7 @@ func (f *Factory) StartupScanSignals(key semdriver.InstanceKey) (StartupScanSign
 	return built.scanSignals, nil
 }
 
-func (i *instance) startScan(ctx context.Context, cfg owner.Config, options discoveryScanOptions, substrate owner.Substrate) StartupScanSignals {
+func (i *instance) startScan(ctx context.Context, cfg owner.Config, options discoveryScanOptions, substrate owner.Substrate) (StartupScanSignals, func()) {
 	passive := startupSourceEngineConfig(cfg, substrate)
 	cfg.TransportConfig = passive.TransportConfig
 	rebuild := i.scanRebuild
@@ -98,6 +99,11 @@ func (i *instance) startScan(ctx context.Context, cfg owner.Config, options disc
 	scan := discoveryScan{
 		cfg: cfg, options: options, source: i.startupSource, registry: substrate.Registry,
 		classifier: classifier, delayed: &i.scanDelayed, readCached: engine.ReadEbusdScanResults,
+		fail: func(err error) {
+			if report := i.startupUnits.fail(startupScanUnit, err); report != nil {
+				report()
+			}
+		},
 		confirm: func(ctx context.Context, source, target byte) bool {
 			return owner.ConfirmStartupB524Coherent(ctx, substrate.Bus, cfg.SemanticRequestTimeout, source, target)
 		},
@@ -117,7 +123,11 @@ func (i *instance) startScan(ctx context.Context, cfg owner.Config, options disc
 	if substrate.Bus != nil {
 		scan.bus = substrate.Bus
 	}
-	return scan.start(ctx, engine.PassiveTransportSupported(passive))
+	var reportFailure func()
+	if options.enabled && !scan.hasPrerequisites() {
+		reportFailure = i.startupUnits.fail(startupScanUnit, errors.New("startup scan requires a bus and device registry"))
+	}
+	return scan.start(ctx, engine.PassiveTransportSupported(passive)), reportFailure
 }
 
 type discoveryScan struct {
@@ -130,6 +140,7 @@ type discoveryScan struct {
 	discover   func(context.Context, registry.ScanBus, *registry.DeviceRegistry, byte, []byte, engine.TransportSourceSelectionPath, bool, bool) ([]registry.DeviceEntry, error)
 	readCached func(context.Context, engine.TransportConfig) ([]transport.EbusdScanResult, error)
 	rebuild    func()
+	fail       func(error)
 	classifier activeTxnClassifier
 	delayed    *sync.WaitGroup
 }
@@ -146,11 +157,15 @@ type discoveryScanState struct {
 	unconfirmedPasses                int
 }
 
+func (scan discoveryScan) hasPrerequisites() bool {
+	return scan.bus != nil && scan.registry != nil
+}
+
 func (scan discoveryScan) start(ctx context.Context, passiveSupported bool) StartupScanSignals {
 	signals := newScanSignalSet()
 	path, adapterDirect := engine.ResolveSourceSelectionPath(scan.cfg.TransportConfig.Protocol)
 	override := path == engine.TransportSourceSelectionCapable && scan.source.override != nil
-	if !scan.options.enabled || scan.bus == nil || scan.registry == nil {
+	if !scan.options.enabled || !scan.hasPrerequisites() {
 		signals.firstPass()
 		signals.resolveAdmission(path != engine.TransportSourceSelectionCapable || override)
 		signals.done()
@@ -303,6 +318,9 @@ func (scan discoveryScan) runPass(ctx context.Context, state *discoveryScanState
 	if err != nil {
 		log.Printf("startup scan error: %v", err)
 		if path == engine.TransportSourceSelectionCapable && isBoundedTargetsRequiredError(err) {
+			if scan.fail != nil {
+				scan.fail(err)
+			}
 			signals.failed()
 			return true
 		}

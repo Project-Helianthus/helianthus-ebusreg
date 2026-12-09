@@ -725,6 +725,8 @@
     "driver/ebus_bus_views_test.go",
     "driver/ebus_adapter_views.go",
     "driver/ebus_adapter_views_test.go",
+    "driver/ebus_start_units.go",
+    "driver/ebus_start_units_test.go",
     "driver/ebus_bus_view_records.go",
     "driver/ebus_bus_view_records_test.go",
     "driver/vaillant/owner/acquisition_bus.go",
@@ -225608,6 +225610,48 @@
         "open_question": "",
         "consumer_files": []
       },
+    {
+      "owning_file": "driver/ebus_start_units.go",
+      "identity": {
+        "lexical_location": 27,
+        "declaration": "(*Factory).Condition"
+      },
+      "current_name": "Condition",
+      "target": "Condition",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_units.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_units_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_units.go",
+      "identity": {
+        "lexical_location": 40,
+        "declaration": "AttachStartupUnitFailure"
+      },
+      "current_name": "AttachStartupUnitFailure",
+      "target": "AttachStartupUnitFailure",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_units.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_units_test.go"
+      ]
+    },
     {
       "owning_file": "driver/ebus_bus_views.go",
       "identity": {

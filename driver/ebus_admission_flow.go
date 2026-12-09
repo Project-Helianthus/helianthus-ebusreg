@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -27,7 +28,7 @@ func (i *instance) sourceSelectionEngineConfig(cfg owner.Config, substrate owner
 	return passive
 }
 
-func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Config, passive engine.Config, lane *passiveLane, hooks startupSourceHooks, scan discoveryScanOptions) (StartupSourceSelection, error) {
+func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Config, passive engine.Config, lane *passiveLane, hooks startupSourceHooks, scan discoveryScanOptions) (StartupSourceSelection, func(), error) {
 	options := i.startupSource
 	// A stepped caller supplies the source when it takes control of the scan.
 	if i.stepped.enabled && !scan.explicit && !options.auto && options.override == nil && cfg.ScanSource != 0 {
@@ -35,9 +36,15 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	}
 	decision, err := selectStartupSource(ctx, cfg, options, passive, lane, hooks.hint)
 	if err != nil {
-		return decision, err
+		return decision, i.startupUnits.fail(sourceAdmissionUnit, err), err
 	}
-	return decision, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return decision, nil, err
+	}
+	if !admissionReleasesBarrier(passive, decision) {
+		return decision, i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate")), nil
+	}
+	return decision, nil, nil
 }
 
 func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) (<-chan struct{}, func()) {
@@ -60,7 +67,7 @@ func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks st
 	}
 }
 
-func (i *instance) startSelectedScan(ctx context.Context, cfg owner.Config, options discoveryScanOptions, substrate owner.Substrate, decision StartupSourceSelection) StartupScanSignals {
+func (i *instance) startSelectedScan(ctx context.Context, cfg owner.Config, options discoveryScanOptions, substrate owner.Substrate, decision StartupSourceSelection) (StartupScanSignals, func()) {
 	original := i.startupSource
 	cfg.ScanSource, cfg.StartupCompanionTarget = decision.ScanSource, decision.Companion
 	i.startupSource.probeTargets = decision.ProbeTargets
@@ -110,7 +117,11 @@ func (i *instance) resolveStartupAdmission(decision StartupSourceSelection, pass
 	}
 	err := i.acquired.WithdrawAdmission()
 	transition := i.retainAdmissionTransition(i.acquired, "degraded", decision, "active_probe_failed")
+	reportFailure := i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source admission active probe failed"))
 	i.mu.Unlock()
+	if reportFailure != nil {
+		reportFailure()
+	}
 	if err != nil {
 		log.Printf("startup source admission withdrawal: %v", err)
 	}

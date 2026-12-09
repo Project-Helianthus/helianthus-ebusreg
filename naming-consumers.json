@@ -112,7 +112,9 @@
         "driver/standard/services_test.go",
         "driver/standard/services_catalog_test.go",
         "driver/standard/responder_capability.go",
-        "driver/standard/responder_capability_test.go"
+        "driver/standard/responder_capability_test.go",
+        "driver/ebus_standard_services.go",
+        "driver/ebus_standard_services_test.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -219,7 +221,9 @@
         "driver/standard/services_test.go",
         "driver/standard/services_catalog_test.go",
         "driver/standard/responder_capability.go",
-        "driver/standard/responder_capability_test.go"
+        "driver/standard/responder_capability_test.go",
+        "driver/ebus_standard_services.go",
+        "driver/ebus_standard_services_test.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

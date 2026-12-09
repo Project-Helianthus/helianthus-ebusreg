@@ -42,6 +42,14 @@ type EnergyReadReferenceDocumentSink interface {
 	EnergyReadReference(context.Context) time.Time
 }
 
+// TimestampedRegisterDocumentSink receives register callbacks with the retained
+// owner's ingestion time. The window reference dates the register key.
+type TimestampedRegisterDocumentSink interface {
+	DocumentSink
+	LifetimeEnergyAt(channel, usage string, kwh float64, observedAt time.Time)
+	WindowEnergyAt(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time)
+}
+
 // AttachDocumentSink registers a document sink for the instance before Start.
 func (f *Factory) AttachDocumentSink(key semdriver.InstanceKey, sink DocumentSink) error {
 	switch value := reflect.ValueOf(sink); value.Kind() {
@@ -220,6 +228,22 @@ func (s documentHostSink) ApplyLifetimeEnergy(channel, usage string, kwh float64
 
 func (s documentHostSink) ApplyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) {
 	s.sink.WindowEnergy(channel, usage, period, label, ref, kwh)
+}
+
+func (s documentHostSink) ApplyLifetimeEnergyAt(channel, usage string, kwh float64, observedAt time.Time) {
+	if sink, ok := s.sink.(TimestampedRegisterDocumentSink); ok {
+		sink.LifetimeEnergyAt(channel, usage, kwh, observedAt)
+		return
+	}
+	s.ApplyLifetimeEnergy(channel, usage, kwh)
+}
+
+func (s documentHostSink) ApplyWindowEnergyAt(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time) {
+	if sink, ok := s.sink.(TimestampedRegisterDocumentSink); ok {
+		sink.WindowEnergyAt(channel, usage, period, label, ref, kwh, observedAt)
+		return
+	}
+	s.ApplyWindowEnergy(channel, usage, period, label, ref, kwh)
 }
 
 func (s documentHostSink) ApplyBroadcast(event router.BroadcastEvent) {

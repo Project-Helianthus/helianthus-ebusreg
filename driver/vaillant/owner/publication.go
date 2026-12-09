@@ -101,7 +101,11 @@ func (o *vaillantSemanticPublication) energyReferenceTime() time.Time {
 // applyLifetimeEnergy applies an undated lifetime register total under the
 // provider's lifetime key.
 func (o *vaillantSemanticPublication) applyLifetimeEnergy(channel, usage string, kwh float64) bool {
-	return o.state.applyEnergyFromRegister(o.state.EnergyLifetimeKey(channel, usage), kwh, func(sink HostSink) {
+	return o.state.applyEnergyFromRegister(o.state.EnergyLifetimeKey(channel, usage), kwh, func(sink HostSink, observedAt time.Time) {
+		if timestamped, ok := sink.(timestampedRegisterHostSink); ok {
+			timestamped.ApplyLifetimeEnergyAt(channel, usage, kwh, observedAt)
+			return
+		}
 		sink.ApplyLifetimeEnergy(channel, usage, kwh)
 	})
 }
@@ -109,7 +113,11 @@ func (o *vaillantSemanticPublication) applyLifetimeEnergy(channel, usage string,
 // applyWindowEnergy applies a relative window register value under the
 // provider's key dated against ref.
 func (o *vaillantSemanticPublication) applyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) bool {
-	return o.state.applyEnergyFromRegister(o.state.EnergyWindowKeyAt(channel, usage, period, label, ref), kwh, func(sink HostSink) {
+	return o.state.applyEnergyFromRegister(o.state.EnergyWindowKeyAt(channel, usage, period, label, ref), kwh, func(sink HostSink, observedAt time.Time) {
+		if timestamped, ok := sink.(timestampedRegisterHostSink); ok {
+			timestamped.ApplyWindowEnergyAt(channel, usage, period, label, ref, kwh, observedAt)
+			return
+		}
 		sink.ApplyWindowEnergy(channel, usage, period, label, ref, kwh)
 	})
 }

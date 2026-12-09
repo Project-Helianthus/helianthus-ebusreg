@@ -8866,7 +8866,70 @@
     {
       "owning_file": "driver/ebus_document_sink.go",
       "identity": {
-        "lexical_location": 46,
+        "lexical_location": 47,
+        "declaration": "TimestampedRegisterDocumentSink"
+      },
+      "current_name": "TimestampedRegisterDocumentSink",
+      "target": "TimestampedRegisterDocumentSink",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 49,
+        "declaration": "LifetimeEnergyAt"
+      },
+      "current_name": "LifetimeEnergyAt",
+      "target": "LifetimeEnergyAt",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 50,
+        "declaration": "WindowEnergyAt"
+      },
+      "current_name": "WindowEnergyAt",
+      "target": "WindowEnergyAt",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_document_sink.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_document_sink_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_document_sink.go",
+      "identity": {
+        "lexical_location": 54,
         "declaration": "AttachDocumentSink"
       },
       "current_name": "AttachDocumentSink",

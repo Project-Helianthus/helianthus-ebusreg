@@ -388,6 +388,58 @@ func TestDocumentSinkForwardsPlainValues(t *testing.T) {
 	}
 }
 
+type recordingRegisterDocumentSink struct {
+	*recordingDocumentSink
+}
+
+func (s recordingRegisterDocumentSink) LifetimeEnergyAt(channel, usage string, kwh float64, observedAt time.Time) {
+	s.calls = append(s.calls, documentSinkCall{"lifetime_at", "", false, []any{channel, usage, kwh, observedAt}})
+}
+
+func (s recordingRegisterDocumentSink) WindowEnergyAt(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time) {
+	s.calls = append(s.calls, documentSinkCall{"window_at", "", false, []any{channel, usage, period, label, ref, kwh, observedAt}})
+}
+
+func TestDocumentSinkForwardsRegisterObservationTimes(t *testing.T) {
+	ref := time.Date(2041, time.December, 31, 23, 59, 0, 0, time.UTC)
+	now := ref.Add(75*time.Second + 250*time.Millisecond)
+	next := now.Add(500 * time.Millisecond)
+	yearRef := now.Add(-time.Second)
+
+	for _, name := range []string{"legacy", "timestamped"} {
+		t.Run(name, func(t *testing.T) {
+			recorder := &recordingDocumentSink{}
+			var sink DocumentSink = recorder
+			if name == "timestamped" {
+				sink = recordingRegisterDocumentSink{recorder}
+			}
+			adapter := documentHostSink{sink: sink}
+			adapter.ApplyLifetimeEnergyAt("gas", "heating", 102, now)
+			adapter.ApplyLifetimeEnergyAt("solar", "hot_water", 73.25, next)
+			adapter.ApplyWindowEnergyAt("electricity", "hot_water", "month", "current", ref, 102, now)
+			adapter.ApplyWindowEnergyAt("gas", "cooling", "year", "previous", yearRef, 214.5, next)
+
+			want := []documentSinkCall{
+				{"lifetime", "", false, []any{"gas", "heating", float64(102)}},
+				{"lifetime", "", false, []any{"solar", "hot_water", 73.25}},
+				{"window", "", false, []any{"electricity", "hot_water", "month", "current", ref, float64(102)}},
+				{"window", "", false, []any{"gas", "cooling", "year", "previous", yearRef, 214.5}},
+			}
+			if name == "timestamped" {
+				want = []documentSinkCall{
+					{"lifetime_at", "", false, []any{"gas", "heating", float64(102), now}},
+					{"lifetime_at", "", false, []any{"solar", "hot_water", 73.25, next}},
+					{"window_at", "", false, []any{"electricity", "hot_water", "month", "current", ref, float64(102), now}},
+					{"window_at", "", false, []any{"gas", "cooling", "year", "previous", yearRef, 214.5, next}},
+				}
+			}
+			if !reflect.DeepEqual(recorder.calls, want) {
+				t.Fatalf("register callbacks = %+v, want %+v", recorder.calls, want)
+			}
+		})
+	}
+}
+
 func TestDocumentSinkSharesRetainedBroadcastObservationTime(t *testing.T) {
 	for _, name := range []string{"legacy", "timestamped"} {
 		t.Run(name, func(t *testing.T) {

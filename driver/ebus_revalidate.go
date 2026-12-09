@@ -16,6 +16,7 @@ import (
 const (
 	runtimeRevalidationInterval = 15 * time.Minute
 	runtimeRevalidationCap      = 32
+	runtimeHostAdmission        = StartupSourceMethod("host_admission")
 
 	runtimeSourcePassiveObserved = "passive_observed"
 	runtimeSourceDirectedScan    = "directed_07_04"
@@ -24,7 +25,7 @@ const (
 
 // RuntimeStateHook owns the saved runtime state for one eBUS instance.
 // State returns a detached snapshot of its known bus members. Refresh updates
-// presence while preserving identity, companion address and confidence.
+// presence while preserving newer timestamps, identity, companion address and confidence.
 // Hook methods must return before Stop can join the revalidation worker.
 type RuntimeStateHook interface {
 	State() []KnownBusMember
@@ -87,7 +88,16 @@ func (i *instance) withRuntimeRevalidation(hooks startupSourceHooks) startupSour
 	}
 	notify := hooks.admitted
 	hooks.admitted = func(source, companion byte, method string) {
-		i.startRuntimeRevalidation(source, companion, StartupSourceMethod(method))
+		i.mu.Lock()
+		var ready <-chan struct{}
+		transition := i.busAdmission
+		if i.revalidationDone == nil && transition.generation != nil && transition.generation.Err() == nil {
+			ready = i.startRuntimeRevalidationLocked(source, companion, StartupSourceMethod(method))
+		}
+		i.mu.Unlock()
+		if ready != nil {
+			<-ready
+		}
 		if notify != nil {
 			notify(source, companion, method)
 		}
@@ -95,38 +105,26 @@ func (i *instance) withRuntimeRevalidation(hooks startupSourceHooks) startupSour
 	return hooks
 }
 
-func (i *instance) startRuntimeRevalidation(source, companion byte, method StartupSourceMethod) {
-	i.mu.Lock()
-	if i.cancel == nil || i.admissionState != "active" || i.acquired.Source() != source {
-		i.mu.Unlock()
-		return
+func (i *instance) startRuntimeRevalidationLocked(source, companion byte, method StartupSourceMethod) <-chan struct{} {
+	if i.runtimeState == nil || i.cancel == nil || i.runCtx.Err() != nil ||
+		i.admissionState != "active" || i.acquired.Source() != source {
+		return nil
 	}
 	runCtx := i.runCtx
-	ctx, cancel := i.acquired.AdmissionContext(runCtx)
+	acquired := i.acquired
+	ctx, cancel := acquired.AdmissionContext(runCtx)
 	if ctx == nil {
-		i.mu.Unlock()
-		return
+		return nil
 	}
 	hook, signals, substrate, timeout := i.runtimeState, i.scanSignals, i.substrate, i.cfg.ScanRequestTimeout
-	done := make(chan struct{})
+	previous := i.revalidationDone
+	ready, done := make(chan struct{}), make(chan struct{})
 	i.revalidationDone = done
-	i.mu.Unlock()
-
-	if ctx.Err() != nil {
-		cancel()
-		close(done)
-		return
-	}
-	self := RuntimeBusSelf{LastAdmittedSource: source, LastAdmittedAt: time.Now().UTC(), SelectionMethod: method}
-	if method == StartupSourceWarmup {
-		self.CompanionTarget = &companion
-	}
-	hook.UpdateSelf(self)
 
 	cycle := runtimeRevalidation{
 		hook: hook, registry: substrate.Registry, source: source,
 		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist(),
-		runCtx: runCtx,
+		runCtx: runCtx, refreshRouter: acquired.RefreshAdmittedRouterPlanes,
 	}
 	if substrate.Bus != nil {
 		cycle.bus = &timeoutBus{bus: substrate.Bus, timeout: timeout}
@@ -134,14 +132,28 @@ func (i *instance) startRuntimeRevalidation(source, companion byte, method Start
 	go func() {
 		defer close(done)
 		defer cancel()
+		if previous != nil {
+			<-previous
+		}
+		if cycle.admissionEnded(ctx) {
+			close(ready)
+			return
+		}
+		self := RuntimeBusSelf{LastAdmittedSource: source, LastAdmittedAt: time.Now().UTC(), SelectionMethod: method}
+		if method == StartupSourceWarmup || (method == runtimeHostAdmission && companion != 0) {
+			self.CompanionTarget = &companion
+		}
+		hook.UpdateSelf(self)
+		close(ready)
 		if cycle.bus != nil && cycle.registry != nil && waitRevalidationAdmission(ctx, method, signals) {
 			cycle.run(ctx, runtimeRevalidationInterval)
 		}
 	}()
+	return ready
 }
 
 func waitRevalidationAdmission(ctx context.Context, method StartupSourceMethod, signals StartupScanSignals) bool {
-	if method == StartupSourceWarmup {
+	if method == StartupSourceWarmup || method == runtimeHostAdmission {
 		return ctx.Err() == nil
 	}
 	select {
@@ -217,13 +229,14 @@ var runtimeRevalidationOutcomes = sync.OnceValue(func() *expvar.Map {
 })
 
 type runtimeRevalidation struct {
-	hook      RuntimeStateHook
-	registry  *registry.DeviceRegistry
-	bus       registry.ScanBus
-	source    byte
-	rotation  revalidationRotation
-	blocklist evictionBlocklist
-	runCtx    context.Context
+	hook          RuntimeStateHook
+	registry      *registry.DeviceRegistry
+	bus           registry.ScanBus
+	source        byte
+	rotation      revalidationRotation
+	blocklist     evictionBlocklist
+	runCtx        context.Context
+	refreshRouter func(context.Context)
 }
 
 // AdmissionContext propagates instance cancellation asynchronously. Check the
@@ -246,8 +259,12 @@ func (r runtimeRevalidation) run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (r runtimeRevalidation) reconcilePresence(ctx context.Context) {
-	now := time.Now().UTC()
+func (r runtimeRevalidation) reconcilePresence(ctx context.Context, members []KnownBusMember) bool {
+	lastSeen := make(map[byte]time.Time, len(members))
+	for _, member := range members {
+		lastSeen[member.Addr] = member.LastSeenAt
+	}
+	refreshed := false
 	r.registry.IterateSnapshots(func(snap registry.DeviceEntrySnapshot) bool {
 		for _, addr := range snap.Addresses {
 			if ctx.Err() != nil || r.admissionEnded(ctx) {
@@ -256,30 +273,42 @@ func (r runtimeRevalidation) reconcilePresence(ctx context.Context) {
 			if addr == r.source || addr == 0xFE || addr == 0x00 {
 				continue
 			}
+			slot, ok := r.registry.LookupSlotSnapshot(addr)
+			if !ok || slot.VerificationState < registry.VerificationStateCorroborated || slot.LastObservedAt.IsZero() {
+				continue
+			}
 			if evictedAt, evicted := r.blocklist.evictionTime(addr); evicted {
-				slot, observed := r.registry.LookupSlotSnapshot(addr)
-				if !observed || !slot.LastObservedAt.After(evictedAt) {
+				if !slot.LastObservedAt.After(evictedAt) {
 					continue
 				}
 				r.blocklist.clear(addr)
 			}
-			r.hook.RefreshKnownBusMemberPresence(addr, now, runtimeSourcePassiveObserved)
+			if slot.LastObservedAt.After(lastSeen[addr]) {
+				r.hook.RefreshKnownBusMemberPresence(addr, slot.LastObservedAt, runtimeSourcePassiveObserved)
+				refreshed = true
+			}
 		}
 		return true
 	})
+	return refreshed
 }
 
 func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	r.reconcilePresence(ctx)
-	if ctx.Err() != nil {
-		return
-	}
 	members := r.hook.State()
 	if ctx.Err() != nil || r.admissionEnded(ctx) {
 		return
+	}
+	if r.reconcilePresence(ctx, members) {
+		if ctx.Err() != nil || r.admissionEnded(ctx) {
+			return
+		}
+		members = r.hook.State()
+		if ctx.Err() != nil || r.admissionEnded(ctx) {
+			return
+		}
 	}
 	addrs := make([]byte, len(members))
 	for i, member := range members {
@@ -299,18 +328,39 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 		return int(a.Addr) - int(b.Addr)
 	})
 	outcomes := r.probeRuntimeMembers(ctx, eligible)
+	if r.admissionEnded(ctx) {
+		return
+	}
+	var current map[byte]KnownBusMember
+	if slices.ContainsFunc(outcomes, func(outcome runtimeMemberProbeOutcome) bool {
+		return outcome.result == registry.DirectedScanResponded
+	}) {
+		current = make(map[byte]KnownBusMember)
+		for _, member := range r.hook.State() {
+			current[member.Addr] = member
+		}
+		if ctx.Err() == nil && !r.admissionEnded(ctx) && r.refreshRouter != nil {
+			r.refreshRouter(ctx)
+		}
+	}
 	for idx, outcome := range outcomes {
 		if r.admissionEnded(ctx) {
 			return
 		}
 		member := eligible[idx]
-		if outcome.responded {
+		switch outcome.result {
+		case registry.DirectedScanResponded:
+			if latest, ok := current[member.Addr]; ok {
+				member = latest
+			}
 			member.LastSource = runtimeSourceDirectedScan
 			member.Confidence = runtimeConfidenceVerified
 			r.hook.UpsertKnownBusMember(member)
-		} else if slot, observed := r.registry.LookupSlotSnapshot(member.Addr); !observed || !slot.LastObservedAt.After(outcome.completedAt) {
-			r.hook.EvictKnownBusMember(member.Addr)
-			r.blocklist.markEvicted(member.Addr, outcome.completedAt)
+		case registry.DirectedScanNoReply:
+			if slot, observed := r.registry.LookupSlotSnapshot(member.Addr); !observed || !slot.LastObservedAt.After(outcome.completedAt) {
+				r.hook.EvictKnownBusMember(member.Addr)
+				r.blocklist.markEvicted(member.Addr, outcome.completedAt)
+			}
 		}
 		r.rotation.markProbed(member.Addr)
 	}
@@ -320,7 +370,7 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 }
 
 type runtimeMemberProbeOutcome struct {
-	responded   bool
+	result      registry.DirectedScanOutcome
 	completedAt time.Time
 }
 
@@ -331,34 +381,24 @@ func (r runtimeRevalidation) probeRuntimeMembers(ctx context.Context, members []
 		if ctx.Err() != nil || r.admissionEnded(ctx) {
 			break
 		}
-		responded, err := r.probeRuntimeMember(ctx, member.Addr)
+		result, err := registry.ScanDirectedTarget(ctx, r.bus, r.registry, r.source, member.Addr)
 		completedAt := time.Now().UTC()
 		if err != nil {
 			log.Printf("runtime state revalidation: directed scan failed: %v", err)
 			break
 		}
-		if !responded && ctx.Err() != nil {
+		if result != registry.DirectedScanResponded && ctx.Err() != nil {
 			break
 		}
-		outcome := "no_reply"
-		if responded {
+		outcome := "inconclusive"
+		switch result {
+		case registry.DirectedScanResponded:
 			outcome = "responder"
+		case registry.DirectedScanNoReply:
+			outcome = "no_reply"
 		}
 		runtimeRevalidationOutcomes().Add(outcome, 1)
-		outcomes = append(outcomes, runtimeMemberProbeOutcome{responded: responded, completedAt: completedAt})
+		outcomes = append(outcomes, runtimeMemberProbeOutcome{result: result, completedAt: completedAt})
 	}
 	return outcomes
-}
-
-func (r runtimeRevalidation) probeRuntimeMember(ctx context.Context, target byte) (bool, error) {
-	entries, err := registry.ScanDirected(ctx, r.bus, r.registry, r.source, []byte{target})
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if slices.Contains(entry.Addresses(), target) {
-			return true, nil
-		}
-	}
-	return false, nil
 }

@@ -11,7 +11,10 @@ import (
 
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	"github.com/Project-Helianthus/helianthus-ebusreg/providers/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -152,10 +155,11 @@ func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) 
 	wantResponder, wantUnseen := hook.members[1], hook.members[2]
 	devices := registry.NewDeviceRegistry(nil)
 	for _, addr := range []byte{source, responder, ghost} {
-		devices.Register(registry.DeviceInfo{Address: addr})
+		devices.RegisterPassiveObserved(registry.DeviceInfo{Address: addr}, registry.SlotRoleUnknown, seenAt.Add(time.Second))
 	}
 	var sent []byte
 	ghostReplies := false
+	runtimeSeenAt := seenAt.Add(time.Minute)
 	bus := scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 		if frame.Source != source || frame.Primary != 0x07 || frame.Secondary != 0x04 || len(frame.Data) != 0 {
 			t.Errorf("unexpected directed request %+v", frame)
@@ -163,6 +167,11 @@ func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) 
 		sent = append(sent, frame.Target)
 		if frame.Target == ghost && !ghostReplies {
 			return nil, ebuserrors.ErrNACK
+		}
+		if frame.Target == responder && !ghostReplies {
+			member := wantResponder
+			member.LastSeenAt = runtimeSeenAt
+			hook.store(member)
 		}
 		return revalidationReply(frame), nil
 	})
@@ -175,7 +184,7 @@ func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) 
 	}
 	refreshed := make(map[byte]time.Time)
 	for _, call := range hook.calls[:2] {
-		if call.verb != "refresh" || call.source != "passive_observed" || !call.at.After(seenAt) {
+		if call.verb != "refresh" || call.source != "passive_observed" || !call.at.Equal(seenAt.Add(time.Second)) {
 			t.Fatalf("registry presence call = %+v", call)
 		}
 		refreshed[call.addr] = call.at
@@ -183,7 +192,7 @@ func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) 
 	if refreshed[responder].IsZero() || !refreshed[responder].Equal(refreshed[ghost]) {
 		t.Fatalf("registry reconciliation refreshed %+v", refreshed)
 	}
-	wantResponder.LastSeenAt = refreshed[responder]
+	wantResponder.LastSeenAt = runtimeSeenAt
 	for _, want := range []*KnownBusMember{&wantResponder, &wantUnseen} {
 		want.LastSource, want.Confidence = "directed_07_04", "verified"
 	}
@@ -250,7 +259,7 @@ func TestRuntimeRevalidationPreservesObservationsAfterFailedProbe(t *testing.T) 
 		t.Errorf("ghost eviction = %v, %t; want a cutoff before the later probe at %v", evictedAt, evicted, observedAt)
 	}
 	hook.calls = nil
-	cycle.reconcilePresence(ctx)
+	cycle.reconcilePresence(ctx, hook.State())
 	if !slices.ContainsFunc(hook.calls, func(call runtimeHookCall) bool {
 		return call.addr == observed && call.verb == "refresh" && call.source == runtimeSourcePassiveObserved
 	}) {
@@ -258,9 +267,173 @@ func TestRuntimeRevalidationPreservesObservationsAfterFailedProbe(t *testing.T) 
 	}
 }
 
+func TestRuntimeRevalidationKeepsInconclusiveMembersAndEvictsNoReply(t *testing.T) {
+	const source, initiator, collision, absent, malformed = 0x31, 0x10, 0x08, 0x15, 0x26
+	old := time.Unix(100, 0).UTC()
+	newer := old.Add(time.Minute)
+	devices := registry.NewDeviceRegistry(nil)
+	devices.RegisterPassiveObserved(registry.DeviceInfo{Address: initiator}, registry.SlotRoleMaster, old)
+	devices.RegisterPassiveObserved(registry.DeviceInfo{Address: collision}, registry.SlotRoleSlave, old)
+	hook := &revalidationHookFixture{members: []KnownBusMember{
+		{Addr: collision, LastSeenAt: newer, LastSource: "nm_event"},
+		{Addr: absent}, {Addr: malformed},
+	}}
+	calls := make(map[byte]int)
+	bus := scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		calls[frame.Target]++
+		switch frame.Target {
+		case collision:
+			return nil, ebuserrors.ErrBusCollision
+		case absent:
+			return nil, ebuserrors.ErrTimeout
+		case malformed:
+			reply := revalidationReply(frame)
+			reply.Data = nil
+			return reply, nil
+		default:
+			t.Errorf("unexpected probe to %02x", frame.Target)
+			return nil, ebuserrors.ErrNoSuchDevice
+		}
+	})
+	cycle := runtimeRevalidation{hook: hook, registry: devices, bus: bus, source: source,
+		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist()}
+	cycle.revalidateRuntimeStateMembers(context.Background())
+	if !reflect.DeepEqual(calls, map[byte]int{collision: 4, absent: 4, malformed: 4}) {
+		t.Errorf("directed sends = %v", calls)
+	}
+	want := []runtimeHookCall{
+		{verb: "refresh", addr: initiator, at: old, source: runtimeSourcePassiveObserved},
+		{verb: "evict", addr: absent},
+	}
+	if !reflect.DeepEqual(hook.calls, want) || len(hook.members) != 3 || len(cycle.blocklist) != 1 {
+		t.Fatalf("runtime changes = %+v, members = %+v, eviction cutoffs = %v", hook.calls, hook.members, cycle.blocklist)
+	}
+	for _, addr := range []byte{initiator, collision, absent, malformed} {
+		if !cycle.rotation.shouldSkip(addr) {
+			t.Errorf("address %02x did not advance through the rotation", addr)
+		}
+	}
+}
+
+func TestRuntimeRevalidationRoutesFirstResponderPlane(t *testing.T) {
+	const source, target = 0x31, 0x08
+	devices := registry.NewDeviceRegistry([]registry.PlaneProvider{vaillant.System()})
+	eventRouter := router.NewBusEventRouter(nil)
+	refreshes := 0
+	acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{
+		Registry: devices,
+		RefreshRouterPlanes: func() int {
+			refreshes++
+			return refreshRouterPlanes(devices, eventRouter)
+		},
+	})
+	acquired.Admit(source, 0x36)
+	ctx, cancel := acquired.AdmissionContext(context.Background())
+	defer cancel()
+	hook := &revalidationHookFixture{members: []KnownBusMember{{Addr: target}}}
+	cycle := runtimeRevalidation{hook: hook, registry: devices, source: source,
+		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist(),
+		refreshRouter: acquired.RefreshAdmittedRouterPlanes,
+		bus: scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			if frame.Primary == 0xB5 && frame.Secondary == 0x09 {
+				return nil, ebuserrors.ErrNACK
+			}
+			reply := revalidationReply(frame)
+			reply.Data[0] = 0xB5
+			return reply, nil
+		}),
+	}
+	assertRevalidationSystemBroadcast(t, eventRouter, false)
+	cycle.revalidateRuntimeStateMembers(ctx)
+	if refreshes != 1 {
+		t.Fatalf("router refreshed %d times", refreshes)
+	}
+	assertRevalidationSystemBroadcast(t, eventRouter, true)
+}
+
+func TestAddressTableEnrichmentRoutesFirstSystemPlane(t *testing.T) {
+	const source, target = 0x31, 0x08
+	devices := registry.NewDeviceRegistry([]registry.PlaneProvider{vaillant.System()})
+	wire := &retainedCallsWire{reply: func(frame protocol.Frame) []byte {
+		if frame.Primary == 0x07 && frame.Secondary == 0x04 {
+			reply := revalidationReply(frame)
+			reply.Data[0] = 0xB5
+			return reply.Data
+		}
+		return []byte{}
+	}}
+	bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	bus.Run(ctx)
+	defer func() {
+		cancel()
+		waitStartupSignal(t, bus.Done(), "synthetic bus shutdown")
+	}()
+	eventRouter := router.NewBusEventRouter(bus)
+	refreshes := 0
+	acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{
+		Bus: bus, Registry: devices, RefreshRouterPlanes: func() int {
+			refreshes++
+			return refreshRouterPlanes(devices, eventRouter)
+		},
+	})
+	acquired.Admit(source, 0x36)
+	admission, _ := acquired.AdmissionContext(nil)
+	inserter := newAddressTableInserter(NewAddressTable(devices), source, 0x36)
+	var observations []addressTableNotice
+	inserter.runtimeStateObserver = func(addr byte, at time.Time, via string) {
+		observations = append(observations, addressTableNotice{addr, at, via})
+	}
+	first, second := atrBaseTime(), atrBaseTime().Add(time.Second)
+	inserter.OnPassiveClassifiedEvent(atrPassiveTransactionEvent(first, 0x10, target, protocol.SymbolAck))
+	if _, ok := devices.LookupEntrySnapshot(target); !ok {
+		t.Fatal("passive insertion did not register the target before enrichment")
+	}
+	assertRevalidationSystemBroadcast(t, eventRouter, false)
+	inserter.enrichmentIdentityProbeFn = func(addr byte) { acquired.EnqueueAdmittedAddressIdentityProbe(admission, addr) }
+	inserter.OnPassiveClassifiedEvent(atrPassiveTransactionEvent(second, 0x10, target, protocol.SymbolAck))
+	if err := acquired.RunRefreshStep(ctx, "drain_tasks"); err != nil {
+		t.Fatal(err)
+	}
+	wantFrames := []string{"31>08 0704:", "31>08 b509:24"}
+	if refreshes != 1 || !slices.Equal(wire.frames, wantFrames) {
+		t.Fatalf("enrichment: refreshes=%d, sends=%v, want=%v", refreshes, wire.frames, wantFrames)
+	}
+	wantObservations := []addressTableNotice{
+		{0x10, first, runtimeSourcePassiveObserved}, {target, first, runtimeSourcePassiveObserved},
+		{0x10, second, runtimeSourcePassiveObserved}, {target, second, runtimeSourcePassiveObserved},
+	}
+	if !slices.Equal(observations, wantObservations) {
+		t.Fatalf("observations = %+v, want %+v", observations, wantObservations)
+	}
+	assertRevalidationSystemBroadcast(t, eventRouter, true)
+}
+
+func assertRevalidationSystemBroadcast(t *testing.T, eventRouter *router.BusEventRouter, want bool) {
+	t.Helper()
+	frame := protocol.Frame{
+		Source: 0x03, Target: protocol.AddressBroadcast, Primary: 0xB5, Secondary: 0x16,
+		Data: []byte{0x10, 0x03, 0xFF, 0xFF, 0x04, 0x04, 0x00, 0x32},
+	}
+	if errs := eventRouter.HandleBroadcast(frame); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	select {
+	case event := <-eventRouter.Events():
+		if !want || event.Plane != "system" || !reflect.DeepEqual(event.Frame, frame) || event.Values["period"].Value != "year" {
+			t.Fatalf("unexpected routed event %+v", event)
+		}
+	default:
+		if want {
+			t.Fatal("router did not deliver the synthetic broadcast to the system plane")
+		}
+	}
+}
+
 func TestRuntimeRevalidationRotatesEveryRecordedMember(t *testing.T) {
 	const source = 0x31
 	hook := &revalidationHookFixture{}
+	newerThanScans := time.Now().Add(time.Hour)
 	addrs := make([]byte, 0, 64)
 	for i := byte(0); i < 16; i++ {
 		for _, low := range []byte{2, 4, 5, 6} {
@@ -268,7 +441,7 @@ func TestRuntimeRevalidationRotatesEveryRecordedMember(t *testing.T) {
 		}
 	}
 	for i := len(addrs) - 1; i >= 0; i-- {
-		hook.members = append(hook.members, KnownBusMember{Addr: addrs[i], LastSeenAt: time.Unix(int64(64-i), 0)})
+		hook.members = append(hook.members, KnownBusMember{Addr: addrs[i], LastSeenAt: newerThanScans.Add(time.Duration(64-i) * time.Second)})
 	}
 	var sent []byte
 	bus := scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {

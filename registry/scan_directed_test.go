@@ -3,8 +3,11 @@ package registry
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
+	"time"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 )
 
@@ -24,6 +27,107 @@ func TestScanDirectedRejectsNilTargets(t *testing.T) {
 	}
 	if len(bus.calls) != 0 {
 		t.Fatalf("expected zero bus traffic on nil targets; got %d frames (this would defeat the directed-scan contract)", len(bus.calls))
+	}
+}
+
+type directedOutcomeBus func(context.Context, protocol.Frame) (*protocol.Frame, error)
+
+func (b directedOutcomeBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	return b(ctx, frame)
+}
+
+func TestScanDirectedTargetKeepsSharedProbeBehavior(t *testing.T) {
+	const source, responder = 0x31, 0x08
+	for _, tc := range []struct {
+		name   string
+		target byte
+		errors []error
+		reply  []byte
+		want   DirectedScanOutcome
+		sends  int
+	}{
+		{name: "initiator", target: 0x10, want: DirectedScanInconclusive},
+		{name: "collision", target: responder, errors: []error{ebuserrors.ErrBusCollision}, want: DirectedScanInconclusive, sends: 4},
+		{name: "no device", target: responder, errors: []error{ebuserrors.ErrNoSuchDevice}, want: DirectedScanNoReply, sends: 1},
+		{name: "timeout", target: responder, errors: []error{ebuserrors.ErrTimeout}, want: DirectedScanNoReply, sends: 4},
+		{name: "request deadline", target: responder, errors: []error{context.DeadlineExceeded}, want: DirectedScanInconclusive, sends: 4},
+		{name: "bad payload", target: responder, reply: []byte{1}, want: DirectedScanInconclusive, sends: 4},
+		{name: "damaged reply then timeout", target: responder,
+			errors: []error{ebuserrors.ErrCRCMismatch, ebuserrors.ErrTimeout}, want: DirectedScanInconclusive, sends: 4},
+		{name: "different responder face", target: 0x15, errors: []error{ebuserrors.ErrBusCollision, nil},
+			reply: []byte{1, 'S', 'Y', 'N', 'T', 'H', 1, 0, 1, 0}, want: DirectedScanResponded, sends: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			run := func(single bool) ([]protocol.Frame, *DeviceRegistry) {
+				t.Helper()
+				var sent []protocol.Frame
+				bus := directedOutcomeBus(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+					sent = append(sent, frame)
+					i := len(sent) - 1
+					if len(tc.errors) > 0 {
+						if err := tc.errors[min(i, len(tc.errors)-1)]; err != nil {
+							return nil, err
+						}
+					}
+					return &protocol.Frame{Source: responder, Target: frame.Source, Primary: frame.Primary,
+						Secondary: frame.Secondary, Data: tc.reply}, nil
+				})
+				devices := NewDeviceRegistry(nil)
+				if single {
+					got, err := ScanDirectedTarget(context.Background(), bus, devices, source, tc.target)
+					if got != tc.want || err != nil {
+						t.Fatalf("single target result = %v, %v, want %v", got, err, tc.want)
+					}
+				} else {
+					entries, err := ScanDirected(context.Background(), bus, devices, source, []byte{tc.target})
+					if err != nil || (len(entries) == 1) != (tc.want == DirectedScanResponded) {
+						t.Fatalf("shared scan returned %d entries, %v", len(entries), err)
+					}
+				}
+				return sent, devices
+			}
+			singleFrames, singleRegistry := run(true)
+			sharedFrames, sharedRegistry := run(false)
+			if len(singleFrames) != tc.sends || !reflect.DeepEqual(singleFrames, sharedFrames) {
+				t.Fatalf("single target sends = %v, shared scan sends = %v, expected %d sends", singleFrames, sharedFrames, tc.sends)
+			}
+			for _, frame := range singleFrames {
+				if frame.Source != source || frame.Target != tc.target || frame.Primary != 0x07 ||
+					frame.Secondary != 0x04 || len(frame.Data) != 0 {
+					t.Fatalf("unexpected identification frame %+v", frame)
+				}
+			}
+			for _, devices := range []*DeviceRegistry{singleRegistry, sharedRegistry} {
+				snap, ok := devices.LookupEntrySnapshot(tc.target)
+				if tc.want == DirectedScanResponded {
+					if !ok || !reflect.DeepEqual(snap.Addresses, []byte{responder, tc.target}) || snap.DeviceID != "SYNTH" {
+						t.Fatalf("directed response alias snapshot = %+v, exists = %t", snap, ok)
+					}
+				} else if ok {
+					t.Fatalf("inconclusive or absent response registered %+v", snap)
+				}
+			}
+		})
+	}
+}
+
+func TestScanDirectedTargetDoesNotTreatHostDeadlineAsAbsence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	wantDeadline, _ := ctx.Deadline()
+	sends := 0
+	bus := directedOutcomeBus(func(probeCtx context.Context, _ protocol.Frame) (*protocol.Frame, error) {
+		sends++
+		if deadline, ok := probeCtx.Deadline(); !ok || !deadline.Equal(wantDeadline) {
+			t.Fatalf("probe deadline = %v, want host deadline %v", deadline, wantDeadline)
+		}
+		<-probeCtx.Done()
+		return nil, probeCtx.Err()
+	})
+	outcome, err := ScanDirectedTarget(ctx, bus, NewDeviceRegistry(nil), 0x31, 0x08)
+	if outcome != DirectedScanInconclusive || !errors.Is(err, context.DeadlineExceeded) || sends != 1 {
+		t.Fatalf("deadline: outcome=%v, error=%v, sends=%d", outcome, err, sends)
 	}
 }
 

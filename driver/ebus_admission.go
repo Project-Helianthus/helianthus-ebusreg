@@ -48,6 +48,9 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	built.acquired.Admit(source, companion)
 	built.admissionState = "active"
 	built.startAddressTableLocked(source, companion)
+	if built.revalidationDone != nil || built.busAdmission.state == "active" {
+		built.startRuntimeRevalidationLocked(source, companion, runtimeHostAdmission)
+	}
 	return nil
 }
 

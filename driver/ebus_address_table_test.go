@@ -719,6 +719,44 @@ func TestAddressTableObserverReportsDirectAndInferredAddressesOnce(t *testing.T)
 	}
 }
 
+func TestAddressTableRefreshesExistingPassiveSlotEvidence(t *testing.T) {
+	const source, target = 0x10, 0x99
+	base := atrBaseTime()
+	table, inserter := newATRInsertionHarness(t, defaultAddressTableConfig)
+	devices := table.reg
+	devices.RegisterStaticSeed(registry.DeviceInfo{Address: target}, registry.SlotRoleSlave, base)
+	var notices []addressTableNotice
+	inserter.runtimeStateObserver = func(addr byte, at time.Time, source string) {
+		notices = append(notices, addressTableNotice{addr, at, source})
+	}
+	assertSlot := func(addr byte, first, last time.Time, origin registry.DiscoverySource, verification registry.VerificationState) {
+		t.Helper()
+		slot, ok := devices.LookupSlotSnapshot(addr)
+		if !ok || !slot.FirstObservedAt.Equal(first) || !slot.LastObservedAt.Equal(last) ||
+			slot.DiscoverySource != origin || slot.VerificationState != verification {
+			t.Fatalf("slot %02x = %+v after observation", addr, slot)
+		}
+	}
+	first, latest, late := base.Add(time.Second), base.Add(3*time.Second), base.Add(2*time.Second)
+	inserter.OnPassiveClassifiedEvent(atrPassiveTransactionEvent(first, source, target, protocol.SymbolAck))
+	assertSlot(target, base, first, registry.DiscoverySourceStaticSeed, registry.VerificationStateCorroborated)
+	inserter.OnPassiveClassifiedEvent(atrPassiveTransactionEvent(latest, source, target, protocol.SymbolAck))
+	assertSlot(source, first, latest, registry.DiscoverySourcePassiveObserved, registry.VerificationStateCorroborated)
+	assertSlot(target, base, latest, registry.DiscoverySourceStaticSeed, registry.VerificationStateCorroborated)
+	devices.Register(registry.DeviceInfo{Address: target, Manufacturer: "Synthetic", DeviceID: "DEVICE", SerialNumber: "SYNTHETIC"})
+	confirmed, _ := devices.LookupSlotSnapshot(target)
+	inserter.OnPassiveClassifiedEvent(atrPassiveTransactionEvent(late, source, target, protocol.SymbolAck))
+	assertSlot(source, first, latest, registry.DiscoverySourcePassiveObserved, registry.VerificationStateCorroborated)
+	assertSlot(target, base, confirmed.LastObservedAt, registry.DiscoverySourceStaticSeed, registry.VerificationStateIdentityConfirmed)
+	var want []addressTableNotice
+	for _, at := range []time.Time{first, latest, late} {
+		want = append(want, addressTableNotice{source, at, runtimeSourcePassiveObserved}, addressTableNotice{target, at, runtimeSourcePassiveObserved})
+	}
+	if !slices.Equal(notices, want) {
+		t.Fatalf("runtime observations = %+v, want %+v", notices, want)
+	}
+}
+
 func TestAddressTableFollowsStartupAdmissionOnThePassiveLane(t *testing.T) {
 	stream := newPassiveFixtureStream()
 	t.Cleanup(func() { _ = stream.Close() })

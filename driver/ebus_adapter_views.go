@@ -1,0 +1,217 @@
+package driver
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux/v8classifier"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+// AdapterDiagnostics reads live diagnostics and retained totals for a planned instance key.
+type AdapterDiagnostics struct {
+	factory *Factory
+	key     semdriver.InstanceKey
+	carry   *adaptermux.Carry
+}
+
+// AdapterTxnSnapshot holds transaction counters and inactive reason counts.
+type AdapterTxnSnapshot struct {
+	SynSuppressedPreEcho               uint64
+	SynSeenDuringGrantWindow           uint64
+	SynSeenWhileInterWriteEmpty        uint64
+	SynSeenAfterTransportWindowExpired uint64
+	SynSuppressedBetweenWrites         uint64
+	InactiveReasonCounts               map[string]uint64
+	StaleActiveBytesDiscarded          uint64
+	InterWriteDrainTotal               uint64
+	ForeignInitiatorReleases           uint64
+	EscapePairLeadFailures             uint64
+	EscapePairSuffixFailures           uint64
+}
+
+// V8AdminEvent describes a classifier event using string labels for its kind and FSM state.
+type V8AdminEvent struct {
+	At         time.Time
+	Kind       string
+	FSMState   string
+	Byte       byte
+	WasEscaped bool
+}
+
+// ProxyReady reports whether the running instance's proxy listener is ready.
+func (f *Factory) ProxyReady(key string) (bool, error) {
+	diagnostics, err := f.AdapterDiagnostics(key)
+	if err != nil {
+		return false, err
+	}
+	var ready bool
+	diagnostics.withMux(func(mux *adaptermux.Mux) { ready = mux.ProxyReady() })
+	return ready, nil
+}
+
+// AdapterDiagnostics returns a view that follows the current generation of a planned key.
+func (f *Factory) AdapterDiagnostics(key string) (AdapterDiagnostics, error) {
+	if f != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		instanceKey := semdriver.InstanceKey(key)
+		if carry := f.adapterCarries[instanceKey]; carry != nil {
+			return AdapterDiagnostics{factory: f, key: instanceKey, carry: carry}, nil
+		}
+	}
+	return AdapterDiagnostics{}, fmt.Errorf("instance %q was not planned by this factory", key)
+}
+
+// Lent reports whether the running instance uses a caller-supplied substrate.
+func (f *Factory) Lent(key string) (bool, error) {
+	diagnostics, err := f.AdapterDiagnostics(key)
+	if err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	built := f.runningAdapterViewInstance(diagnostics.key)
+	return built != nil && built.substrate.Lent, nil
+}
+
+func (f *Factory) runningAdapterViewInstance(key semdriver.InstanceKey) *instance {
+	built := f.instances[key]
+	if built == nil || built.run == nil {
+		return nil
+	}
+	select {
+	case <-built.run.stopping:
+		return nil
+	default:
+	}
+	select {
+	case <-built.run.ready:
+		return built
+	default:
+		return nil
+	}
+}
+
+func (d AdapterDiagnostics) withMux(read func(*adaptermux.Mux)) {
+	if d.factory == nil {
+		read(nil)
+		return
+	}
+	d.factory.mu.Lock()
+	defer d.factory.mu.Unlock()
+	var mux *adaptermux.Mux
+	if built := d.factory.runningAdapterViewInstance(d.key); built != nil {
+		mux = built.adapterMux
+	}
+	read(mux)
+}
+
+// ActiveArbitrationHoldReason returns the hold reason from the retained step memory.
+func (d AdapterDiagnostics) ActiveArbitrationHoldReason() string {
+	return d.carry.StepMemory().ActiveArbitrationHoldReason()
+}
+
+// LastTxnClass returns the running adapter's last transaction class, or an empty string without a running adapter.
+func (d AdapterDiagnostics) LastTxnClass() (class string) {
+	d.withMux(func(mux *adaptermux.Mux) {
+		if mux != nil {
+			class = mux.LastTxnClass()
+		}
+	})
+	return class
+}
+
+// ActiveTxnSnapshotForScan returns the running adapter's transaction ID, write and read prefixes, and class.
+func (d AdapterDiagnostics) ActiveTxnSnapshotForScan() (id uint64, writePrefix, readPrefix []byte, class string) {
+	d.withMux(func(mux *adaptermux.Mux) {
+		if mux != nil {
+			id, writePrefix, readPrefix, class = mux.ActiveTxnSnapshotForScan()
+		}
+	})
+	return id, writePrefix, readPrefix, class
+}
+
+func adapterTxnSnapshot(mux *adaptermux.Mux) adaptermux.ActiveTxnSnapshot {
+	if mux == nil {
+		return adaptermux.ActiveTxnSnapshot{}
+	}
+	return mux.ActiveTxnSnapshot()
+}
+
+// CumulativeActiveTxnSnapshot returns live transaction diagnostics with retained totals for cumulative counters.
+func (d AdapterDiagnostics) CumulativeActiveTxnSnapshot() AdapterTxnSnapshot {
+	var snapshot adaptermux.ActiveTxnSnapshot
+	d.withMux(func(mux *adaptermux.Mux) {
+		snapshot, _ = d.carry.DiagSnapshot(adapterTxnSnapshot(mux))
+	})
+	reasons := make(map[string]uint64, len(snapshot.InactiveReasonCounts))
+	for reason, count := range snapshot.InactiveReasonCounts {
+		reasons[string(reason)] = count
+	}
+	return AdapterTxnSnapshot{
+		SynSuppressedPreEcho:               snapshot.SynSuppressedPreEcho,
+		SynSeenDuringGrantWindow:           snapshot.SynSeenDuringGrantWindow,
+		SynSeenWhileInterWriteEmpty:        snapshot.SynSeenWhileInterWriteEmpty,
+		SynSeenAfterTransportWindowExpired: snapshot.SynSeenAfterTransportWindowExpired,
+		SynSuppressedBetweenWrites:         snapshot.SynSuppressedBetweenWrites,
+		InactiveReasonCounts:               reasons,
+		StaleActiveBytesDiscarded:          snapshot.StaleActiveBytesDiscarded,
+		InterWriteDrainTotal:               snapshot.InterWriteDrainTotal,
+		ForeignInitiatorReleases:           snapshot.ForeignInitiatorReleases,
+		EscapePairLeadFailures:             snapshot.EscapePairLeadFailures,
+		EscapePairSuffixFailures:           snapshot.EscapePairSuffixFailures,
+	}
+}
+
+// LiveEscapePairFailures returns the current lead and suffix failure counts and the carry's generation number.
+func (d AdapterDiagnostics) LiveEscapePairFailures() (lead, suffix, generation uint64) {
+	d.withMux(func(mux *adaptermux.Mux) {
+		snapshot := adapterTxnSnapshot(mux)
+		lead, suffix, generation = snapshot.EscapePairLeadFailures, snapshot.EscapePairSuffixFailures, d.carry.Generation()
+	})
+	return lead, suffix, generation
+}
+
+// V8AdminEvents returns events and their dropped count together, peeking when peek is true and draining otherwise.
+func (d AdapterDiagnostics) V8AdminEvents(peek bool) ([]V8AdminEvent, uint64) {
+	var events []v8classifier.ClassifierAdminEvent
+	var dropped uint64
+	d.withMux(func(mux *adaptermux.Mux) {
+		if mux != nil {
+			classifier := mux.V8Classifier()
+			if peek {
+				events, dropped = classifier.PeekAdminEvents()
+			} else {
+				events, dropped = classifier.DrainAdminEvents()
+			}
+		}
+	})
+	if len(events) == 0 {
+		return nil, dropped
+	}
+	result := make([]V8AdminEvent, len(events))
+	for index, event := range events {
+		result[index] = V8AdminEvent{
+			At:         event.At,
+			Kind:       event.Kind.String(),
+			FSMState:   event.FSMState.String(),
+			Byte:       event.Byte,
+			WasEscaped: event.WasEscaped,
+		}
+	}
+	return result, dropped
+}
+
+// V8ShadowWouldHaveDroppedTotal returns the cumulative shadow drop total across generations.
+func (d AdapterDiagnostics) V8ShadowWouldHaveDroppedTotal() (total uint64) {
+	d.withMux(func(mux *adaptermux.Mux) {
+		var classifier *v8classifier.Classifier
+		if mux != nil {
+			classifier = mux.V8Classifier()
+		}
+		total = d.carry.V8ShadowTotal(classifier)
+	})
+	return total
+}

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -21,6 +22,8 @@ type instance struct {
 	factory       *Factory
 	attempts      *attemptObserverRegistration
 	run           *instanceRun
+	adapterCarry  *adaptermux.Carry
+	adapterMux    *adaptermux.Mux
 
 	mu               sync.Mutex
 	started          bool
@@ -87,7 +90,12 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	planned := i.factory.planned[i.key]
 	i.factory.mu.Unlock()
 	failure := &terminalFailure{done: make(chan struct{})}
-	substrate, err := open(failure.openContext(ctx, i.factory.ownedTransport), cfg)
+	adapter := &adapterOpen{carry: i.adapterCarry}
+	openCtx := failure.openContext(ctx, i.factory.ownedTransport)
+	if i.factory.ownedTransport {
+		openCtx = context.WithValue(openCtx, adapterOpenKey{}, adapter)
+	}
+	substrate, err := open(openCtx, cfg)
 	if err != nil {
 		if i.factory.ownedTransport {
 			return &StartFailure{err: err}
@@ -197,6 +205,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
+	i.adapterMux = adapter.mux
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks

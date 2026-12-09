@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Expose proxy listener readiness, adapter diagnostics and substrate ownership
+  by eBUS instance key. Preserve cumulative adapter totals across rebuilds and
+  stops. Closes #667.
+
 - Return null observation age and timestamp for unobserved energy points and
   empty monthly and yearly value lists in the declared energy query view.
   Closes #713.

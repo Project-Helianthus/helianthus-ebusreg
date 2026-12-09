@@ -48,6 +48,21 @@
   ],
   "baseline": [
     {
+      "path": "driver/ebus_adapter_views.go",
+      "symbol": "V8AdminEvent",
+      "category": "identifier"
+    },
+    {
+      "path": "driver/ebus_adapter_views.go",
+      "symbol": "V8AdminEvents",
+      "category": "identifier"
+    },
+    {
+      "path": "driver/ebus_adapter_views.go",
+      "symbol": "V8ShadowWouldHaveDroppedTotal",
+      "category": "identifier"
+    },
+    {
       "path": "catalog/ebusstandard/catalog.go",
       "symbol": "CanonicalPlanSHA256",
       "category": "identifier"

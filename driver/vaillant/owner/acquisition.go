@@ -264,6 +264,7 @@ func (a *Acquisition) Begin(ctx context.Context) {
 	}
 }
 
+// WaitPolling waits for the polling schedule started by Begin to finish.
 func (a *Acquisition) WaitPolling() {
 	if a.pollingDone != nil {
 		<-a.pollingDone

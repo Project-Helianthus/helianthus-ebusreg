@@ -41,6 +41,7 @@ type instance struct {
 	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
+	lentStartupScan  <-chan struct{}
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
 	stopDone         chan struct{}
@@ -174,7 +175,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		}
 	}
 	if !i.stepped.enabled {
-		acquired.SetStartupScanBarrier(i.scanSignals.SemanticBootstrapReady)
+		acquired.SetStartupScanBarrier(i.startupScanBarrier(runCtx, substrate.Lent))
 		acquired.Begin(runCtx)
 	}
 	i.started = true

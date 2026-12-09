@@ -10,6 +10,7 @@ import (
 
 type passiveLane struct {
 	cancel        context.CancelFunc
+	cancelShadow  context.CancelFunc
 	detach        func()
 	reconstructor *engine.PassiveTransactionReconstructor
 	deduplicator  *engine.ActivePassiveDeduplicator
@@ -50,19 +51,28 @@ func startPassiveLane(ctx context.Context, options owner.Config, substrate owner
 		_ = lane.close(acquired)
 		return nil, errors.New("passive lane requires an active bus observer detach function")
 	}
-	lane.reconstructor, err = engine.StartPassiveTransactionReconstructor(laneCtx, cfg)
+	lane.reconstructor, err = engine.StartPassiveTransactionReconstructorWithTransport(laneCtx, cfg, passiveFailureWrapper(laneCtx, substrate.Lent))
 	if err == nil {
 		lane.reconstructor.SetLocalAddressSnapshotter(deduplicator)
 		err = deduplicator.AttachReconstructor(laneCtx, lane.reconstructor)
 	}
 	if err == nil {
-		err = acquired.AttachPassiveShadowProducer(laneCtx, deduplicator)
+		shadowCtx, cancelShadow := context.WithCancel(context.WithoutCancel(laneCtx))
+		lane.cancelShadow = cancelShadow
+		err = acquired.AttachPassiveShadowProducer(shadowCtx, deduplicator)
 	}
 	if err != nil {
 		_ = lane.close(acquired)
 		return nil, err
 	}
 	return lane, nil
+}
+
+func startReportingSourceLane(ctx context.Context, cfg owner.Config, substrate owner.Substrate) (*passiveLane, error) {
+	if wrap := passiveFailureWrapper(ctx, substrate.Lent); wrap != nil {
+		substrate.PassiveTransport = wrap(substrate.PassiveTransport)
+	}
+	return startStartupSourceLane(ctx, cfg, substrate)
 }
 
 func (lane *passiveLane) close(acquired *owner.Acquisition) error {
@@ -73,8 +83,11 @@ func (lane *passiveLane) close(acquired *owner.Acquisition) error {
 		lane.detach()
 	}
 	lane.cancel()
+	deduplicationErr := lane.deduplicator.Close()
+	if lane.cancelShadow != nil {
+		lane.cancelShadow()
+	}
 	acquired.WaitPassiveShadowProducer()
 	reconstructionErr := lane.reconstructor.Close()
-	deduplicationErr := lane.deduplicator.Close()
 	return errors.Join(reconstructionErr, deduplicationErr)
 }

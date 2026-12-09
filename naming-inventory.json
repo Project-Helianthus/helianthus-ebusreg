@@ -458,6 +458,8 @@
     "driver/ebus_instance.go",
     "driver/ebus_start_failure.go",
     "driver/ebus_start_failure_test.go",
+    "driver/ebus_terminal_failure.go",
+    "driver/ebus_terminal_failure_test.go",
     "driver/vaillant/output/descriptors.go",
     "driver/vaillant/output/view_registration.go",
     "driver/vaillant/owner/acquisition_admission.go",
@@ -222381,6 +222383,48 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_terminal_failure.go",
+      "identity": {
+        "lexical_location": 94,
+        "declaration": "TerminalFailure"
+      },
+      "current_name": "TerminalFailure",
+      "target": "TerminalFailure",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_terminal_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_terminal_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_terminal_failure.go",
+      "identity": {
+        "lexical_location": 102,
+        "declaration": "TerminalFailureDetail"
+      },
+      "current_name": "TerminalFailureDetail",
+      "target": "TerminalFailureDetail",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_terminal_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_terminal_failure_test.go"
       ]
     }
   ],

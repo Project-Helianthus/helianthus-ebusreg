@@ -50,7 +50,7 @@ func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, subst
 	}
 	routingCtx, cancel := context.WithCancel(ctx)
 	if lane == nil {
-		reconstructor, err := engine.StartPassiveTransactionReconstructor(routingCtx, cfg)
+		reconstructor, err := engine.StartPassiveTransactionReconstructorWithTransport(routingCtx, cfg, passiveFailureWrapper(routingCtx, substrate.Lent))
 		if err != nil {
 			cancel()
 			return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
@@ -28,6 +29,7 @@ type instance struct {
 	runCtx           context.Context
 	acquired         *owner.Acquisition
 	substrate        owner.Substrate
+	failure          atomic.Pointer[terminalFailure]
 	passive          *passiveLane
 	closeLentPassive func() error
 	sourceHooks      startupSourceHooks
@@ -78,7 +80,8 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.factory.mu.Lock()
 	planned := i.factory.planned[i.key]
 	i.factory.mu.Unlock()
-	substrate, err := open(ctx, cfg)
+	failure := &terminalFailure{done: make(chan struct{})}
+	substrate, err := open(failure.openContext(ctx, i.factory.ownedTransport), cfg)
 	if err != nil {
 		if i.factory.ownedTransport {
 			return &StartFailure{err: err}
@@ -86,6 +89,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		return err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	runCtx = context.WithValue(runCtx, terminalFailureKey{}, failure)
 	runCtx = owner.ContextWithInstallationSession(runCtx, session)
 	i.mu.Lock()
 	var afterStart func()
@@ -121,7 +125,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		passive, err = startOwnedBroadcastRouting(runCtx, cfg, substrate, passive)
 	}
 	if err == nil && passive == nil && substrate.PassiveTransport != nil && closeLentPassive == nil {
-		passive, err = startStartupSourceLane(runCtx, cfg, substrate)
+		passive, err = startReportingSourceLane(runCtx, cfg, substrate)
 	}
 	if err == nil {
 		err = bindSubstrateObservability(runCtx, store, acquired, passive)
@@ -187,6 +191,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
+	i.failure.Store(failure)
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks
@@ -235,6 +240,7 @@ func (i *instance) Stop(context.Context) semdriver.CloseReport {
 	revalidationDone := i.revalidationDone
 	addressTableDone := i.addressTableDone
 	lateDevices := i.lateDevices
+	i.failure.Load().stop()
 	withdrawErr := acquired.WithdrawAdmission()
 	acquired.StopHostSink()
 	i.cancel = nil

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts list eBUS standard services and commands, look up a command by ID,
+  and identify observed payloads through the driver catalog. Closes #669.
+
 - Publish bus summary, messages, periodicity and raw identification evidence
   under the native eBUS query root. Include retained startup and native
   source-selection status. Keep retained counts when limiting items.

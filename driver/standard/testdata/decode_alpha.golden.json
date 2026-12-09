@@ -1,0 +1,12 @@
+{
+  "catalog_version": "v1.0-locked",
+  "command_id": "ebus_standard.golden.alpha",
+  "fields": [],
+  "namespace": "ebus_standard",
+  "raw_bytes": [
+    1,
+    2
+  ],
+  "replacement_value": false,
+  "validity": "catalog_identified"
+}

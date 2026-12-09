@@ -54573,6 +54573,11 @@
       "category": "identifier"
     },
     {
+      "path": "driver/standard/testdata/commands_list_pb03.golden.json",
+      "symbol": "commands_list_pb03.golden.json",
+      "category": "filename"
+    },
+    {
       "path": "registry/identity_enrichment_alias_test.go",
       "symbol": "TestIdentityEnrichmentPreservesBothVR940fAliasPairs",
       "category": "test"

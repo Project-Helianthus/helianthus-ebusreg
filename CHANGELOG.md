@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts compute the eBUS standard responder capability from each
+  instance's transport settings. Closes #670.
+
 - Report eBUS startup unit failures to a per-instance host hook and retain the
   first failed unit as the instance condition until rebuild. Closes #668.
 

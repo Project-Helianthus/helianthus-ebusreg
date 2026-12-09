@@ -122,6 +122,12 @@ func TestEbusRowOldPath(t *testing.T) {
 	t.Logf("%s: %d recorded cases", pressureRow, count)
 }
 
+func TestStartFactoryStopsAfterWorkContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	startFactory(t, ctx, 240, sessionBus(t, frozenSession{}))
+}
+
 func loadJSON[T any](t *testing.T, path string) T {
 	t.Helper()
 	return decodeJSON[T](t, readFile(t, path))
@@ -329,7 +335,10 @@ func startFactory(t *testing.T, ctx context.Context, source byte, wire *replayWi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if closed := instance.Stop(ctx); !closed.Confirmed || closed.Err != nil {
+		// Allow the two 2-second Stop bounds plus scheduling margin.
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelStop()
+		if closed := instance.Stop(stopCtx); !closed.Confirmed || closed.Err != nil {
 			t.Errorf("stop factory: %+v", closed)
 		}
 	})

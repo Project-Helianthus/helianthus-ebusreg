@@ -174,7 +174,6 @@ func legacyQueryViewShape(local string, ref *schemaTypeRef, legacy map[string][]
 		"zone_config.circuit_type", "zone_config.operating_mode", "zone_config.preset", "zone_config.quick_veto_expiry",
 		"zone_config.zone_holiday_start_clock_time", "zone_config.zone_holiday_end_clock_time",
 		"zone_config.zone_holiday_start_date", "zone_config.zone_holiday_end_date",
-		"energy_point_meta.age_seconds", "energy_point_meta.last_observed_utc",
 		"dhw_state.dhw_special_function_mode", "dhw_config.dhw_operating_mode", "dhw_config.preset",
 		"dhw_config.dhw_holiday_start_date", "dhw_config.dhw_holiday_end_date",
 		"circuit_state.circuit_state", "circuit_config.circuit_room_temperature_influence_mode",

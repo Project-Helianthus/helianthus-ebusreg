@@ -724,7 +724,9 @@
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
     "driver/vaillant/owner/acquisition_bus.go",
-    "driver/vaillant/owner/acquisition_bus_test.go"
+    "driver/vaillant/owner/acquisition_bus_test.go",
+    "driver/ebus_stop_bounds.go",
+    "driver/ebus_stop_bounds_test.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
@@ -8400,7 +8402,8 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
-        "driver/ebus_admission_test.go"
+        "driver/ebus_admission_test.go",
+        "driver/ebus_stop_bounds_test.go"
       ]
     },
     {
@@ -222470,6 +222473,114 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_terminal_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_stop_bounds.go",
+      "identity": {
+        "lexical_location": 73,
+        "declaration": "Stop"
+      },
+      "current_name": "Stop",
+      "target": "Stop",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_stop_bounds.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_stop_bounds_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_instance.go",
+      "identity": {
+        "lexical_location": 206,
+        "declaration": "FenceWithdrawal"
+      },
+      "current_name": "FenceWithdrawal",
+      "target": "FenceWithdrawal",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_instance.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_stop_bounds_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_instance_stepped_pass.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "HoldPolling"
+      },
+      "current_name": "HoldPolling",
+      "target": "HoldPolling",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_instance_stepped_pass.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_stop_bounds_test.go",
+        "driver/replay/lifecycle_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/owner_config.go",
+      "identity": {
+        "lexical_location": 83,
+        "declaration": "FenceTransport"
+      },
+      "current_name": "FenceTransport",
+      "target": "FenceTransport",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/owner_config.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_substrate.go",
+        "driver/ebus_stop_bounds.go",
+        "driver/ebus_stop_bounds_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition.go",
+      "identity": {
+        "lexical_location": 268,
+        "declaration": "WaitPolling"
+      },
+      "current_name": "WaitPolling",
+      "target": "WaitPolling",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_stop_bounds.go"
       ]
     }
   ],

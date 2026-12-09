@@ -1,0 +1,209 @@
+package driver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+const (
+	stopDrainTimeout = 2 * time.Second
+	stopCloseTimeout = 2 * time.Second
+)
+
+type instanceRun struct {
+	ready      chan struct{}
+	stopping   chan struct{}
+	reported   chan struct{}
+	joined     chan struct{}
+	report     semdriver.CloseReport
+	cleanupErr error
+}
+
+func (i *instance) startGeneration(ctx context.Context, session semdriver.Session) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	run := &instanceRun{
+		ready: make(chan struct{}), stopping: make(chan struct{}),
+		reported: make(chan struct{}), joined: make(chan struct{}),
+	}
+	f := i.factory
+	f.mu.Lock()
+	if f.instances[i.key] != i {
+		f.mu.Unlock()
+		return errors.New("instance was replaced")
+	}
+	if i.run != nil {
+		f.mu.Unlock()
+		return errors.New("instance already started")
+	}
+	i.run = run
+	f.mu.Unlock()
+
+	err := i.start(ctx, session)
+	f.mu.Lock()
+	if err != nil {
+		select {
+		case <-run.stopping:
+		default:
+			i.run = nil
+		}
+	}
+	close(run.ready)
+	f.mu.Unlock()
+	return err
+}
+
+func (run *instanceRun) canReplace() (bool, error) {
+	select {
+	case <-run.joined:
+		return true, run.cleanupErr
+	case <-run.stopping:
+		return false, nil
+	default:
+		return false, errors.New("previous instance has not stopped")
+	}
+}
+
+func (i *instance) Stop(ctx context.Context) semdriver.CloseReport {
+	if i == nil {
+		return semdriver.CloseReport{Err: errors.New("nil instance")}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	i.factory.mu.Lock()
+	run := i.run
+	if run == nil {
+		i.factory.mu.Unlock()
+		return semdriver.CloseReport{Confirmed: true}
+	}
+	select {
+	case <-run.stopping:
+	default:
+		close(run.stopping)
+		go run.stop(i)
+	}
+	i.factory.mu.Unlock()
+	if err := waitForStop(ctx, run.reported); err != nil {
+		return semdriver.CloseReport{Err: err}
+	}
+	return run.report
+}
+
+func (run *instanceRun) stop(i *instance) {
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), stopDrainTimeout)
+	drained := make(chan struct{})
+	var drainErr error
+	go func() {
+		defer close(drained)
+		<-run.ready
+		if i.acquired != nil {
+			drainErr = i.drainOwnedWork()
+		}
+	}()
+	drainWaitErr := waitForStop(drainCtx, drained)
+	cancelDrain()
+
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), stopCloseTimeout)
+	closed := make(chan struct{})
+	var closeErr error
+	go func() {
+		defer close(closed)
+		<-run.ready
+		closeErr = closeTransport(i.substrate)
+	}()
+	closeWaitErr := waitForStop(closeCtx, closed)
+	cancelClose()
+
+	var reportErr error
+	if drainWaitErr != nil {
+		reportErr = fmt.Errorf("eBUS work did not drain: %w", drainWaitErr)
+	} else {
+		reportErr = drainErr
+	}
+	if closeWaitErr != nil {
+		reportErr = errors.Join(reportErr, fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr))
+	} else {
+		reportErr = errors.Join(reportErr, closeErr)
+	}
+	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
+	timedOut := drainWaitErr != nil || closeWaitErr != nil
+	if timedOut {
+		close(run.reported)
+	}
+
+	<-drained
+	<-closed
+	run.cleanupErr = errors.Join(drainErr, closeErr)
+	close(run.joined)
+	if !timedOut {
+		close(run.reported)
+	}
+}
+
+func waitForStop(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (i *instance) fenceTransport() {
+	i.fenceOnce.Do(func() {
+		if !i.substrate.Lent && i.substrate.FenceTransport != nil {
+			i.substrate.FenceTransport()
+		}
+	})
+}
+
+func (i *instance) drainOwnedWork() error {
+	acquired, substrate := i.acquired, i.substrate
+	i.failure.Load().stop()
+	i.fenceTransport()
+	acquired.StopHostSink()
+	i.cancel()
+
+	i.mu.Lock()
+	i.cancel = nil
+	passive := i.passive
+	i.passive = nil
+	i.admissionState = ""
+	done := []<-chan struct{}{i.busDone, i.scanSignals.Done, i.admissionDone, i.revalidationDone, i.addressTableDone}
+	if i.lateDevices != nil {
+		done = append(done, i.lateDevices.done)
+	}
+	i.mu.Unlock()
+
+	acquired.History().ResetForRestart()
+	withdrawErr := acquired.WithdrawAdmission()
+	passiveErr := passive.close(acquired)
+	if i.closeLentPassive != nil {
+		passiveErr = errors.Join(passiveErr, i.closeLentPassive())
+	}
+	for _, worker := range done {
+		if worker != nil {
+			<-worker
+		}
+	}
+	i.scanDelayed.Wait()
+	i.steppedWork.Wait()
+	if i.lateDevices != nil {
+		substrate.Observability.SetAdmittedSourceProvider(nil)
+	}
+	acquired.WaitPolling()
+	acquired.ReleaseStoppedAdmission()
+	acquired.ReleaseCatalogueState()
+	return errors.Join(withdrawErr, passiveErr, closeObservability(substrate))
+}

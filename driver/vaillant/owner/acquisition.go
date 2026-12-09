@@ -36,6 +36,7 @@ type Acquisition struct {
 	gate                 *dispatcherGate
 	refreshCalls         atomic.Int32
 	stopBroadcasts       func()
+	pollingDone          <-chan struct{}
 	passiveShadowWorkers sync.WaitGroup
 }
 
@@ -243,7 +244,8 @@ func (a *Acquisition) Begin(ctx context.Context) {
 	if a == nil || a.poller == nil {
 		return
 	}
-	a.poller.Start(ctx)
+	a.poller.setInstallationContext(ctx)
+	a.pollingDone = a.poller.pollSchedule().Start(ctx)
 	if events := a.substrate.Router.Events(); events != nil {
 		if ctx == nil {
 			ctx = context.Background()
@@ -259,6 +261,12 @@ func (a *Acquisition) Begin(ctx context.Context) {
 			defer close(done)
 			publication.runBroadcasts(runCtx, events)
 		}()
+	}
+}
+
+func (a *Acquisition) WaitPolling() {
+	if a.pollingDone != nil {
+		<-a.pollingDone
 	}
 }
 

@@ -210,7 +210,7 @@ func newAdmissionFixture(t *testing.T, options json.RawMessage) (*instance, *adm
 	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
 	bus.Run(ctx)
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: registry.NewDeviceRegistry(nil)}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: registry.NewDeviceRegistry(nil), Lent: true}, nil
 	})
 	plans, err := factory.Plan(semdriver.Config{
 		Instance: "admission", Enabled: true, Transport: json.RawMessage(`{"scan_source":49,"companion_target":38}`), Options: options,

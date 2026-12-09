@@ -307,7 +307,7 @@ func startFactory(t *testing.T, ctx context.Context, source byte, wire *replayWi
 		devices.Register(device)
 	}
 	factory := driver.NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Registry: devices, Bus: bus, Transport: wire}, nil
+		return owner.Substrate{Registry: devices, Bus: bus, Transport: wire, Lent: true}, nil
 	})
 	transport, err := json.Marshal(map[string]byte{"scan_source": source})
 	if err != nil {

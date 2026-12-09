@@ -34,18 +34,19 @@ type semanticPollSchedule struct {
 	adapter   func(context.Context)
 	idle      func(context.Context)
 	newTicker func(time.Duration) *semanticPollTicker
+	workers   sync.WaitGroup
 }
 
-func (s *semanticPollSchedule) Start(ctx context.Context) {
+func (s *semanticPollSchedule) Start(ctx context.Context) <-chan struct{} {
 	if s == nil {
-		return
+		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go s.tasks.run(ctx)
+	s.launch(func() { s.tasks.run(ctx) })
 	if s.barrier != nil {
-		go func() {
+		s.launch(func() {
 			select {
 			case <-ctx.Done():
 				return
@@ -53,10 +54,24 @@ func (s *semanticPollSchedule) Start(ctx context.Context) {
 			}
 			log.Printf("semantic poller: startup barrier cleared, starting polling loops")
 			s.startPollingLoops(ctx)
-		}()
-		return
+		})
+	} else {
+		s.startPollingLoops(ctx)
 	}
-	s.startPollingLoops(ctx)
+	done := make(chan struct{})
+	go func() {
+		s.workers.Wait()
+		close(done)
+	}()
+	return done
+}
+
+func (s *semanticPollSchedule) launch(run func()) {
+	s.workers.Add(1)
+	go func() {
+		defer s.workers.Done()
+		run()
+	}()
 }
 
 func (s *semanticPollSchedule) startPollingLoops(ctx context.Context) {
@@ -65,10 +80,10 @@ func (s *semanticPollSchedule) startPollingLoops(ctx context.Context) {
 	}
 	s.tasks.setIdle(s.idle)
 	for _, task := range s.recurring {
-		go s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh)
+		s.launch(func() { s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh) })
 	}
 	if s.adapter != nil {
-		go s.adapter(ctx)
+		s.launch(func() { s.adapter(ctx) })
 	}
 }
 

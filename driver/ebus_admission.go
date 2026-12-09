@@ -6,6 +6,11 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+type instanceStartOptions struct {
+	awaitAdmission bool
+	holdPolling    bool
+}
+
 // AwaitAdmission selects suspended startup for a constructed instance.
 func (f *Factory) AwaitAdmission(key semdriver.InstanceKey) error {
 	built, err := f.admissionInstance(key)
@@ -17,6 +22,14 @@ func (f *Factory) AwaitAdmission(key semdriver.InstanceKey) error {
 	if built.started {
 		return fmt.Errorf("instance %q already started", key)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.instances[key] != built {
+		return fmt.Errorf("instance %q was replaced", key)
+	}
+	options := f.startOptions[key]
+	options.awaitAdmission = true
+	f.startOptions[key] = options
 	built.awaitAdmission = true
 	return nil
 }

@@ -31,6 +31,7 @@ type Factory struct {
 	attemptObservers map[semdriver.InstanceKey]*attemptObserverRegistration
 	lentObservations map[semdriver.InstanceKey]lentObservation
 	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
+	startOptions     map[semdriver.InstanceKey]instanceStartOptions
 	ownedTransport   bool
 }
 
@@ -54,6 +55,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		attemptObservers: make(map[semdriver.InstanceKey]*attemptObserverRegistration),
 		lentObservations: make(map[semdriver.InstanceKey]lentObservation),
 		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
+		startOptions:     make(map[semdriver.InstanceKey]instanceStartOptions),
 		open:             open,
 	}
 }
@@ -109,7 +111,7 @@ func (f *Factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 }
 
 // Construct builds one planned instance. It opens nothing.
-func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (semdriver.Instance, error) {
+func (f *Factory) Construct(ctx context.Context, plan semdriver.InstancePlan) (semdriver.Instance, error) {
 	if f == nil {
 		return nil, errors.New("nil factory")
 	}
@@ -119,16 +121,45 @@ func (f *Factory) Construct(_ context.Context, plan semdriver.InstancePlan) (sem
 	if plan.Driver != Kind {
 		return nil, fmt.Errorf("plan is for driver %q, not %q", plan.Driver, Kind)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	cfg, ok := f.planned[plan.Instance]
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	key := plan.Instance
+	for {
+		f.mu.Lock()
+		if previous := f.instances[key]; previous != nil && previous.run != nil {
+			ready, err := previous.run.canReplace()
+			if err != nil {
+				f.mu.Unlock()
+				return nil, fmt.Errorf("instance %q: %w", key, err)
+			}
+			if !ready {
+				joined := previous.run.joined
+				f.mu.Unlock()
+				if err := waitForStop(ctx, joined); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		built, err := f.constructLocked(key)
+		f.mu.Unlock()
+		return built, err
+	}
+}
+
+func (f *Factory) constructLocked(key semdriver.InstanceKey) (semdriver.Instance, error) {
+	cfg, ok := f.planned[key]
 	if !ok {
-		return nil, fmt.Errorf("instance %q was not planned by this factory", plan.Instance)
+		return nil, fmt.Errorf("instance %q was not planned by this factory", key)
 	}
+	options := f.startOptions[key]
 	built := &instance{
-		key: plan.Instance, cfg: cfg.Config, startupSource: cfg.startupSource,
-		open: f.open, factory: f, attempts: f.attemptObserverFor(plan.Instance),
+		key: key, cfg: cfg.Config, startupSource: cfg.startupSource,
+		open: f.open, factory: f, attempts: f.attemptObserverFor(key),
+		awaitAdmission: options.awaitAdmission,
+		stepped:        steppedPass{enabled: options.holdPolling},
 	}
-	f.instances[plan.Instance] = built
+	f.instances[key] = built
 	return built, nil
 }

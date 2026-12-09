@@ -4,6 +4,8 @@
   "repositories": {
     "ebusreg": {
       "source_files": [
+        "driver/ebus_stop_bounds.go",
+        "driver/ebus_stop_bounds_test.go",
         "driver/ebus_admission.go",
         "driver/ebus_discovery.go",
         "driver/ebus_b503_live.go",
@@ -103,6 +105,8 @@
       ],
       "missing_files": [],
       "textual_hit_files": [
+        "driver/ebus_stop_bounds.go",
+        "driver/ebus_stop_bounds_test.go",
         "driver/ebus_admission.go",
         "driver/ebus_discovery.go",
         "driver/ebus_b503_live.go",

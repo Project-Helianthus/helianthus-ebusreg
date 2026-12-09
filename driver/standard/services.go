@@ -116,7 +116,7 @@ func (s *Server) Decode(in DecodeInput) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("payload_hex: %w: %s", ErrInvalidPayload, err)
 	}
-	cmd, ok := s.findIdentity(in.PB, in.SB, in.Direction, in.FrameType)
+	cmd, ok := s.findIdentity(in, payload)
 	if !ok {
 		return nil, fmt.Errorf("pb=0x%02X sb=0x%02X direction=%q frame_type=%q: %w",
 			in.PB, in.SB, in.Direction, in.FrameType, ErrUnknownCommand)
@@ -155,25 +155,36 @@ func (s *Server) findCommand(id string) (ebusstandard.Command, bool) {
 	return ebusstandard.Command{}, false
 }
 
-func (s *Server) findIdentity(pb, sb uint8, direction, frameType string) (ebusstandard.Command, bool) {
+func (s *Server) findIdentity(in DecodeInput, payload []byte) (ebusstandard.Command, bool) {
+	var match ebusstandard.Command
+	found := false
 	for _, svc := range s.catalog.Services {
-		if svc.PBValue() != pb {
+		if svc.PBValue() != in.PB {
 			continue
 		}
 		for _, cmd := range svc.Commands {
-			if cmd.Identity.SBValue() != sb {
+			id := cmd.Identity
+			if id.SBValue() != in.SB || string(id.Direction) != in.Direction ||
+				string(id.TelegramClass) != in.FrameType || !matchesObservedSelector(id, payload) {
 				continue
 			}
-			if string(cmd.Identity.Direction) != direction {
-				continue
+			if found {
+				return ebusstandard.Command{}, false
 			}
-			if string(cmd.Identity.TelegramClass) != frameType {
-				continue
-			}
-			return cmd, true
+			match, found = cmd, true
 		}
 	}
-	return ebusstandard.Command{}, false
+	return match, found
+}
+
+func matchesObservedSelector(id ebusstandard.IdentityKey, payload []byte) bool {
+	if id.PBValue() != 0x05 || (id.SBValue() != 0x03 && id.SBValue() != 0x09) ||
+		id.Direction != ebusstandard.DirectionResponse || id.SelectorDecoder != "block_number" ||
+		id.LengthPrefixMode != ebusstandard.LengthPrefixTypedPayload {
+		return true
+	}
+	// The burner response body starts with the block number.
+	return len(payload) > 0 && id.SelectorPath == fmt.Sprintf("block_number=0x%02X", payload[0])
 }
 
 func commandSummary(cmd ebusstandard.Command) map[string]any {

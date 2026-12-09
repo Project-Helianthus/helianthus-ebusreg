@@ -478,3 +478,46 @@ func assertRuntimeBusSelf(t *testing.T, hook *revalidationHookFixture, source by
 		t.Fatal("missing admitted source record")
 	}
 }
+
+func TestRuntimeRevalidationDiscardsOutcomesAfterAdmissionEnds(t *testing.T) {
+	for _, scenario := range []string{"run canceled in State", "run canceled in probe", "admission withdrawn in probe"} {
+		t.Run(scenario, func(t *testing.T) {
+			runCtx, cancelRun := context.WithCancel(context.Background())
+			defer cancelRun()
+			admissionCtx, withdraw := context.WithCancel(context.Background())
+			defer withdraw()
+			// Keep the admission context live when canceling the run to model
+			// the window before the instance cancellation callback executes.
+			hook := &revalidationHookFixture{members: []KnownBusMember{{Addr: 0x08}, {Addr: 0x15}}}
+			var sent []byte
+			if scenario == "run canceled in State" {
+				hook.onState = cancelRun
+			}
+			bus := scanBusFunc(func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				sent = append(sent, frame.Target)
+				if frame.Target == 0x08 {
+					return revalidationReply(frame), nil
+				}
+				if scenario == "admission withdrawn in probe" {
+					withdraw()
+				} else {
+					cancelRun()
+				}
+				return nil, ebuserrors.ErrNACK
+			})
+			cycle := runtimeRevalidation{
+				hook: hook, registry: registry.NewDeviceRegistry(nil), bus: bus, source: 0x31,
+				rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist(),
+				runCtx: runCtx,
+			}
+			cycle.revalidateRuntimeStateMembers(admissionCtx)
+			if scenario == "run canceled in State" && len(sent) != 0 {
+				t.Errorf("probed %x after run cancellation", sent)
+			}
+			if len(hook.calls) != 0 || len(cycle.blocklist) != 0 || len(cycle.rotation) != 0 {
+				t.Fatalf("inactive admission applied outcomes: calls=%+v blocklist=%v rotation=%v",
+					hook.calls, cycle.blocklist, cycle.rotation)
+			}
+		})
+	}
+}

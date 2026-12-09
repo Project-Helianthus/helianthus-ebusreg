@@ -101,7 +101,8 @@ func (i *instance) startRuntimeRevalidation(source, companion byte, method Start
 		i.mu.Unlock()
 		return
 	}
-	ctx, cancel := i.acquired.AdmissionContext(i.runCtx)
+	runCtx := i.runCtx
+	ctx, cancel := i.acquired.AdmissionContext(runCtx)
 	if ctx == nil {
 		i.mu.Unlock()
 		return
@@ -125,6 +126,7 @@ func (i *instance) startRuntimeRevalidation(source, companion byte, method Start
 	cycle := runtimeRevalidation{
 		hook: hook, registry: substrate.Registry, source: source,
 		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist(),
+		runCtx: runCtx,
 	}
 	if substrate.Bus != nil {
 		cycle.bus = &timeoutBus{bus: substrate.Bus, timeout: timeout}
@@ -221,6 +223,13 @@ type runtimeRevalidation struct {
 	source    byte
 	rotation  revalidationRotation
 	blocklist evictionBlocklist
+	runCtx    context.Context
+}
+
+// AdmissionContext propagates instance cancellation asynchronously. Check the
+// run context directly before acting on a snapshot or a probe result.
+func (r runtimeRevalidation) admissionEnded(ctx context.Context) bool {
+	return r.runCtx != nil && (r.runCtx.Err() != nil || ctx.Err() != nil)
 }
 
 func (r runtimeRevalidation) run(ctx context.Context, interval time.Duration) {
@@ -241,7 +250,7 @@ func (r runtimeRevalidation) reconcilePresence(ctx context.Context) {
 	now := time.Now().UTC()
 	r.registry.IterateSnapshots(func(snap registry.DeviceEntrySnapshot) bool {
 		for _, addr := range snap.Addresses {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || r.admissionEnded(ctx) {
 				return false
 			}
 			if addr == r.source || addr == 0xFE || addr == 0x00 {
@@ -269,6 +278,9 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 		return
 	}
 	members := r.hook.State()
+	if ctx.Err() != nil || r.admissionEnded(ctx) {
+		return
+	}
 	addrs := make([]byte, len(members))
 	for i, member := range members {
 		addrs[i] = member.Addr
@@ -288,6 +300,9 @@ func (r runtimeRevalidation) revalidateRuntimeStateMembers(ctx context.Context) 
 	})
 	outcomes := r.probeRuntimeMembers(ctx, eligible)
 	for idx, outcome := range outcomes {
+		if r.admissionEnded(ctx) {
+			return
+		}
 		member := eligible[idx]
 		if outcome.responded {
 			member.LastSource = runtimeSourceDirectedScan
@@ -313,7 +328,7 @@ func (r runtimeRevalidation) probeRuntimeMembers(ctx context.Context, members []
 	limit := min(len(members), runtimeRevalidationCap)
 	outcomes := make([]runtimeMemberProbeOutcome, 0, limit)
 	for _, member := range members[:limit] {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || r.admissionEnded(ctx) {
 			break
 		}
 		responded, err := r.probeRuntimeMember(ctx, member.Addr)

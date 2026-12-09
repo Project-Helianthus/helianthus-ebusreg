@@ -172,3 +172,57 @@ func TestEmbeddedDecodeRejectsUnknownIdentityAndInvalidPayload(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddedDecodeSelectsBurnerResponseBlock(t *testing.T) {
+	server := standard.NewServer(ebusstandard.MustEmbeddedCatalog())
+	cases := []struct {
+		name    string
+		sb      byte
+		payload string
+		variant string
+		raw     []int
+	}{
+		{"operational block one", 0x03, "0105FF3C", "op_data_b2c_block1", []int{1, 5, 255, 60}},
+		{"operational block two", 0x03, "0205FF3C", "op_data_b2c_block2", []int{2, 5, 255, 60}},
+		{"operational unknown block", 0x03, "0301", "", nil},
+		{"operational missing block", 0x03, "", "", nil},
+		{"channel B block one", 0x09, "0105FF3C", "op_data_chB_b2c_block1", []int{1, 5, 255, 60}},
+		{"channel B block two", 0x09, "0205FF3C", "op_data_chB_b2c_block2", []int{2, 5, 255, 60}},
+		{"channel B block three", 0x09, "0305FF3C", "op_data_chB_b2c_block3", []int{3, 5, 255, 60}},
+		{"channel B unknown block", 0x09, "040103", "", nil},
+		{"channel B missing block", 0x09, "0x", "", nil},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := server.Decode(standard.DecodeInput{
+				PB: 0x05, SB: tt.sb, Direction: "response", FrameType: "addressed", PayloadHex: tt.payload,
+			})
+			if tt.variant == "" {
+				if out != nil || !errors.Is(err, standard.ErrUnknownCommand) {
+					t.Fatalf("Decode = (%v, %v), want unknown command", out, err)
+				}
+				return
+			}
+			if err != nil || out["command_id"] != "ebus_standard.burner."+tt.variant ||
+				!reflect.DeepEqual(out["raw_bytes"], tt.raw) {
+				t.Fatalf("Decode = (%v, %v), want %s and raw %v", out, err, tt.variant, tt.raw)
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsDuplicateBurnerBlockMatches(t *testing.T) {
+	catalog := ebusstandard.MustEmbeddedCatalog()
+	for _, service := range catalog.Services {
+		if service.PBValue() == 0x05 {
+			catalog.Services = append(catalog.Services, service)
+			break
+		}
+	}
+	out, err := standard.NewServer(catalog).Decode(standard.DecodeInput{
+		PB: 0x05, SB: 0x03, Direction: "response", FrameType: "addressed", PayloadHex: "0105FF3C",
+	})
+	if out != nil || !errors.Is(err, standard.ErrUnknownCommand) {
+		t.Fatalf("Decode = (%v, %v), want unknown command for multiple matching rows", out, err)
+	}
+}

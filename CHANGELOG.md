@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Report the first terminal eBUS connection loss to the host with its failure
+  class and trigger. This covers adapter and proxy listener loss, closed active
+  transports, and terminal passive read errors. Closes #664.
+
 - Give planned eBUS instances fast and persistent start retries. Report a
   failed driver-owned open with its failure class and redacted cause.
   Reject invalid transport settings before dialing. Closes #663.

@@ -8,6 +8,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/providers/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -39,7 +40,11 @@ func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substr
 	identification := engine.NewIdentificationEvidenceStore(nil)
 	active := &activeObserverSlot{}
 	cfg.BusConfig.Observer = engine.ChainBusObservers(cfg.BusConfig.Observer, store, identification, active)
-	bus := protocol.NewBus(cfg.Transport, cfg.BusConfig, options.QueueCapacity)
+	busTransport := cfg.Transport
+	if failure := terminalFailureFromContext(ctx); failure != nil {
+		busTransport = transport.WithFailureReport(busTransport, failure.report)
+	}
+	bus := protocol.NewBus(busTransport, cfg.BusConfig, options.QueueCapacity)
 	devices := registry.NewDeviceRegistry(vaillant.Default())
 	eventRouter := router.NewBusEventRouter(bus)
 	return owner.Substrate{
@@ -80,9 +85,13 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 		PhantomInitiatorRejectBytes: &options.PhantomInitiatorRejectBytes,
 		BroadcastListen:             options.BroadcastListen,
 	}
+	failure := terminalFailureFromContext(ctx)
+	if failure != nil {
+		settings.OnConnectionLost = failure.adapterReported
+	}
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cancelOpen := context.AfterFunc(ctx, cancel)
-	raw, _, closeTransport, err := adaptermux.OpenAdapterDirect(lifetime, &settings)
+	raw, mux, closeTransport, err := adaptermux.OpenAdapterDirect(lifetime, &settings)
 	cancelOpen()
 	if err != nil {
 		cancel()
@@ -91,6 +100,9 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 	if err := ctx.Err(); err != nil {
 		cancel()
 		return nil, errors.Join(err, closeTransport())
+	}
+	if failure != nil {
+		failure.attachAdapter(mux.Lost())
 	}
 	cfg.Transport = raw
 	cfg.PassiveTransport = settings.PassiveTransport

@@ -691,6 +691,8 @@
     "driver/ebus_broadcast_test.go",
     "driver/ebus_address_table.go",
     "driver/ebus_address_table_test.go",
+    "driver/ebus_late_devices.go",
+    "driver/ebus_late_devices_test.go",
     "driver/ebus_lent_factory.go",
     "driver/ebus_lent_factory_test.go",
     "driver/ebus_lent_boiler_flow.go",

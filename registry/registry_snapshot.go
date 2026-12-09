@@ -336,6 +336,21 @@ func (r *DeviceRegistry) IterateSnapshots(fn func(DeviceEntrySnapshot) bool) {
 	}
 }
 
+// PlaneReferences returns a copy of the original plane references in registry
+// and per-device order, preserving the interfaces used by the router.
+func (r *DeviceRegistry) PlaneReferences() []Plane {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var planes []Plane
+	for _, entry := range r.order {
+		if entry != nil {
+			planes = append(planes, entry.planes...)
+		}
+	}
+	return planes
+}
+
 // snapshotEntryLocked builds a DeviceEntrySnapshot from a live
 // *deviceEntry. Caller MUST hold r.mu.RLock or r.mu.Lock.
 //

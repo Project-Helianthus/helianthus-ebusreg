@@ -80,6 +80,7 @@ type Substrate struct {
 	Router                 *router.BusEventRouter
 	PassiveState           func() string
 	Observability          *engine.BusObservabilityStore
+	FenceTransport         func()
 	CloseTransport         func() error
 	IdentificationEvidence *engine.IdentificationEvidenceStore
 }

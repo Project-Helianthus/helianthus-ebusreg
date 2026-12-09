@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bound eBUS shutdown to two seconds for owned work to drain and two seconds
+  for transport close proof. Fence the proxy before withdrawing admission and
+  retain per-key admission and polling registrations across rebuilds. Closes #666.
+
 - Let hosts observe eBUS start outcomes and first connection losses by key.
   Failed starts carry an endpoint-free cause and the available INIT summary.
   Successful starts are counted across rebuilds. Closes #665.

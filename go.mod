@@ -2,7 +2,7 @@ module github.com/Project-Helianthus/helianthus-ebusreg
 
 go 1.22
 
-require github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261208083308-10fdeaa8a33a
+require github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261209065616-ad02615c69e8
 
 require (
 	github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261209020424-dda53de9550b

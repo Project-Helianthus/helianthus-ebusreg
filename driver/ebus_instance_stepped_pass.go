@@ -31,6 +31,14 @@ func (i *instance) SetSteppedPassObserver(observer steppedPassObserver) {
 func (i *instance) HoldPolling() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.factory.mu.Lock()
+	defer i.factory.mu.Unlock()
+	if i.started || i.factory.instances[i.key] != i {
+		return
+	}
+	options := i.factory.startOptions[i.key]
+	options.holdPolling = true
+	i.factory.startOptions[i.key] = options
 	i.stepped.enabled = true
 }
 
@@ -54,10 +62,15 @@ func (i *instance) HydrateFromCache(hydration owner.VaillantCacheHydration) erro
 
 // RunRefreshStep runs one named refresh with cancellation from the caller or Stop.
 func (i *instance) RunRefreshStep(ctx context.Context, name string) error {
-	acquired, runCtx, err := i.steppedAcquisition()
-	if err != nil {
-		return err
+	i.mu.Lock()
+	if !i.stepped.enabled || i.cancel == nil {
+		i.mu.Unlock()
+		return errors.New("stepped acquisition is not running")
 	}
+	acquired, runCtx := i.acquired, i.runCtx
+	i.steppedWork.Add(1)
+	i.mu.Unlock()
+	defer i.steppedWork.Done()
 	if ctx == nil {
 		ctx = context.Background()
 	}

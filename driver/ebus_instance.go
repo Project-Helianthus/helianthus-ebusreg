@@ -20,16 +20,20 @@ type instance struct {
 	open          openFunc
 	factory       *Factory
 	attempts      *attemptObserverRegistration
+	run           *instanceRun
 
 	mu               sync.Mutex
 	started          bool
 	awaitAdmission   bool
 	holdPolling      bool
 	stepped          steppedPass
+	steppedWork      sync.WaitGroup
 	cancel           context.CancelFunc
 	runCtx           context.Context
 	acquired         *owner.Acquisition
 	substrate        owner.Substrate
+	busDone          <-chan struct{}
+	fenceOnce        sync.Once
 	failure          atomic.Pointer[terminalFailure]
 	passive          *passiveLane
 	closeLentPassive func() error
@@ -47,8 +51,6 @@ type instance struct {
 	lentStartupScan  <-chan struct{}
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
-	stopDone         chan struct{}
-	stopReport       semdriver.CloseReport
 }
 
 // Start opens the instance transport, prepares its passive lane and starts its owner.
@@ -57,7 +59,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 		return errors.New("nil instance")
 	}
 	i.attempts.begin()
-	err := i.start(ctx, session)
+	err := i.startGeneration(ctx, session)
 	if err != nil {
 		i.attempts.failed(err)
 	}
@@ -66,10 +68,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 
 func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	i.mu.Lock()
-	if i.started {
-		i.mu.Unlock()
-		return errors.New("instance already started")
-	}
 	if i.open == nil {
 		i.mu.Unlock()
 		return errors.New("ebus transport is not open")
@@ -83,9 +81,6 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	registry := session.Native()
 	if registry == nil {
 		return errors.New("ebus factory requires a native registry")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	i.factory.mu.Lock()
 	planned := i.factory.planned[i.key]
@@ -109,11 +104,6 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 			afterStart()
 		}
 	}()
-	if i.started {
-		cancel()
-		_ = closeSubstrate(substrate)
-		return errors.New("instance already started")
-	}
 	if i.stepped.enabled {
 		cfg.SteppedPassObserver = i.stepped.observer
 	}
@@ -169,8 +159,9 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	}
 	acquired.Suspend()
 	revalidate := !manualAdmission && i.runtimeState != nil && decision.Method != "" && substrate.Registry != nil
-	if substrate.Bus != nil && (store != nil || (scanOptions.enabled || revalidate) && !substrate.Lent) {
+	if !substrate.Lent && substrate.Bus != nil && (store != nil || scanOptions.enabled || revalidate) {
 		substrate.Bus.Run(runCtx)
+		i.busDone = substrate.Bus.Done()
 	}
 	if !substrate.Lent && substrate.Registry != nil {
 		i.addressTable = NewAddressTable(substrate.Registry)
@@ -219,70 +210,11 @@ func (i *instance) FenceWithdrawal() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.cancel != nil {
+		i.fenceTransport()
 		i.acquired.Suspend()
+		i.acquired.History().ResetForRestart()
 		i.admissionState = ""
 	}
-}
-
-// Stop cancels the owner and closes a transport it owns.
-func (i *instance) Stop(context.Context) semdriver.CloseReport {
-	if i == nil {
-		return semdriver.CloseReport{Confirmed: false, Err: errors.New("nil instance")}
-	}
-	i.mu.Lock()
-	cancel := i.cancel
-	if cancel == nil {
-		done := i.stopDone
-		i.mu.Unlock()
-		if done != nil {
-			<-done
-			return i.stopReport
-		}
-		return semdriver.CloseReport{Confirmed: true}
-	}
-	done := make(chan struct{})
-	i.stopDone = done
-	substrate := i.substrate
-	acquired := i.acquired
-	passive := i.passive
-	closeLentPassive := i.closeLentPassive
-	scanDone := i.scanSignals.Done
-	admissionDone := i.admissionDone
-	revalidationDone := i.revalidationDone
-	addressTableDone := i.addressTableDone
-	lateDevices := i.lateDevices
-	i.failure.Load().stop()
-	withdrawErr := acquired.WithdrawAdmission()
-	acquired.StopHostSink()
-	i.cancel = nil
-	i.passive = nil
-	i.mu.Unlock()
-	defer close(done)
-	cancel()
-	acquired.ReleaseStoppedAdmission()
-	if admissionDone != nil {
-		<-admissionDone
-	}
-	if revalidationDone != nil {
-		<-revalidationDone
-	}
-	if addressTableDone != nil {
-		<-addressTableDone
-	}
-	if lateDevices != nil {
-		<-lateDevices.done
-		substrate.Observability.SetAdmittedSourceProvider(nil)
-	}
-	<-scanDone
-	i.scanDelayed.Wait()
-	passiveErr := passive.close(acquired)
-	if closeLentPassive != nil {
-		passiveErr = errors.Join(passiveErr, closeLentPassive())
-	}
-	acquired.ReleaseCatalogueState()
-	err := errors.Join(withdrawErr, passiveErr, closeSubstrate(substrate))
-	i.stopReport = semdriver.CloseReport{Confirmed: err == nil, Err: err}
-	return i.stopReport
 }
 
 func (i *instance) running() bool {
@@ -295,19 +227,29 @@ func (i *instance) running() bool {
 }
 
 func closeSubstrate(substrate owner.Substrate) error {
+	return errors.Join(closeObservability(substrate), closeTransport(substrate))
+}
+
+func closeObservability(substrate owner.Substrate) error {
 	if substrate.Lent {
 		return nil
 	}
-	var storeErr error
 	if store := substrate.Observability; store != nil {
 		store.SetPassiveStateCallback(nil)
-		storeErr = store.Close()
+		return store.Close()
+	}
+	return nil
+}
+
+func closeTransport(substrate owner.Substrate) error {
+	if substrate.Lent {
+		return nil
 	}
 	if substrate.CloseTransport != nil {
-		return errors.Join(storeErr, substrate.CloseTransport())
+		return substrate.CloseTransport()
 	}
 	if substrate.Transport != nil {
-		return errors.Join(storeErr, substrate.Transport.Close())
+		return substrate.Transport.Close()
 	}
-	return storeErr
+	return nil
 }

@@ -32,7 +32,7 @@ func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substr
 	cfg.EvidenceBaselineTopologySeed = owner.BaselineTopologySeed()
 	cfg.Collaborator = owner.EngineCollaborator{}
 
-	closeTransport, err := openSubstrateTransport(ctx, &cfg, options)
+	fenceTransport, closeTransport, err := openSubstrateTransport(ctx, &cfg, options)
 	if err != nil {
 		return owner.Substrate{}, err
 	}
@@ -58,21 +58,22 @@ func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substr
 		PassiveState:           store.PassiveState,
 		Observability:          store,
 		IdentificationEvidence: identification,
+		FenceTransport:         fenceTransport,
 		CloseTransport:         closeTransport,
 	}, nil
 }
 
-func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options owner.Config) (func() error, error) {
+func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options owner.Config) (func(), func() error, error) {
 	switch cfg.TransportConfig.Protocol {
 	case engine.TransportAdapterDirect, "adapter-direct-ens":
 		return openSubstrateAdapter(ctx, cfg, options)
 	}
 	raw, closeTransport, err := engine.OpenTransport(ctx, *cfg)
 	cfg.Transport = raw
-	return closeTransport, err
+	return nil, closeTransport, err
 }
 
-func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner.Config) (func() error, error) {
+func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner.Config) (func(), func() error, error) {
 	endpoint := cfg.TransportConfig
 	settings := adaptermux.AdapterDirectSettings{
 		Protocol:                    string(endpoint.Protocol),
@@ -95,18 +96,18 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 	cancelOpen()
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		cancel()
-		return nil, errors.Join(err, closeTransport())
+		return nil, nil, errors.Join(err, closeTransport())
 	}
 	if failure != nil {
 		failure.attachAdapter(mux.Lost())
 	}
 	cfg.Transport = raw
 	cfg.PassiveTransport = settings.PassiveTransport
-	return func() error {
+	return mux.Fence, func() error {
 		defer cancel()
 		return closeTransport()
 	}, nil

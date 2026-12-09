@@ -511,7 +511,7 @@ func constructSteppedPassFixtureWithOptions(t *testing.T, options json.RawMessag
 	devices := registry.NewDeviceRegistry(nil)
 	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices, Lent: true}, nil
 	})
 	plans, err := factory.Plan(semdriver.Config{
 		Instance: "stepped", Enabled: true, Transport: json.RawMessage(`{"scan_source":49}`), Options: options,

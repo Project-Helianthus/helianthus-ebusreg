@@ -40,24 +40,23 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	return decision, ctx.Err()
 }
 
-func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) func() {
+func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) (<-chan struct{}, func()) {
 	i.awaitAdmission = decision.Method != ""
 	switch decision.Method {
 	case StartupSourceWarmup:
 		i.admissionState = "pending"
 		barrier := make(chan struct{})
-		acquired.SetStartupScanBarrier(barrier)
-		return func() {
+		return barrier, func() {
 			hooks.reportAdmission("pending", decision, "active_probe_pending")
 			i.startAdmissionFollowUp(decision, barrier)
 		}
 	case "":
 		i.admissionState = "degraded"
-		return func() { hooks.reportAdmission("degraded", decision, "source_selection_failed") }
+		return nil, func() { hooks.reportAdmission("degraded", decision, "source_selection_failed") }
 	default:
 		acquired.Admit(decision.Source, decision.Companion)
 		i.admissionState = "active"
-		return func() { hooks.reportAdmission("active", decision, string(decision.Method)) }
+		return nil, func() { hooks.reportAdmission("active", decision, string(decision.Method)) }
 	}
 }
 

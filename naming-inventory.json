@@ -741,10 +741,138 @@
     "driver/standard/testdata/decode_alpha.golden.json",
     "driver/standard/testdata/services_list.golden.json",
     "driver/standard/responder_capability.go",
-    "driver/standard/responder_capability_test.go"
+    "driver/standard/responder_capability_test.go",
+    "driver/ebus_standard_services.go",
+    "driver/ebus_standard_services_test.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "StandardServicesList"
+      },
+      "current_name": "StandardServicesList",
+      "target": "StandardServicesList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 25,
+        "declaration": "StandardCommandsList"
+      },
+      "current_name": "StandardCommandsList",
+      "target": "StandardCommandsList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 30,
+        "declaration": "StandardCommandGet"
+      },
+      "current_name": "StandardCommandGet",
+      "target": "StandardCommandGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 35,
+        "declaration": "StandardDecode"
+      },
+      "current_name": "StandardDecode",
+      "target": "StandardDecode",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 42,
+        "declaration": "StandardErrorKind"
+      },
+      "current_name": "StandardErrorKind",
+      "target": "StandardErrorKind",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_standard_services.go",
+      "identity": {
+        "lexical_location": 54,
+        "declaration": "StandardResponderCapability"
+      },
+      "current_name": "StandardResponderCapability",
+      "target": "StandardResponderCapability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_standard_services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_standard_services_test.go"
+      ]
+    },
     {
       "owning_file": "driver/standard/responder_capability.go",
       "identity": {

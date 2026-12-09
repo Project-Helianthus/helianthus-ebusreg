@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expose the standard catalog queries and per-instance responder capability
+  through the eBUS driver factory. Closes #671.
+
 - Let hosts compute the eBUS standard responder capability from each
   instance's transport settings. Closes #670.
 

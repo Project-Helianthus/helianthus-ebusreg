@@ -298,18 +298,21 @@ func (s busViewSource) admissionStatus() *busAdmission {
 		State: transition.state, Reason: busViewOptional(transition.reason),
 		CompanionTarget: busViewOptional(int(transition.companion)),
 	}
+	source := int(transition.source)
 	switch transition.state {
 	case "pending":
-		selection.SelectedSource = busViewOptional(int(transition.source))
+		selection.SelectedSource = &source
 		probeStatus = "active_probe_pending"
 	case "active":
-		selection.SelectedSource = busViewOptional(int(transition.source))
-		selection.LastSuccessfulSource = selection.SelectedSource
-		outcome, probeStatus = "active_probe_passed", "active_probe_passed"
+		selection.SelectedSource = &source
+		selection.LastSuccessfulSource = &source
+		if transition.reason == "active_probe_passed" {
+			outcome, probeStatus = transition.reason, transition.reason
+		}
 	case "degraded":
-		selection.FailedSource = busViewOptional(int(transition.source))
 		outcome = "operator_action_required"
 		if transition.reason == "active_probe_failed" {
+			selection.FailedSource = &source
 			probeStatus = transition.reason
 		}
 	}

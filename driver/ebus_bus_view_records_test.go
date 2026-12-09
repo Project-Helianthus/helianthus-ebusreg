@@ -258,9 +258,8 @@ func TestFactoryBusQueryServesRetainedStartupAndAdmission(t *testing.T) {
 		CacheEpoch: "1", LiveEpoch: "2", LastUpdatedAt: testBusValue(state.StartupUpdatedAt().UTC().Format(time.RFC3339Nano)),
 	}
 	wantAdmission := &busAdmission{SourceSelection: &busAdmissionSourceSelection{
-		State: "active", Reason: testBusValue("explicit_validate_only"), Outcome: testBusValue("active_probe_passed"),
+		State: "active", Reason: testBusValue("explicit_validate_only"), Outcome: testBusValue("not_started"),
 		SelectedSource: testBusValue(127), LastSuccessfulSource: testBusValue(127), CompanionTarget: testBusValue(8),
-		ActiveProbe: &busAdmissionActiveProbe{Target: testBusValue(8), Status: testBusValue("active_probe_passed")},
 	}}
 	summary := readBusQuery[busSummary](t, registry, "bus_summary", nil)
 	messages := readBusQuery[busMessagesList](t, registry, "bus_messages", semdriver.ViewInputs{"limit": 1})
@@ -297,6 +296,27 @@ func TestFactoryBusQueryServesRetainedStartupAndAdmission(t *testing.T) {
 		t.Fatalf("host rebind restored an obsolete native selection: %s", busQueryJSON(summary.Status.BusAdmission))
 	}
 	t.Log("three status-bearing roots retain populated startup and admission, report default cadence and clear admission on host rebind and withdrawal")
+}
+
+func TestFactoryBusQueryReadsSharedStatusMembers(t *testing.T) {
+	cfg := engine.DefaultConfig()
+	cfg.TransportConfig.Protocol = engine.TransportENS
+	store := engine.NewBusObservabilityStore(cfg)
+	registered := busQueryRegistry(t, "bus", owner.Config{SemanticStateInterval: 7 * time.Minute}, owner.Substrate{Observability: store})
+	for local, want := range map[semdriver.MemberID]string{
+		"bus_observability_startup.phase":                `"BOOT_INIT"`,
+		"bus_observability_status.publisher_cadence_sec": `420`,
+	} {
+		key := semdriver.MemberKey{Namespace: "ebusreg", Instance: registered.instance, Node: semdriver.NodeID(registered.root.ID), Local: local}
+		read := registered.members[key]
+		if read == nil {
+			t.Errorf("missing reader %s", local)
+			continue
+		}
+		if got, err := read(context.Background()); string(got) != want || err != nil {
+			t.Errorf("%s read = %s, %v; want %s", local, got, err, want)
+		}
+	}
 }
 
 func TestFactoryBusQueryReadsLentStoresSuppliedByHost(t *testing.T) {
@@ -404,11 +424,13 @@ func TestBusQueryAdmissionSeparatesPendingAndFailedCandidates(t *testing.T) {
 		selected, failed              *int
 	}{
 		{"pending", "active_probe_pending", "not_started", "active_probe_pending", 127, 8, testBusValue(127), nil},
+		{"pending", "active_probe_pending", "not_started", "active_probe_pending", 0, 5, testBusValue(0), nil},
 		{"degraded", "active_probe_failed", "operator_action_required", "active_probe_failed", 119, 124, nil, testBusValue(119)},
+		{"degraded", "active_probe_failed", "operator_action_required", "active_probe_failed", 0, 5, nil, testBusValue(0)},
 		{"degraded", "source_selection_failed", "operator_action_required", "", 0, 0, nil, nil},
 	}
 	for _, tt := range tests {
-		t.Run(tt.reason, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%02x", tt.reason, tt.source), func(t *testing.T) {
 			built := &instance{cancel: func() {}}
 			built.retainAdmissionTransition(nil, tt.state, StartupSourceSelection{Source: tt.source, Companion: tt.companion}, tt.reason)
 			source := busViewSource{admission: built.busAdmissionSnapshot}
@@ -421,6 +443,41 @@ func TestBusQueryAdmissionSeparatesPendingAndFailedCandidates(t *testing.T) {
 			}
 			if tt.probe != "" {
 				want.ActiveProbe = &busAdmissionActiveProbe{Target: want.CompanionTarget, Status: testBusValue(tt.probe)}
+			}
+			if got := source.admissionStatus(); !reflect.DeepEqual(got, &busAdmission{SourceSelection: want}) {
+				t.Fatalf("admission = %s, want %s", busQueryJSON(got), busQueryJSON(want))
+			}
+		})
+	}
+}
+
+func TestBusQueryAdmissionReportsOnlyObservedProbeResults(t *testing.T) {
+	for _, tt := range []struct {
+		method  StartupSourceMethod
+		source  byte
+		outcome string
+	}{
+		{StartupSourceWarmup, 0, "active_probe_passed"},
+		{StartupSourceExplicitValidateOnly, 127, "not_started"},
+		{StartupSourceEbusdTCPFallback, 240, "not_started"},
+	} {
+		t.Run(string(tt.method), func(t *testing.T) {
+			acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{})
+			built := &instance{acquired: acquired, cancel: func() {}}
+			decision := StartupSourceSelection{Source: tt.source, Companion: 5, Method: tt.method}
+			built.prepareStartupAdmission(acquired, startupSourceHooks{}, decision)
+			reason := string(tt.method)
+			var probe *busAdmissionActiveProbe
+			if tt.method == StartupSourceWarmup {
+				built.resolveStartupAdmission(decision, true)
+				reason = "active_probe_passed"
+				probe = &busAdmissionActiveProbe{Target: testBusValue(5), Status: testBusValue(reason)}
+			}
+			source := busViewSource{admission: built.busAdmissionSnapshot}
+			want := &busAdmissionSourceSelection{
+				State: "active", Reason: testBusValue(reason), Outcome: testBusValue(tt.outcome),
+				SelectedSource: testBusValue(int(tt.source)), LastSuccessfulSource: testBusValue(int(tt.source)),
+				CompanionTarget: testBusValue(5), ActiveProbe: probe,
 			}
 			if got := source.admissionStatus(); !reflect.DeepEqual(got, &busAdmission{SourceSelection: want}) {
 				t.Fatalf("admission = %s, want %s", busQueryJSON(got), busQueryJSON(want))

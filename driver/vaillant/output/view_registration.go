@@ -137,6 +137,10 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	if !viewType.Record {
 		return nil
 	}
+	// The three bus roots expose the same status. Bind its members through the summary.
+	if viewType.Name == "bus_observability_status" && attr.Record != "bus_summary" {
+		return nil
+	}
 	for _, field := range viewAttributes {
 		if field.Record != viewType.Name {
 			continue

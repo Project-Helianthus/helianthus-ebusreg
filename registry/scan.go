@@ -76,6 +76,7 @@ func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byt
 // DirectedScanOutcome is the presence evidence from a single target scan.
 type DirectedScanOutcome uint8
 
+// DirectedScanInconclusive means the scan could not establish whether the target is present.
 const (
 	DirectedScanInconclusive DirectedScanOutcome = iota
 	DirectedScanNoReply

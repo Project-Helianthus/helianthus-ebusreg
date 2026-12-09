@@ -186,7 +186,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
-var ebusFactoryViewRegistrations = [...]func(semdriver.NativeRegistry, semdriver.InstanceKey, output.ViewSource) error{
+var ebusFactoryViewRegistrations = [...]func(semdriver.NativeRegistry, semdriver.InstanceKey, output.ViewSource, ...output.QueryViewRoot) error{
 	%s
 }
 

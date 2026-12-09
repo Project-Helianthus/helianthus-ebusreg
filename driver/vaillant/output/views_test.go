@@ -102,6 +102,11 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 		legacy[record.Name] = record.Fields
 	}
 	roots := frozenRootTools()
+	for name := range roots {
+		if isBusDescriptorRecord(name) {
+			delete(roots, name)
+		}
+	}
 	expected := reachableGraphQLFields(t, legacy, roots)
 	units := make(map[string]string)
 	for _, field := range viewAttributes {
@@ -134,7 +139,8 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 			}
 			want := legacyQueryViewShape(local, legacyType, legacy)
 			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: "fixture-instance", Node: "fixture-node", Local: semdriver.MemberID(local)}
-			if field.Type != want || field.Member != key || field.Unit != units[local] || registry.readers[key.Local] == nil {
+			if field.Type != want || field.Member != key || field.Unit != units[local] || registry.readers[key.Local] == nil ||
+				len(field.Inputs) != 0 || field.Project != nil {
 				t.Errorf("%s = %+v, want type %+v, member %+v and unit %q", local, field, want, key, units[local])
 			}
 		}

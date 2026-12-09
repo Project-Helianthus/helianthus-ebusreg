@@ -44,19 +44,19 @@ func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks st
 	i.awaitAdmission = decision.Method != ""
 	switch decision.Method {
 	case StartupSourceWarmup:
-		i.admissionState = "pending"
+		transition := i.retainAdmissionTransition(acquired, "pending", decision, "active_probe_pending")
 		barrier := make(chan struct{})
 		return barrier, func() {
-			hooks.reportAdmission("pending", decision, "active_probe_pending")
+			hooks.reportAdmission(transition, decision.Method)
 			i.startAdmissionFollowUp(decision, barrier)
 		}
 	case "":
-		i.admissionState = "degraded"
-		return nil, func() { hooks.reportAdmission("degraded", decision, "source_selection_failed") }
+		transition := i.retainAdmissionTransition(acquired, "degraded", decision, "source_selection_failed")
+		return nil, func() { hooks.reportAdmission(transition, decision.Method) }
 	default:
 		acquired.Admit(decision.Source, decision.Companion)
-		i.admissionState = "active"
-		return nil, func() { hooks.reportAdmission("active", decision, string(decision.Method)) }
+		transition := i.retainAdmissionTransition(acquired, "active", decision, string(decision.Method))
+		return nil, func() { hooks.reportAdmission(transition, decision.Method) }
 	}
 }
 
@@ -103,26 +103,55 @@ func (i *instance) resolveStartupAdmission(decision StartupSourceSelection, pass
 	hooks := i.sourceHooks
 	if passed {
 		i.acquired.Admit(decision.Source, decision.Companion)
-		i.admissionState = "active"
+		transition := i.retainAdmissionTransition(i.acquired, "active", decision, "active_probe_passed")
 		i.mu.Unlock()
-		hooks.reportAdmission("active", decision, "active_probe_passed")
+		hooks.reportAdmission(transition, decision.Method)
 		return
 	}
 	err := i.acquired.WithdrawAdmission()
-	i.admissionState = "degraded"
+	transition := i.retainAdmissionTransition(i.acquired, "degraded", decision, "active_probe_failed")
 	i.mu.Unlock()
 	if err != nil {
 		log.Printf("startup source admission withdrawal: %v", err)
 	}
-	hooks.reportAdmission("degraded", decision, "active_probe_failed")
+	hooks.reportAdmission(transition, decision.Method)
 }
 
-func (hooks startupSourceHooks) reportAdmission(state string, decision StartupSourceSelection, reason string) {
-	if hooks.transition != nil {
-		hooks.transition(state, decision.Source, decision.Companion, reason)
+type busAdmissionTransition struct {
+	state, reason     string
+	source, companion byte
+	generation        context.Context
+}
+
+func (i *instance) retainAdmissionTransition(acquired *owner.Acquisition, state string, decision StartupSourceSelection, reason string) busAdmissionTransition {
+	transition := busAdmissionTransition{state: state, reason: reason, source: decision.Source, companion: decision.Companion}
+	if state == "active" {
+		transition.generation, _ = acquired.AdmissionContext(context.Background())
 	}
-	if state == "active" && hooks.admitted != nil {
-		hooks.admitted(decision.Source, decision.Companion, string(decision.Method))
+	i.admissionState = state
+	i.busAdmission = transition
+	return transition
+}
+
+func (i *instance) busAdmissionSnapshot() busAdmissionTransition {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	transition := i.busAdmission
+	if i.cancel == nil || i.admissionState != transition.state {
+		return busAdmissionTransition{}
+	}
+	if transition.state == "active" && (transition.generation == nil || transition.generation.Err() != nil) {
+		return busAdmissionTransition{}
+	}
+	return transition
+}
+
+func (hooks startupSourceHooks) reportAdmission(transition busAdmissionTransition, method StartupSourceMethod) {
+	if hooks.transition != nil {
+		hooks.transition(transition.state, transition.source, transition.companion, transition.reason)
+	}
+	if transition.state == "active" && hooks.admitted != nil {
+		hooks.admitted(transition.source, transition.companion, string(method))
 	}
 }
 

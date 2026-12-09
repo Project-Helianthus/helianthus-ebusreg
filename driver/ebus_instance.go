@@ -39,6 +39,7 @@ type instance struct {
 	closeLentPassive func() error
 	sourceHooks      startupSourceHooks
 	admissionState   string
+	busAdmission     busAdmissionTransition
 	admissionDone    chan struct{}
 	runtimeState     RuntimeStateHook
 	addressTable     *AddressTable
@@ -142,7 +143,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 		decision, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
-		err = registerFactoryIndex(registry, i.key, acquired)
+		var admission func() busAdmissionTransition
+		if !manualAdmission {
+			admission = i.busAdmissionSnapshot
+		}
+		err = registerFactoryIndex(registry, i.key, acquired, admission)
 	}
 	if err != nil {
 		acquired.StopHostSink()

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Publish bus summary, messages, periodicity and raw identification evidence
+  under the native eBUS query root. Include retained startup and native
+  source-selection status. Keep retained counts when limiting items.
+  Refs #662.
+
 - Bound eBUS shutdown to two seconds for owned work to drain and two seconds
   for transport close proof. Fence the proxy before withdrawing admission and
   retain per-key admission and polling registrations across rebuilds. Closes #666.

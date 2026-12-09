@@ -33,7 +33,7 @@ type energyReadSource interface {
 }
 
 // RegisterQueryView publishes the instance-scoped native fields declared by the query view.
-func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource) error {
+func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource, bus ...QueryViewRoot) error {
 	query := map[string]viewRoot{
 		"zones":                         viewGetter(source.Zones),
 		"dhw":                           viewGetter(source.DHW),
@@ -53,6 +53,9 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 	if energy, ok := source.(energyReadSource); ok {
 		query["energy_totals"] = contextualViewGetter(energy.EnergyTotalsForRead)
 	}
+	for _, root := range bus {
+		query[root.name] = root.reader
+	}
 	records := make(map[string]string, len(viewTreeNodes))
 	for _, record := range viewTreeNodes {
 		records[record.GoType] = record.Key.Local
@@ -66,6 +69,9 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 		}
 		root, present := query[attr.Field]
 		if !present {
+			if len(bus) == 0 && isBusQueryRecord(attr.GoType) {
+				continue
+			}
 			return fmt.Errorf("no retained reader for %s", attr.Key.Local)
 		}
 		if err := index.add(attr, viewPath{root: &root}, root.fieldType); err != nil {
@@ -75,9 +81,25 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 	return index.register(registry, instance)
 }
 
+// QueryViewRoot binds a driver-owned record to a query field descriptor.
+type QueryViewRoot struct {
+	name   string
+	reader viewRoot
+}
+
+// BusQueryRoot binds a retained bus reader and its optional limit projection.
+func BusQueryRoot[T any](name string, get func() T, limit semdriver.ViewProjector, available bool) QueryViewRoot {
+	root := viewGetter(get)
+	root.limit = limit
+	root.unavailable = !available
+	return QueryViewRoot{name: name, reader: root}
+}
+
 type viewRoot struct {
-	get       func(context.Context) reflect.Value
-	fieldType reflect.Type
+	get         func(context.Context) reflect.Value
+	fieldType   reflect.Type
+	limit       semdriver.ViewProjector
+	unavailable bool
 }
 
 func viewGetter[T any](get func() T) viewRoot {
@@ -106,6 +128,9 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	viewType, element, err := index.viewType(fieldType)
 	if err != nil {
 		return fmt.Errorf("%s: %w", attr.Key.Local, err)
+	}
+	if viewType.List && isBusQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
+		viewType.Nullable = false
 	}
 	index.paths[attr.Key.Local] = append(index.paths[attr.Key.Local], path)
 	index.types[attr.Key.Local] = viewType
@@ -152,7 +177,7 @@ func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewTyp
 }
 
 func (index *queryViewIndex) recordName(t reflect.Type) string {
-	if t.Kind() == reflect.Struct && t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() {
+	if t.Kind() == reflect.Struct && (t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() || isBusQueryRecord(t.Name())) {
 		return index.records[t.Name()]
 	}
 	return ""
@@ -208,7 +233,14 @@ func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instanc
 			spec.Records = append(spec.Records, semdriver.ViewRecord{Name: recordName})
 		}
 		record := &spec.Records[position]
-		record.Fields = append(record.Fields, semdriver.ViewField{Name: attr.Field, Type: shape, Unit: attr.Unit, Member: key})
+		field := semdriver.ViewField{Name: attr.Field, Type: shape, Unit: attr.Unit, Member: key}
+		if attr.Record == "query" {
+			if limit := index.paths[attr.Key.Local][0].root.limit; limit != nil {
+				field.Inputs = []semdriver.ViewInput{{Name: "limit", Type: semdriver.ViewInputInt32}}
+				field.Project = limit
+			}
+		}
+		record.Fields = append(record.Fields, field)
 	}
 	return registry.View(spec)
 }
@@ -218,6 +250,9 @@ func (index *queryViewIndex) reader(attr viewField) semdriver.NativeReader {
 		var values []reflect.Value
 		snapshots := map[*viewRoot]reflect.Value{}
 		for _, path := range index.paths[attr.Key.Local] {
+			if path.root.unavailable {
+				continue
+			}
 			snapshot, held := snapshots[path.root]
 			if !held {
 				snapshot = path.root.get(ctx)

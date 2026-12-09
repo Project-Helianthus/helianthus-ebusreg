@@ -1,0 +1,13 @@
+{
+  "catalog_version": "v1.0-locked",
+  "commands": [
+    {
+      "id": "ebus_standard.golden.alpha",
+      "name": "Alpha",
+      "pb": 3,
+      "safety_class": "read_only_bus_load",
+      "sb": 4
+    }
+  ],
+  "namespace": "ebus_standard"
+}

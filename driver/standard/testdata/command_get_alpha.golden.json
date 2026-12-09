@@ -1,0 +1,30 @@
+{
+  "catalog_version": "v1.0-locked",
+  "command": {
+    "description": "alpha command for golden tests",
+    "id": "ebus_standard.golden.alpha",
+    "identity": {
+      "answer_policy": "answer_required",
+      "broadcast_or_addressed": "addressed",
+      "direction": "request",
+      "length_prefix_mode": "none",
+      "namespace": "ebus_standard",
+      "pb": 3,
+      "request_or_response_role": "initiator",
+      "sb": 4,
+      "selector_decoder": "none",
+      "selector_path": "",
+      "service_variant": "start_counts",
+      "telegram_class": "addressed",
+      "transport_capability_requirements": [
+        "master_slave"
+      ],
+      "version": "v1.0-locked"
+    },
+    "name": "Alpha",
+    "request": [],
+    "response": [],
+    "safety_class": "read_only_bus_load"
+  },
+  "namespace": "ebus_standard"
+}

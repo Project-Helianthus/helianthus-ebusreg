@@ -103,7 +103,10 @@
         "driver/ebus_bus_view_records.go",
         "driver/ebus_bus_view_records_test.go",
         "driver/vaillant/owner/acquisition_bus.go",
-        "driver/vaillant/owner/acquisition_bus_test.go"
+        "driver/vaillant/owner/acquisition_bus_test.go",
+        "driver/standard/services.go",
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -201,7 +204,10 @@
         "driver/ebus_bus_view_records.go",
         "driver/ebus_bus_view_records_test.go",
         "driver/vaillant/owner/acquisition_bus.go",
-        "driver/vaillant/owner/acquisition_bus_test.go"
+        "driver/vaillant/owner/acquisition_bus_test.go",
+        "driver/standard/services.go",
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

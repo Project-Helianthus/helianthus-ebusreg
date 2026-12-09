@@ -728,10 +728,210 @@
     "driver/vaillant/owner/acquisition_bus.go",
     "driver/vaillant/owner/acquisition_bus_test.go",
     "driver/ebus_stop_bounds.go",
-    "driver/ebus_stop_bounds_test.go"
+    "driver/ebus_stop_bounds_test.go",
+    "driver/standard/services.go",
+    "driver/standard/services_test.go",
+    "driver/standard/services_catalog_test.go",
+    "driver/standard/testdata/command_get_alpha.golden.json",
+    "driver/standard/testdata/commands_list_pb03.golden.json",
+    "driver/standard/testdata/decode_alpha.golden.json",
+    "driver/standard/testdata/services_list.golden.json"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 15,
+        "declaration": "ErrUnknownCommand"
+      },
+      "current_name": "ErrUnknownCommand",
+      "target": "ErrUnknownCommand",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "ErrInvalidPayload"
+      },
+      "current_name": "ErrInvalidPayload",
+      "target": "ErrInvalidPayload",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "Server"
+      },
+      "current_name": "Server",
+      "target": "Server",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 26,
+        "declaration": "NewServer"
+      },
+      "current_name": "NewServer",
+      "target": "NewServer",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 31,
+        "declaration": "ServicesList"
+      },
+      "current_name": "ServicesList",
+      "target": "ServicesList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 57,
+        "declaration": "CommandsList"
+      },
+      "current_name": "CommandsList",
+      "target": "CommandsList",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 86,
+        "declaration": "CommandGet"
+      },
+      "current_name": "CommandGet",
+      "target": "CommandGet",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 99,
+        "declaration": "DecodeInput"
+      },
+      "current_name": "DecodeInput",
+      "target": "DecodeInput",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/services.go",
+      "identity": {
+        "lexical_location": 108,
+        "declaration": "Decode"
+      },
+      "current_name": "Decode",
+      "target": "Decode",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/services.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/services_test.go",
+        "driver/standard/services_catalog_test.go"
+      ]
+    },
     {
       "owning_file": "driver/ebus_address_table.go",
       "identity": {

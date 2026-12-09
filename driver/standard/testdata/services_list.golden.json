@@ -1,0 +1,13 @@
+{
+  "catalog_version": "v1.0-locked",
+  "namespace": "ebus_standard",
+  "plan_sha256": "9e0a29bb76d99f551904b05749e322aa\u0066d3972621858aa6d1acbe49b9ef37305",
+  "services": [
+    {
+      "command_count": 1,
+      "description": "golden fixture",
+      "name": "Service Data",
+      "pb": 3
+    }
+  ]
+}

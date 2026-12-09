@@ -10,7 +10,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
-var ebusFactoryViewRegistrations = [...]func(semdriver.NativeRegistry, semdriver.InstanceKey, output.ViewSource) error{
+var ebusFactoryViewRegistrations = [...]func(semdriver.NativeRegistry, semdriver.InstanceKey, output.ViewSource, ...output.QueryViewRoot) error{
 	output.RegisterQueryView,
 }
 
@@ -121,7 +121,7 @@ vaillant/output/cache.go iN4GnySSMX1FMEeTfI01vZDWqUYMsE6dHXvKAEtmDXo NewSemantic
 vaillant/output/cache_hydration.go v06mLZjnG29EH/DY0N9BeCsonPqKkrjxr1SRRKgQ8v4 CacheHydrationFromSnapshot BoilerSnapshotFromGraphQL CacheZones
 vaillant/output/codecs.go dW2GYFRBeNcBcVs6oomQhYijo4IuE32LE6oAy3trUfI circuitStateNames CircuitsManagedByFunctionModule ResolveAssociatedCircuitInstance HasLiveCylinderEvidence DecodeDhwMode
 vaillant/output/controller_config_registration.go ynmra0bj8jYkVDHP0jUX0iybVidlC/j9mnx/5vQ+JMU DeclareControllerConfigMethods
-vaillant/output/descriptors.go V5YHZAaexXPdkXDFbneVXpAGqIhzJxJ50i4qMK8+7Mw viewTreeNodes viewAttributes viewMethods
+vaillant/output/descriptors.go erQLNf81gSVry6yO0RfJ2X/ZZk1uw3Q9iiniwi7uVzM viewTreeNodes viewAttributes viewMethods
 vaillant/output/doc.go onwqBnwqHKO1n4zT8//rHEMRLTJ+RpPvtAfIdBWVbhs
 vaillant/output/function_module.go 0s9XVwszeZ+pYmaIlwr5THGc8ejN87SX4PHJhmjYHS4 SolarStatusFromSnapshot CylinderStatusesFromSnapshots PublishedFunctionModuleInterpretation
 vaillant/output/graphql_records.go 1OvuGZ7cn27dMj78MjXdgjkifnvtWc2AunLxg39Y7B8 NormalizeVaillantRegulatorCapability
@@ -137,7 +137,7 @@ vaillant/output/pointers.go uYV9gw/KARJLP5YVh7o3h7fh/9ZdfXthTMyMErVbCyQ CloneBoo
 vaillant/output/schedule_registration.go BxQWogkdgaioE+XoUshWUcTpLN4jnbEX/q/zcb4yIiQ DeclareScheduleMethods
 vaillant/output/schedules.go XWGkRM2t4XoT0zhi4RquWhO+/fH52i3m6omPBlg8drU ScheduleProgramsFromNative ScheduleDayFromNative TimeProgramSlotsFromMCP MCPTimeProgramResult
 vaillant/output/view_comparisons.go q1zL01WWyZZr6bBvi+14qUBs76OEFDOkPQnuhyWoB/A AdapterHardwareInfoFromNative CircuitsEqual DeriveCircuitManagingDevice DhwEquals RadioDevicesEqual ZoneEquals
-vaillant/output/view_registration.go gEmbsEr8x40dBTv9nKYyO8VCxNBjOMNox+L250LtD6A RegisterQueryView
+vaillant/output/view_registration.go EXMEh7fniKgqnSY6l5hv2me6dThzSp58uzfRVBuGOQ8 RegisterQueryView BusQueryRoot
 vaillant/output/views.go gNgu3tqWL5ECxdqCuljT9HwVMP6z6y/LnU8wTehVA3U ZoneFromView DhwStatusFromSnapshot CircuitStatusFromSnapshot RadioDeviceFromSnapshot BoilerStatusFromSnapshot BoilerStatusEquals SystemStatusEquals SystemStatusFromView RegulatorCapabilityFromNative
 vaillant/writes/boiler_temperature.go bx+YdxjGUB8l38OGVYnGauLNeeZLQB+j3qJ98UvujtQ BoilerTemperatureNotSent BoilerTemperaturePayload ExchangeBoilerTemperature
 vaillant/writes/compound_executors.go aLqppMLAC+ZdVbFL/FJI3dt2PHRseMXMok2Vnrbs8jg NewCompound

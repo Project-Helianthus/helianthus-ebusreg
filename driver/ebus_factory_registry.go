@@ -14,9 +14,10 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-func registerFactoryIndex(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, acquired *owner.Acquisition) error {
+func registerFactoryIndex(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, acquired *owner.Acquisition, admission func() busAdmissionTransition) error {
+	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"], admission: admission}
 	for _, register := range ebusFactoryViewRegistrations {
-		if err := register(registry, instance, acquired.RetainedView()); err != nil {
+		if err := register(registry, instance, acquired.RetainedView(), bus.roots()...); err != nil {
 			return err
 		}
 	}

@@ -46,6 +46,10 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 		"schedules":                     {Name: "ebusreg_schedule_status", Record: true, Nullable: true},
 		"adapter_hardware_info":         {Name: "ebusreg_adapter_hardware_info", Record: true, Nullable: true},
 		"vaillant_regulator_capability": {Name: "String"},
+		"bus_summary":                   {Name: "ebusreg_bus_summary", Record: true, Nullable: true},
+		"bus_messages":                  {Name: "ebusreg_bus_messages_list", Record: true, Nullable: true},
+		"bus_periodicity":               {Name: "ebusreg_bus_periodicity_list", Record: true, Nullable: true},
+		"bus_identification_evidence":   {Name: "ebusreg_bus_identification_evidence", Record: true},
 	}
 	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
 		bound := &indexedRegistry{

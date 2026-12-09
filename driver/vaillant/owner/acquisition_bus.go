@@ -1,6 +1,23 @@
 package owner
 
-import "github.com/Project-Helianthus/helianthus-ebusgo/engine"
+import (
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+)
+
+// BusStartupSnapshot returns the fields of the retained startup status in one read.
+func (a *Acquisition) BusStartupSnapshot() (phase, reason string, cacheEpoch, liveEpoch uint64, updatedAt time.Time) {
+	state := publicationOwner(a.poller).state
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return string(state.phase), state.startupReason, state.cacheEpoch, state.liveEpoch, state.startupUpdatedAt
+}
+
+// BusViewAvailability reports which retained bus stores the substrate supplies.
+func (a *Acquisition) BusViewAvailability() (observability, identification bool) {
+	return a.substrate.Observability != nil, a.substrate.IdentificationEvidence != nil
+}
 
 // BusSnapshot returns the engine's bus observability snapshot.
 func (a *Acquisition) BusSnapshot() engine.BusObservabilitySnapshot {

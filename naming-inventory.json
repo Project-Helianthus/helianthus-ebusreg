@@ -456,6 +456,8 @@
     "driver/ebus_document_sink.go",
     "driver/ebus_document_sink_test.go",
     "driver/ebus_instance.go",
+    "driver/ebus_attempt_events.go",
+    "driver/ebus_attempt_events_test.go",
     "driver/ebus_start_failure.go",
     "driver/ebus_start_failure_test.go",
     "driver/ebus_terminal_failure.go",
@@ -222196,6 +222198,48 @@
       ]
     },
     {
+      "owning_file": "driver/ebus_attempt_events.go",
+      "identity": {
+        "lexical_location": 14,
+        "declaration": "AttemptObserver"
+      },
+      "current_name": "AttemptObserver",
+      "target": "AttemptObserver",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_attempt_events.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_attempt_events_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_attempt_events.go",
+      "identity": {
+        "lexical_location": 28,
+        "declaration": "AttachAttemptObserver"
+      },
+      "current_name": "AttachAttemptObserver",
+      "target": "AttachAttemptObserver",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_attempt_events.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_attempt_events_test.go"
+      ]
+    },
+    {
       "owning_file": "driver/ebus_start_failure.go",
       "identity": {
         "lexical_location": 12,
@@ -222213,6 +222257,7 @@
       "status": "unchanged",
       "open_question": "",
       "consumer_files": [
+        "driver/ebus_attempt_events.go",
         "driver/ebus_instance.go",
         "driver/ebus_start_failure_test.go"
       ]
@@ -222388,7 +222433,7 @@
     {
       "owning_file": "driver/ebus_terminal_failure.go",
       "identity": {
-        "lexical_location": 94,
+        "lexical_location": 101,
         "declaration": "TerminalFailure"
       },
       "current_name": "TerminalFailure",
@@ -222409,7 +222454,7 @@
     {
       "owning_file": "driver/ebus_terminal_failure.go",
       "identity": {
-        "lexical_location": 102,
+        "lexical_location": 109,
         "declaration": "TerminalFailureDetail"
       },
       "current_name": "TerminalFailureDetail",

@@ -20,6 +20,9 @@ type terminalFailure struct {
 	done        chan struct{}
 	adapterLost <-chan transport.LossTrigger
 	detail      semdriver.FailureDetail
+	trigger     transport.LossTrigger
+	attempts    *attemptObserverRegistration
+	generation  int
 	stopped     bool
 }
 
@@ -68,6 +71,10 @@ func (failure *terminalFailure) report(trigger transport.LossTrigger, _ error) {
 		class = semdriver.FailureTransportClosed
 	}
 	failure.detail = semdriver.FailureDetail{Class: class, Cause: "connection lost (" + string(trigger) + ")"}
+	failure.trigger = trigger
+	if failure.attempts != nil {
+		failure.attempts.lost(string(trigger), failure.generation)
+	}
 	close(failure.done)
 }
 

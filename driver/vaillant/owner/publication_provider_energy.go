@@ -139,21 +139,24 @@ func (provider *retainedSemanticState) ApplyEnergyFromRegister(key energyMergeKe
 	return provider.applyEnergyFromRegister(key, kwh, nil)
 }
 
-func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKey, kwh float64, forward func(HostSink)) bool {
+func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKey, kwh float64, forward func(HostSink, time.Time)) bool {
 	if provider == nil || provider.energyMerge == nil {
 		return false
 	}
-	now := provider.energyNow()
+	observedAt := provider.energyNow()
 	provider.mu.Lock()
-	if sink := provider.hostSink.active(); sink != nil && forward != nil {
-		forward(sink)
+	if observedAt.IsZero() {
+		observedAt = time.Now()
 	}
-	accepted := provider.energyMerge.Apply(key, kwh, energySourceRegister, now)
+	if sink := provider.hostSink.active(); sink != nil && forward != nil {
+		forward(sink, observedAt)
+	}
+	accepted := provider.energyMerge.Apply(key, kwh, energySourceRegister, observedAt)
 	provider.mu.Unlock()
 	if !accepted {
 		return false
 	}
-	provider.retainEnergySnapshot(now)
+	provider.retainEnergySnapshot(observedAt)
 	return true
 }
 

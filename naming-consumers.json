@@ -5130,6 +5130,10 @@
       "graphql_scalars": ["String", "Boolean", "Int", "Float"],
       "local_root_members": "query.*",
       "document_sink_callback": "BroadcastAt(plane string, values map[string]any, observedAt time.Time)",
+      "document_sink_register_callbacks": [
+        "LifetimeEnergyAt(channel, usage string, kwh float64, observedAt time.Time)",
+        "WindowEnergyAt(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time)"
+      ],
       "document_sink_read_reference": "EnergyReadReference(context.Context) time.Time, zero time uses the driver clock"
     },
     "standard07": "Only outdoor_temperature for the matched 0700/0702 quantities; old keys absent.",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let document sinks receive the retained driver's ingestion time for lifetime
+  and window energy registers through `LifetimeEnergyAt` and `WindowEnergyAt`.
+  The window reference still dates the register key. Closes #703.
+
 - Confirm late eBUS controllers from passive evidence on driver-owned buses,
   register the confirmed devices, refresh router planes and queue discovery.
   Closes #660.

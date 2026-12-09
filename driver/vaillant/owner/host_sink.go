@@ -53,6 +53,11 @@ type HostSink interface {
 	PublishRadioDevicesUpdate([]output.RadioDevice)
 }
 
+type timestampedRegisterHostSink interface {
+	ApplyLifetimeEnergyAt(channel, usage string, kwh float64, observedAt time.Time)
+	ApplyWindowEnergyAt(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time)
+}
+
 type hostSinkDelivery struct {
 	sink    HostSink
 	stopped atomic.Bool

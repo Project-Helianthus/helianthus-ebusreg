@@ -103,7 +103,7 @@ func TestLentStartupScanBarrierGatesAdapterInfoAfterAutomaticAdmission(t *testin
 		lentStartupInfo: make(lentStartupInfo, 8),
 	}
 	factory := NewLentFactory(func(context.Context) (any, any, any, any, func() int, func() string, error) {
-		bus := protocol.NewBus(wire, protocol.BusConfig{}, 1)
+		bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
 		bus.Run(ctx)
 		return registry.NewDeviceRegistry(nil), bus, wire, nil, nil, nil, nil
 	})

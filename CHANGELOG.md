@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Report eBUS startup unit failures to a per-instance host hook and retain the
+  first failed unit as the instance condition until rebuild. Closes #668.
+
 - Keep broadcast supervisor health degraded while any running eBUS instance
   has degraded broadcast supervision. Retire each contribution when its
   instance stops. Closes #690.

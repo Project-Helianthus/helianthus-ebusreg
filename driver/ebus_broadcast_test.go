@@ -175,24 +175,11 @@ func TestOwnedPassiveBroadcastSkipsDisabledUnsupportedAndLent(t *testing.T) {
 
 func TestOwnedPassiveBroadcastOverflowResubscribesAndRecoversOnEvent(t *testing.T) {
 	stream := newPassiveFixtureStream()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	eventRouter := fullBroadcastRouter(t)
 	metrics := ownedBroadcastMetrics()
 	faultsBefore := broadcastMetricCount(metrics.faults, "router_overflow")
 	resubscribesBefore := metrics.resubscribes.Value()
-	lane, err := startOwnedBroadcastRouting(ctx, owner.Config{BroadcastListen: true}, owner.Substrate{
-		Router: eventRouter, PassiveTransport: stream,
-	}, nil)
-	if err != nil || lane == nil {
-		t.Fatalf("start routing: lane=%v err=%v", lane, err)
-	}
-	t.Cleanup(func() {
-		lane.detach()
-		if err := lane.reconstructor.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	startOwnedBroadcastFixture(t, stream, eventRouter)
 	frame := substrateEnergyBroadcast()
 	stream.exchange(t, frame, nil)
 	waitSubstrate(t, "router overflow and resubscription", func() bool {
@@ -212,6 +199,66 @@ func TestOwnedPassiveBroadcastOverflowResubscribesAndRecoversOnEvent(t *testing.
 	default:
 		t.Fatal("no broadcast routed after resubscription")
 	}
+}
+
+func TestOwnedPassiveBroadcastHealthAcrossInstances(t *testing.T) {
+	metrics := ownedBroadcastMetrics()
+	const terminalTransition = "healthy->degraded:resubscribe_failed"
+	terminalBefore := broadcastMetricCount(metrics.transitions, terminalTransition)
+	failed := startOwnedBroadcastFixture(t, newPassiveFixtureStream(), router.NewBusEventRouter(nil))
+	if err := failed.reconstructor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitSubstrate(t, "terminal resubscription failure", func() bool {
+		return metrics.state.Value() == "degraded" &&
+			broadcastMetricCount(metrics.transitions, terminalTransition) == terminalBefore+1
+	})
+
+	peerStream := newPassiveFixtureStream()
+	peerRouter := fullBroadcastRouter(t)
+	queue := peerRouter.Events()
+	<-queue
+	startOwnedBroadcastFixture(t, peerStream, peerRouter)
+	frame := substrateEnergyBroadcast()
+	peerStream.exchange(t, frame, nil)
+	waitSubstrate(t, "peer routes a broadcast", func() bool { return len(queue) == cap(queue) })
+	if got := metrics.state.Value(); got != "degraded" {
+		t.Fatalf("peer startup changed aggregate health to %q, want degraded", got)
+	}
+
+	resubscribesBefore := metrics.resubscribes.Value()
+	peerStream.exchange(t, frame, nil)
+	waitSubstrate(t, "peer overflow and resubscription", func() bool {
+		return metrics.resubscribes.Value() == resubscribesBefore+1
+	})
+	failed.detach()
+	if got := metrics.state.Value(); got != "degraded" {
+		t.Fatalf("stopping the failed instance changed aggregate health to %q while the peer was degraded", got)
+	}
+	for len(queue) > 0 {
+		<-queue
+	}
+	peerStream.exchange(t, frame, nil)
+	waitSubstrate(t, "peer recovery after the failed instance stops", func() bool {
+		return metrics.state.Value() == "healthy"
+	})
+}
+
+func startOwnedBroadcastFixture(t *testing.T, stream *passiveFixtureStream, eventRouter *router.BusEventRouter) *passiveLane {
+	t.Helper()
+	lane, err := startOwnedBroadcastRouting(context.Background(), owner.Config{BroadcastListen: true}, owner.Substrate{
+		Router: eventRouter, PassiveTransport: stream,
+	}, nil)
+	if err != nil || lane == nil {
+		t.Fatalf("start routing: lane=%v err=%v", lane, err)
+	}
+	t.Cleanup(func() {
+		lane.detach()
+		if err := lane.reconstructor.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return lane
 }
 
 func fullBroadcastRouter(t *testing.T) *router.BusEventRouter {
@@ -294,8 +341,9 @@ func TestBroadcastSupervisorResubscribeFailureStaysDegraded(t *testing.T) {
 func newTestBroadcastSupervisor(eventRouter *router.BusEventRouter, window time.Duration) *broadcastSupervisor {
 	return &broadcastSupervisor{
 		router: eventRouter, recoveryWindow: window,
-		metrics: broadcastSupervisorMetrics{
+		metrics: &broadcastSupervisorMetrics{
 			state: new(expvar.String), transitions: new(expvar.Map), faults: new(expvar.Map), resubscribes: new(expvar.Int),
+			degraded: make(map[*broadcastSupervisor]struct{}),
 		},
 	}
 }

@@ -1108,7 +1108,7 @@
     {
       "owning_file": "driver/ebus_broadcast.go",
       "identity": {
-        "lexical_location": 26,
+        "lexical_location": 28,
         "occurrence": 0
       },
       "current_name": "observe_first_broadcast_supervisor_state",
@@ -1127,7 +1127,7 @@
     {
       "owning_file": "driver/ebus_broadcast.go",
       "identity": {
-        "lexical_location": 27,
+        "lexical_location": 29,
         "occurrence": 0
       },
       "current_name": "observe_first_broadcast_supervisor_transitions_total",
@@ -1146,7 +1146,7 @@
     {
       "owning_file": "driver/ebus_broadcast.go",
       "identity": {
-        "lexical_location": 28,
+        "lexical_location": 30,
         "occurrence": 0
       },
       "current_name": "observe_first_broadcast_supervisor_faults_total",
@@ -1165,7 +1165,7 @@
     {
       "owning_file": "driver/ebus_broadcast.go",
       "identity": {
-        "lexical_location": 29,
+        "lexical_location": 31,
         "occurrence": 0
       },
       "current_name": "observe_first_broadcast_supervisor_resubscribe_total",

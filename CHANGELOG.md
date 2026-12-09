@@ -2,13 +2,17 @@
 
 ## Unreleased
 
+- Return null observation age and timestamp for unobserved energy points and
+  empty monthly and yearly value lists in the declared energy query view.
+  Closes #713.
+
 - Let hosts list eBUS standard services and commands, look up a command by ID,
   and identify observed payloads through the driver catalog. Closes #669.
 
 - Publish bus summary, messages, periodicity and raw identification evidence
   under the native eBUS query root. Include retained startup and native
   source-selection status. Keep retained counts when limiting items.
-  Closes #662.
+  Refs #662.
 
 - Bound eBUS shutdown to two seconds for owned work to drain and two seconds
   for transport close proof. Fence the proxy before withdrawing admission and

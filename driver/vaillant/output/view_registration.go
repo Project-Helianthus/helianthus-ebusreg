@@ -132,6 +132,9 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	if viewType.List && isBusQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
 		viewType.Nullable = false
 	}
+	if isEnergyQueryObservationField(attr) {
+		viewType.Nullable = true
+	}
 	index.paths[attr.Key.Local] = append(index.paths[attr.Key.Local], path)
 	index.types[attr.Key.Local] = viewType
 	if !viewType.Record {
@@ -262,7 +265,7 @@ func (index *queryViewIndex) reader(attr viewField) semdriver.NativeReader {
 				snapshot = path.root.get(ctx)
 				snapshots[path.root] = snapshot
 			}
-			values = retainedValues(snapshot, path.fields, values)
+			values = retainedValues(snapshot, path.fields, attr, values)
 		}
 		switch len(values) {
 		case 0:
@@ -275,27 +278,33 @@ func (index *queryViewIndex) reader(attr viewField) semdriver.NativeReader {
 	}
 }
 
-func retainedValues(value reflect.Value, fields []int, out []reflect.Value) []reflect.Value {
+func retainedValues(value reflect.Value, fields []int, attr viewField, out []reflect.Value) []reflect.Value {
 	if len(fields) == 0 {
 		return append(out, value)
 	}
 	switch value.Kind() {
 	case reflect.Pointer:
 		if !value.IsNil() {
-			return retainedValues(value.Elem(), fields, out)
+			return retainedValues(value.Elem(), fields, attr, out)
 		}
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < value.Len(); i++ {
-			out = retainedValues(value.Index(i), fields, out)
+			out = retainedValues(value.Index(i), fields, attr, out)
 		}
 	case reflect.Struct:
-		return retainedValues(value.Field(fields[0]), fields[1:], out)
+		field := value.Field(fields[0])
+		if len(fields) == 1 {
+			return append(out, energyQueryFieldValue(attr, value, field))
+		}
+		return retainedValues(field, fields[1:], attr, out)
 	}
 	return out
 }
 
 func (index *queryViewIndex) encode(value reflect.Value) any {
 	switch value.Kind() {
+	case reflect.Invalid:
+		return nil
 	case reflect.Pointer:
 		if value.IsNil() {
 			return nil
@@ -318,7 +327,8 @@ func (index *queryViewIndex) encode(value reflect.Value) any {
 		record := map[string]any{}
 		for _, attr := range viewAttributes {
 			if attr.Record == name {
-				record[attr.Field] = index.encode(value.FieldByName(attr.GoField))
+				field := energyQueryFieldValue(attr, value, value.FieldByName(attr.GoField))
+				record[attr.Field] = index.encode(field)
 			}
 		}
 		return record

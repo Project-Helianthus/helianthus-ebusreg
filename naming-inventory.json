@@ -456,6 +456,8 @@
     "driver/ebus_document_sink.go",
     "driver/ebus_document_sink_test.go",
     "driver/ebus_instance.go",
+    "driver/ebus_start_failure.go",
+    "driver/ebus_start_failure_test.go",
     "driver/vaillant/output/descriptors.go",
     "driver/vaillant/output/view_registration.go",
     "driver/vaillant/owner/acquisition_admission.go",
@@ -222189,6 +222191,196 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_revalidate_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 12,
+        "declaration": "StartFailure"
+      },
+      "current_name": "StartFailure",
+      "target": "StartFailure",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance.go",
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 16,
+        "declaration": "Error"
+      },
+      "current_name": "Error",
+      "target": "Error",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 18,
+        "declaration": "Unwrap"
+      },
+      "current_name": "Unwrap",
+      "target": "Unwrap",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 20,
+        "declaration": "Retryable"
+      },
+      "current_name": "Retryable",
+      "target": "Retryable",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 22,
+        "declaration": "ConfigRejected"
+      },
+      "current_name": "ConfigRejected",
+      "target": "ConfigRejected",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 24,
+        "declaration": "Category"
+      },
+      "current_name": "Category",
+      "target": "Category",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 26,
+        "declaration": "Cause"
+      },
+      "current_name": "Cause",
+      "target": "Cause",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 28,
+        "declaration": "Handshake"
+      },
+      "current_name": "Handshake",
+      "target": "Handshake",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_start_failure.go",
+      "identity": {
+        "lexical_location": 30,
+        "declaration": "FailureDetail"
+      },
+      "current_name": "FailureDetail",
+      "target": "FailureDetail",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_start_failure.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_start_failure_test.go"
       ]
     }
   ],

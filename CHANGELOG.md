@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Give planned eBUS instances fast and persistent start retries. Report a
+  failed driver-owned open with its failure class and redacted cause.
+  Reject invalid transport settings before dialing. Closes #663.
+
 - Let document sinks receive the retained driver's ingestion time for lifetime
   and window energy registers through `LifetimeEnergyAt` and `WindowEnergyAt`.
   The window reference still dates the register key. Closes #703.

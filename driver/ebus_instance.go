@@ -79,6 +79,9 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	i.factory.mu.Unlock()
 	substrate, err := open(ctx, cfg)
 	if err != nil {
+		if i.factory.ownedTransport {
+			return &StartFailure{err: err}
+		}
 		return err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))

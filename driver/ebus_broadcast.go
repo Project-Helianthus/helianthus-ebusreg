@@ -19,14 +19,17 @@ type broadcastSupervisorMetrics struct {
 	transitions  *expvar.Map
 	faults       *expvar.Map
 	resubscribes *expvar.Int
+	stateMu      sync.Mutex
+	degraded     map[*broadcastSupervisor]struct{}
 }
 
-var ownedBroadcastMetrics = sync.OnceValue(func() broadcastSupervisorMetrics {
-	return broadcastSupervisorMetrics{
+var ownedBroadcastMetrics = sync.OnceValue(func() *broadcastSupervisorMetrics {
+	return &broadcastSupervisorMetrics{
 		state:        broadcastMetric("observe_first_broadcast_supervisor_state", expvar.NewString),
 		transitions:  broadcastMetric("observe_first_broadcast_supervisor_transitions_total", expvar.NewMap),
 		faults:       broadcastMetric("observe_first_broadcast_supervisor_faults_total", expvar.NewMap),
 		resubscribes: broadcastMetric("observe_first_broadcast_supervisor_resubscribe_total", expvar.NewInt),
+		degraded:     make(map[*broadcastSupervisor]struct{}),
 	}
 })
 
@@ -66,18 +69,19 @@ func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, subst
 		return lane, err
 	}
 	done := make(chan struct{})
-	detach := lane.detach
-	lane.detach = func() {
-		cancel()
-		<-done
-		if detach != nil {
-			detach()
-		}
-	}
 	supervisor := broadcastSupervisor{
 		router:         substrate.Router,
 		metrics:        ownedBroadcastMetrics(),
 		recoveryWindow: broadcastSupervisorRecoveryWindow,
+	}
+	detach := lane.detach
+	lane.detach = func() {
+		cancel()
+		<-done
+		supervisor.setDegraded(false)
+		if detach != nil {
+			detach()
+		}
 	}
 	go func() {
 		defer close(done)
@@ -88,13 +92,13 @@ func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, subst
 
 type broadcastSupervisor struct {
 	router         *router.BusEventRouter
-	metrics        broadcastSupervisorMetrics
+	metrics        *broadcastSupervisorMetrics
 	recoveryWindow time.Duration
 	recovery       *time.Timer
 }
 
 func (supervisor *broadcastSupervisor) run(ctx context.Context, subscription *engine.PassiveClassifiedSubscription, subscribe func() (*engine.PassiveClassifiedSubscription, error)) {
-	supervisor.metrics.state.Set("healthy")
+	supervisor.setDegraded(false)
 	defer supervisor.stopRecovery()
 	for supervisor.consume(ctx, subscription) && ctx.Err() == nil {
 		next, err := subscribe()
@@ -152,7 +156,7 @@ func (supervisor *broadcastSupervisor) markDegraded(reason string) {
 	if supervisor.recovery == nil {
 		supervisor.metrics.transitions.Add("healthy->degraded:"+reason, 1)
 	}
-	supervisor.metrics.state.Set("degraded")
+	supervisor.setDegraded(true)
 	supervisor.stopRecovery()
 	if reason != "resubscribe_failed" {
 		supervisor.recovery = time.NewTimer(supervisor.recoveryWindow)
@@ -163,8 +167,24 @@ func (supervisor *broadcastSupervisor) markHealthy(reason string) {
 	if supervisor.recovery != nil {
 		supervisor.stopRecovery()
 		supervisor.metrics.transitions.Add("degraded->healthy:"+reason, 1)
-		supervisor.metrics.state.Set("healthy")
+		supervisor.setDegraded(false)
 	}
+}
+
+func (supervisor *broadcastSupervisor) setDegraded(degraded bool) {
+	metrics := supervisor.metrics
+	metrics.stateMu.Lock()
+	defer metrics.stateMu.Unlock()
+	if degraded {
+		metrics.degraded[supervisor] = struct{}{}
+	} else {
+		delete(metrics.degraded, supervisor)
+	}
+	if len(metrics.degraded) > 0 {
+		metrics.state.Set("degraded")
+		return
+	}
+	metrics.state.Set("healthy")
 }
 
 func (supervisor *broadcastSupervisor) stopRecovery() {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep broadcast supervisor health degraded while any running eBUS instance
+  has degraded broadcast supervision. Retire each contribution when its
+  instance stops. Closes #690.
+
 - Expose proxy listener readiness, adapter diagnostics and substrate ownership
   by eBUS instance key. Preserve cumulative adapter totals across rebuilds and
   stops. Closes #667.

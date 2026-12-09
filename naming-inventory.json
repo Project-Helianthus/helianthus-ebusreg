@@ -739,10 +739,111 @@
     "driver/standard/testdata/command_get_alpha.golden.json",
     "driver/standard/testdata/commands_list_pb03.golden.json",
     "driver/standard/testdata/decode_alpha.golden.json",
-    "driver/standard/testdata/services_list.golden.json"
+    "driver/standard/testdata/services_list.golden.json",
+    "driver/standard/responder_capability.go",
+    "driver/standard/responder_capability_test.go"
   ],
   "coverage": "Lexical rows retain documentary before-change locations; exact structured emissions below cover the bounded naming change. Unclassified names remain provisional; no ecosystem-wide compliance is claimed.",
   "rows": [
+    {
+      "owning_file": "driver/standard/responder_capability.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "ResponderCapability"
+      },
+      "current_name": "ResponderCapability",
+      "target": "ResponderCapability",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/responder_capability.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/responder_capability_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/standard/responder_capability.go",
+      "identity": {
+        "lexical_location": 13,
+        "declaration": "ActiveResponder"
+      },
+      "current_name": "ActiveResponder",
+      "target": "ActiveResponder",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/responder_capability.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/standard/responder_capability.go",
+      "identity": {
+        "lexical_location": 21,
+        "declaration": "ActiveRefusal"
+      },
+      "current_name": "ActiveRefusal",
+      "target": "ActiveRefusal",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/responder_capability.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/standard/responder_capability.go",
+      "identity": {
+        "lexical_location": 27,
+        "declaration": "TransportRow"
+      },
+      "current_name": "TransportRow",
+      "target": "TransportRow",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/responder_capability.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/standard/responder_capability.go",
+      "identity": {
+        "lexical_location": 37,
+        "declaration": "ResponderCapabilityFor"
+      },
+      "current_name": "ResponderCapabilityFor",
+      "target": "ResponderCapabilityFor",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/standard/responder_capability.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/standard/responder_capability_test.go"
+      ]
+    },
     {
       "owning_file": "driver/standard/services.go",
       "identity": {

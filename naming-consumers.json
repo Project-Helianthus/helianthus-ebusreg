@@ -110,7 +110,9 @@
         "driver/vaillant/owner/acquisition_bus_test.go",
         "driver/standard/services.go",
         "driver/standard/services_test.go",
-        "driver/standard/services_catalog_test.go"
+        "driver/standard/services_catalog_test.go",
+        "driver/standard/responder_capability.go",
+        "driver/standard/responder_capability_test.go"
       ],
       "missing_files": [],
       "textual_hit_files": [
@@ -215,7 +217,9 @@
         "driver/vaillant/owner/acquisition_bus_test.go",
         "driver/standard/services.go",
         "driver/standard/services_test.go",
-        "driver/standard/services_catalog_test.go"
+        "driver/standard/services_catalog_test.go",
+        "driver/standard/responder_capability.go",
+        "driver/standard/responder_capability_test.go"
       ],
       "generic_or_dynamic_review_paths": [
         "driver/ebus_factory_registry.go",

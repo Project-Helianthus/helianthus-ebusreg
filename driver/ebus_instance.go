@@ -113,9 +113,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	cfg.HostSink = i.factory.startHostSink(i.key)
 	closeLentPassive := i.factory.startLentObservation(i.key, &cfg, &substrate)
 	acquired := owner.NewAcquisition(cfg, substrate)
-	if hold {
-		acquired.HoldStartup()
-	}
 	if i.stepped.enabled {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
@@ -164,18 +161,25 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if !substrate.Lent && substrate.Registry != nil {
 		i.addressTable = NewAddressTable(substrate.Registry)
 	}
+	var localBarrier <-chan struct{}
 	if manualAdmission {
 		i.scanSignals = i.startScan(runCtx, cfg, scanOptions, substrate)
 	} else {
 		hooks = i.withAddressTable(i.withRuntimeRevalidation(hooks))
-		afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
+		localBarrier, afterStart = i.prepareStartupAdmission(acquired, hooks, decision)
 		i.scanSignals = i.startSelectedScan(runCtx, cfg, scanOptions, substrate, decision)
-		if !admissionReleasesBarrier(passiveConfig, decision) {
-			acquired.HoldStartup()
-		}
+		hold = hold || !admissionReleasesBarrier(passiveConfig, decision)
+	}
+	if hold {
+		acquired.HoldStartup()
 	}
 	if !i.stepped.enabled {
-		acquired.SetStartupScanBarrier(i.startupScanBarrier(runCtx, substrate.Lent))
+		if !hold {
+			if localBarrier == nil {
+				localBarrier = i.scanSignals.SemanticBootstrapReady
+			}
+			acquired.SetStartupScanBarrier(i.startupScanBarrier(runCtx, substrate.Lent, localBarrier))
+		}
 		acquired.Begin(runCtx)
 	}
 	i.started = true

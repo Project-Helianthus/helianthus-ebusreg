@@ -7,6 +7,8 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// AttachLentStartupScanBarrier registers the host's scan release signal before Start.
+// The lent instance waits for both this signal and its local startup barrier before polling.
 func (f *Factory) AttachLentStartupScanBarrier(key string, release <-chan struct{}) error {
 	built, err := f.admissionInstance(semdriver.InstanceKey(key))
 	if err != nil {
@@ -21,10 +23,10 @@ func (f *Factory) AttachLentStartupScanBarrier(key string, release <-chan struct
 	return nil
 }
 
-func (i *instance) startupScanBarrier(ctx context.Context, lent bool) <-chan struct{} {
-	bootstrap, hostRelease := i.scanSignals.SemanticBootstrapReady, i.lentStartupScan
+func (i *instance) startupScanBarrier(ctx context.Context, lent bool, localReady <-chan struct{}) <-chan struct{} {
+	hostRelease := i.lentStartupScan
 	if !lent || hostRelease == nil {
-		return bootstrap
+		return localReady
 	}
 	ready := make(chan struct{})
 	i.scanDelayed.Add(1)
@@ -33,7 +35,7 @@ func (i *instance) startupScanBarrier(ctx context.Context, lent bool) <-chan str
 		select {
 		case <-ctx.Done():
 			return
-		case <-bootstrap:
+		case <-localReady:
 		}
 		select {
 		case <-ctx.Done():

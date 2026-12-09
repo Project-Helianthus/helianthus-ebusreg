@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -71,6 +73,88 @@ func TestFactoryAdmissionWithdrawsAndRebindsRecordedRequests(t *testing.T) {
 	admitFactoryInstance(t, built, 0x33, 0x08)
 	runAdmissionDiscovery(t, built)
 	assertAdmissionRequests(t, wire.drainFrames(), 0x33, 0x15, 0x08)
+}
+
+func TestFactoryAdmissionRestartsRuntimeRevalidation(t *testing.T) {
+	const oldSource, oldCompanion, target = 0x31, 0x36, 0x46
+	for _, withdraw := range []bool{false, true} {
+		for _, pair := range [][2]byte{{oldSource, oldCompanion}, {0x33, oldCompanion}, {oldSource, 0x38}, {0x33, 0x38}} {
+			source, companion := pair[0], pair[1]
+			t.Run(fmt.Sprintf("withdraw=%t/source=%02x/companion=%02x", withdraw, source, companion), func(t *testing.T) {
+				built := constructAdmissionFlow(t, `{"protocol":"tcp-plain","scan_source":49,"companion_target":54}`,
+					`{"startup_source_override":49}`, nil, func(frame protocol.Frame) []byte {
+						return revalidationReply(frame).Data
+					})
+				entered, release := make(chan struct{}), make(chan struct{})
+				releaseWorker := sync.OnceFunc(func() { close(release) })
+				defer releaseWorker()
+				upserts := make(chan KnownBusMember, 4)
+				hook := &revalidationHookFixture{
+					self: make(chan RuntimeBusSelf, 4), members: []KnownBusMember{{Addr: target}},
+					onState: sync.OnceFunc(func() {
+						close(entered)
+						<-release
+					}),
+					onUpsert: func(member KnownBusMember) { upserts <- member },
+				}
+				if err := built.factory.AttachRuntimeState(built.key, hook); err != nil {
+					t.Fatal(err)
+				}
+				startSteppedPassFixture(t, built, newIndexedSession(built.key))
+				waitStartupSignal(t, entered, "first worker in runtime hook")
+				assertRuntimeBusSelf(t, hook, oldSource, nil, StartupSourceExplicitValidateOnly)
+				previous := built.revalidationDone
+				if withdraw {
+					if err := built.factory.Withdraw(built.key); err != nil {
+						t.Fatal(err)
+					}
+				}
+				admitFactoryInstance(t, built, source, companion)
+				current := built.revalidationDone
+				if current == nil || current == previous {
+					t.Fatal("successor admission did not install its own worker")
+				}
+				if frames := retainedCallsFrames(built); len(frames) != 0 || len(hook.self) != 0 {
+					t.Fatalf("successor started before the first worker retired: %v", frames)
+				}
+				releaseWorker()
+				waitStartupSignal(t, previous, "retired runtime worker")
+				assertRuntimeBusSelf(t, hook, source, &companion, runtimeHostAdmission)
+				select {
+				case member := <-upserts:
+					if member.Addr != target {
+						t.Fatalf("successor updated unexpected member %+v", member)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("successor did not revalidate the recorded target")
+				}
+				assertSubstrateStop(t, built)
+				waitStartupSignal(t, current, "stopped successor worker")
+				assertAdmissionRejected(t, built.factory, built.key)
+				want := []string{fmt.Sprintf("%02x>%02x 0704:", source, target)}
+				if frames := retainedCallsFrames(built); !slices.Equal(frames, want) ||
+					built.revalidationDone != current || len(hook.self) != 0 || len(upserts) != 0 {
+					t.Fatalf("retired or duplicate worker ran: sends=%v, want=%v", frames, want)
+				}
+			})
+		}
+	}
+}
+
+func TestFactoryAdmissionLeavesInitialHostRevalidationWithHost(t *testing.T) {
+	built, wire := newAdmissionFixture(t, nil)
+	awaitFactoryAdmission(t, built)
+	built.HoldPolling()
+	hook := &revalidationHookFixture{self: make(chan RuntimeBusSelf, 1), members: []KnownBusMember{{Addr: 0x46}}}
+	if err := built.factory.AttachRuntimeState(built.key, hook); err != nil {
+		t.Fatal(err)
+	}
+	startSteppedPassFixture(t, built, newIndexedSession(built.key))
+	admitFactoryInstance(t, built, 0x31, 0x36)
+	assertSubstrateStop(t, built)
+	if built.revalidationDone != nil || len(hook.self) != 0 || len(wire.drainFrames()) != 0 {
+		t.Fatal("the driver started revalidation on a host-owned admission")
+	}
 }
 
 func TestFactoryAdmissionIsScopedToRunningOptedInInstances(t *testing.T) {

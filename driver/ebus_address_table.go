@@ -343,7 +343,12 @@ func (i *AddressTableInserter) maybeInsert(addr byte, role string, observedAt ti
 		return
 	}
 	i.reportObservation(addr, observedAt)
+	slotRole := registry.SlotRoleSlave
+	if role == "initiator" {
+		slotRole = registry.SlotRoleMaster
+	}
 	if _, exists := i.table.Lookup(addr); exists {
+		i.table.reg.RefreshSlotPassiveObservation(addr, slotRole, observedAt)
 		i.maybeAliasCanonicalCompanion(addr)
 		if i.enrichmentIdentityProbeFn != nil {
 			i.enrichmentIdentityProbeFn(addr)
@@ -351,10 +356,6 @@ func (i *AddressTableInserter) maybeInsert(addr byte, role string, observedAt ti
 		return
 	}
 
-	slotRole := registry.SlotRoleSlave
-	if role == "initiator" {
-		slotRole = registry.SlotRoleMaster
-	}
 	i.table.reg.RegisterPassiveObserved(registry.DeviceInfo{Address: addr}, slotRole, observedAt)
 	registrySlot, _ := i.table.reg.LookupSlot(addr)
 	tier, free := canonicalSlotMetadata(addr)

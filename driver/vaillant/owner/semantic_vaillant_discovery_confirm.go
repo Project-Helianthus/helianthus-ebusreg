@@ -159,10 +159,13 @@ func (p *vaillantSemanticPoller) enqueueAddressIdentityProbe(admission context.C
 		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		scanSource, _ := p.sourceAndCompanion()
-		_, err := registryScanDirectedFn(probeCtx, bus, p.reg, scanSource, []byte{probeAddr})
+		entries, err := registryScanDirectedFn(probeCtx, bus, p.reg, scanSource, []byte{probeAddr})
 		if err != nil {
 			log.Printf("semantic_address_identity_probe address=0x%02X status=fail err=%v", probeAddr, err)
 			return
+		}
+		if len(entries) != 0 {
+			p.refreshAdmittedRouterPlanes(ctx)
 		}
 		log.Printf("semantic_address_identity_probe address=0x%02X status=ok", probeAddr)
 		if probeAddr == circuitManagingDeviceFunctionModuleControllerAddress {
@@ -195,6 +198,22 @@ func (p *vaillantSemanticPoller) enqueueAddressIdentityProbe(admission context.C
 			return
 		}
 		log.Printf("semantic_address_identity_probe address=0x%02X status=enqueue_failed err=%v", probeAddr, err)
+	}
+}
+
+// RefreshAdmittedRouterPlanes applies the registry's current subscriptions for an admitted dispatch.
+func (a *Acquisition) RefreshAdmittedRouterPlanes(ctx context.Context) {
+	if admissionFromContext(ctx) != nil {
+		a.poller.refreshAdmittedRouterPlanes(ctx)
+	}
+}
+
+func (p *vaillantSemanticPoller) refreshAdmittedRouterPlanes(ctx context.Context) {
+	if p.routerPlanesRefreshFn != nil && ctx.Err() == nil {
+		source, _ := p.sourceAndCompanion()
+		if p.admissionDispatchCurrent(ctx, source) {
+			p.routerPlanesRefreshFn()
+		}
 	}
 }
 

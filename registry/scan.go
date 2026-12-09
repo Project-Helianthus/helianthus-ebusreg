@@ -70,6 +70,48 @@ func ScanDirected(ctx context.Context, bus ScanBus, registry *DeviceRegistry, so
 
 // Scan performs a 07 04 identification scan over the provided targets.
 func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byte, targets []byte) ([]DeviceEntry, error) {
+	return scan(ctx, bus, registry, source, targets, nil)
+}
+
+// DirectedScanOutcome is the presence evidence from a single target scan.
+type DirectedScanOutcome uint8
+
+// DirectedScanInconclusive means the scan could not establish whether the target is present.
+const (
+	DirectedScanInconclusive DirectedScanOutcome = iota
+	DirectedScanNoReply
+	DirectedScanResponded
+)
+
+// ScanDirectedTarget runs the shared directed scan for one target and reports
+// whether it responded, failed to reply, or could not be assessed.
+func ScanDirectedTarget(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source, target byte) (DirectedScanOutcome, error) {
+	var result directedScanResult
+	_, err := scan(ctx, bus, registry, source, []byte{target}, &result)
+	if err != nil {
+		return DirectedScanInconclusive, err
+	}
+	return result.outcome, nil
+}
+
+type directedScanResult struct {
+	outcome      DirectedScanOutcome
+	invalidReply bool
+}
+
+func (r *directedScanResult) recordError(err error) {
+	r.outcome = DirectedScanInconclusive
+	switch {
+	case errors.Is(err, ebuserrors.ErrBusCollision):
+	case errors.Is(err, ebuserrors.ErrCRCMismatch), errors.Is(err, errScanResponsePayload):
+		r.invalidReply = true
+	case errors.Is(err, ebuserrors.ErrNoSuchDevice), errors.Is(err, ebuserrors.ErrNACK),
+		!r.invalidReply && errors.Is(err, ebuserrors.ErrTimeout):
+		r.outcome = DirectedScanNoReply
+	}
+}
+
+func scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byte, targets []byte, result *directedScanResult) ([]DeviceEntry, error) {
 	if bus == nil {
 		return nil, fmt.Errorf("scan missing bus: %w", ebuserrors.ErrInvalidPayload)
 	}
@@ -99,6 +141,9 @@ func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byt
 			if frameType == protocol.FrameTypeUnknown || isInitiatorCapableAddress(target) {
 				continue
 			}
+			if result != nil && (frameType == protocol.FrameTypeBroadcast || target == source) {
+				continue
+			}
 
 			request := protocol.Frame{
 				Source:    source,
@@ -117,9 +162,16 @@ func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byt
 				return nil, ctx.Err()
 			}
 
+			var info DeviceInfo
+			if err == nil {
+				info, err = scanResponseInfo(request, response)
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
+				}
+				if result != nil {
+					result.recordError(err)
 				}
 				// Arbitration collisions are transient and do not imply a missing device.
 				// ebusd retries later; mimic that by deferring the address to a later pass.
@@ -136,74 +188,13 @@ func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byt
 				}
 				return nil, fmt.Errorf("scan target %02x: %w", target, err)
 			}
-			if response == nil {
-				err := fmt.Errorf("scan target %02x empty response: %w", target, errors.Join(errScanResponsePayload, ebuserrors.ErrInvalidPayload))
-				if shouldRetryScanError(err) {
-					retries = append(retries, target)
-					continue
-				}
-				if shouldSkipScanError(err) {
-					continue
-				}
-				return nil, err
-			}
-			if !isDirectedScanResponse(request, response) {
-				err := fmt.Errorf("scan target %02x invalid directed response: %w", target, errors.Join(errScanResponsePayload, ebuserrors.ErrInvalidPayload))
-				if shouldRetryScanError(err) {
-					retries = append(retries, target)
-					continue
-				}
-				if shouldSkipScanError(err) {
-					continue
-				}
-				return nil, err
-			}
-
-			address := response.Source
-
-			info, err := parseDeviceInfo(address, response.Data)
+			entry, err := registerScanResponse(ctx, bus, registry, source, target, info)
 			if err != nil {
-				if shouldRetryScanError(err) {
-					retries = append(retries, target)
-					continue
-				}
-				if shouldSkipScanError(err) {
-					continue
-				}
-				return nil, fmt.Errorf("scan target %02x parse: %w", target, err)
+				return nil, err
 			}
-
-			if info.Manufacturer == "Vaillant" && info.SerialNumber == "" {
-				serial, ok, err := readVaillantScanID(ctx, bus, source, address)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					info.SerialNumber = serial
-				}
-			}
-			entry := registry.Register(info)
-			if address != target {
-				alias := info
-				alias.Address = target
-				registry.Register(alias)
-				// The scan response's source address is direct address-topology
-				// evidence for the probed target. Keep that explicit relation even
-				// before an identity read yields a qualified triple; Register only
-				// performs cross-address merges after such a triple is complete.
-				if err := registry.AliasAddresses(address, target); err != nil {
-					return nil, fmt.Errorf("scan target %02x alias %02x: %w", target, address, err)
-				}
-				entry, _ = registry.Lookup(address)
-			}
-			// A valid directed 07/04 response is current-session verification
-			// of its responding face even though it carries no serial. Keep this
-			// separate from Register's qualified-triple merge gate; after an
-			// explicit response-source/probed-target alias is recorded, the
-			// registry may carry confirmation only through that current topology.
-			registry.confirmScanIdentity(address)
-			if confirmed, ok := registry.Lookup(address); ok {
-				entry = confirmed
+			if result != nil {
+				result.outcome = DirectedScanResponded
+				return nil, nil
 			}
 			canonicalAddress := entry.PrimaryDisplayAddress()
 			if _, ok := registered[canonicalAddress]; !ok {
@@ -230,6 +221,74 @@ func Scan(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source byt
 	}
 
 	return canonicalizeScanEntries(registry, entries), nil
+}
+
+func scanResponseInfo(request protocol.Frame, response *protocol.Frame) (DeviceInfo, error) {
+	if response == nil {
+		return DeviceInfo{}, fmt.Errorf("empty response: %w", errors.Join(errScanResponsePayload, ebuserrors.ErrInvalidPayload))
+	}
+	if !isDirectedScanResponse(request, response) {
+		return DeviceInfo{}, fmt.Errorf("invalid directed response: %w", errors.Join(errScanResponsePayload, ebuserrors.ErrInvalidPayload))
+	}
+	info, err := parseDeviceInfo(response.Source, response.Data)
+	if err != nil {
+		return DeviceInfo{}, fmt.Errorf("parse: %w", err)
+	}
+	return info, nil
+}
+
+func registerScanResponse(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source, target byte, info DeviceInfo) (DeviceEntry, error) {
+	address := info.Address
+	if info.Manufacturer == "Vaillant" && info.SerialNumber == "" {
+		serial, ok, err := readVaillantScanID(ctx, bus, source, address)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			info.SerialNumber = serial
+		}
+	}
+	entry := registry.Register(info)
+	if address != target {
+		alias := info
+		alias.Address = target
+		registry.Register(alias)
+		// The scan response's source address is direct address-topology
+		// evidence for the probed target. Keep that explicit relation even
+		// before an identity read yields a qualified triple; Register only
+		// performs cross-address merges after such a triple is complete.
+		if err := registry.AliasAddresses(address, target); err != nil {
+			return nil, fmt.Errorf("scan target %02x alias %02x: %w", target, address, err)
+		}
+		entry, _ = registry.Lookup(address)
+	}
+	// A valid directed 07/04 response is current-session verification
+	// of its responding face even though it carries no serial. Keep this
+	// separate from Register's qualified-triple merge gate; after an
+	// explicit response-source/probed-target alias is recorded, the
+	// registry may carry confirmation only through that current topology.
+	registry.confirmScanIdentity(address)
+	if confirmed, ok := registry.Lookup(address); ok {
+		entry = confirmed
+	}
+	return entry, nil
+}
+
+// RefreshSlotPassiveObservation corroborates an existing slot without
+// replacing its discovery source or letting a delayed observation age it.
+func (r *DeviceRegistry) RefreshSlotPassiveObservation(address byte, role SlotRole, observedAt time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	slot := r.addressTable[address]
+	if slot == nil {
+		return
+	}
+	if observedAt.Before(slot.LastObservedAt) {
+		observedAt = slot.LastObservedAt
+	}
+	r.markSlotPassiveObservedLocked(slot, role, observedAt)
+	r.syncEntryFacesLocked(slot.Device)
+	r.observationGeneration++
 }
 
 // isDirectedScanResponse verifies the response context before a scan can

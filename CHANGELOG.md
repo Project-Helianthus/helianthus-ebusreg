@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep recorded eBUS members when directed revalidation is inconclusive, use
+  slot observation times for presence, and refresh router subscriptions after
+  successful revalidation and passive identity enrichment. Resume revalidation
+  when the host replaces a driver-started admission. Closes #701.
+
 - Expose the standard catalog queries and per-instance responder capability
   through the eBUS driver factory. Closes #671.
 

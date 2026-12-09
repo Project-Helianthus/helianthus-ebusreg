@@ -723,6 +723,8 @@
     "driver/ebus_static_seed.go",
     "driver/ebus_bus_views.go",
     "driver/ebus_bus_views_test.go",
+    "driver/ebus_adapter_views.go",
+    "driver/ebus_adapter_views_test.go",
     "driver/ebus_bus_view_records.go",
     "driver/ebus_bus_view_records_test.go",
     "driver/vaillant/owner/acquisition_bus.go",
@@ -225299,6 +225301,313 @@
         "driver/ebus_instance.go"
       ]
     },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 12,
+          "declaration": "AdapterDiagnostics"
+        },
+        "current_name": "AdapterDiagnostics",
+        "target": "AdapterDiagnostics",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 18,
+          "declaration": "AdapterTxnSnapshot"
+        },
+        "current_name": "AdapterTxnSnapshot",
+        "target": "AdapterTxnSnapshot",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": []
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 32,
+          "declaration": "V8AdminEvent"
+        },
+        "current_name": "V8AdminEvent",
+        "target": "V8AdminEvent",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 40,
+          "declaration": "ProxyReady"
+        },
+        "current_name": "ProxyReady",
+        "target": "ProxyReady",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 50,
+          "declaration": "AdapterDiagnostics"
+        },
+        "current_name": "AdapterDiagnostics",
+        "target": "AdapterDiagnostics",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 62,
+          "declaration": "Lent"
+        },
+        "current_name": "Lent",
+        "target": "Lent",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 105,
+          "declaration": "ActiveArbitrationHoldReason"
+        },
+        "current_name": "ActiveArbitrationHoldReason",
+        "target": "ActiveArbitrationHoldReason",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": []
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 109,
+          "declaration": "LastTxnClass"
+        },
+        "current_name": "LastTxnClass",
+        "target": "LastTxnClass",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 118,
+          "declaration": "ActiveTxnSnapshotForScan"
+        },
+        "current_name": "ActiveTxnSnapshotForScan",
+        "target": "ActiveTxnSnapshotForScan",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 134,
+          "declaration": "CumulativeActiveTxnSnapshot"
+        },
+        "current_name": "CumulativeActiveTxnSnapshot",
+        "target": "CumulativeActiveTxnSnapshot",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 158,
+          "declaration": "LiveEscapePairFailures"
+        },
+        "current_name": "LiveEscapePairFailures",
+        "target": "LiveEscapePairFailures",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 166,
+          "declaration": "V8AdminEvents"
+        },
+        "current_name": "V8AdminEvents",
+        "target": "V8AdminEvents",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views.go",
+        "identity": {
+          "lexical_location": 195,
+          "declaration": "V8ShadowWouldHaveDroppedTotal"
+        },
+        "current_name": "V8ShadowWouldHaveDroppedTotal",
+        "target": "V8ShadowWouldHaveDroppedTotal",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": [
+          "driver/ebus_adapter_views_test.go"
+        ]
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views_test.go",
+        "identity": {
+          "lexical_location": 20,
+          "declaration": "TestAdapterDiagnosticsResolveTheCurrentInstance"
+        },
+        "current_name": "TestAdapterDiagnosticsResolveTheCurrentInstance",
+        "target": "TestAdapterDiagnosticsResolveTheCurrentInstance",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views_test.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": []
+      },
+      {
+        "owning_file": "driver/ebus_adapter_views_test.go",
+        "identity": {
+          "lexical_location": 70,
+          "declaration": "TestFactoryAdapterViewsForLentAndUnknownInstances"
+        },
+        "current_name": "TestFactoryAdapterViewsForLentAndUnknownInstances",
+        "target": "TestFactoryAdapterViewsForLentAndUnknownInstances",
+        "kind": "go_identifier",
+        "roles": [],
+        "public_evidence": [
+          "driver/ebus_adapter_views_test.go"
+        ],
+        "value_class": null,
+        "unit": null,
+        "status": "unchanged",
+        "open_question": "",
+        "consumer_files": []
+      },
     {
       "owning_file": "driver/ebus_bus_views.go",
       "identity": {

@@ -15,6 +15,13 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 )
 
+type adapterOpenKey struct{}
+
+type adapterOpen struct {
+	carry *adaptermux.Carry
+	mux   *adaptermux.Mux
+}
+
 func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substrate, error) {
 	cfg := engine.DefaultConfig()
 	transportConfig, err := engine.NormalizeTransportConfig(options.TransportConfig)
@@ -86,6 +93,10 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 		PhantomInitiatorRejectBytes: &options.PhantomInitiatorRejectBytes,
 		BroadcastListen:             options.BroadcastListen,
 	}
+	adapter, _ := ctx.Value(adapterOpenKey{}).(*adapterOpen)
+	if adapter != nil {
+		settings.Carry = adapter.carry
+	}
 	failure := terminalFailureFromContext(ctx)
 	if failure != nil {
 		settings.OnConnectionLost = failure.adapterReported
@@ -104,6 +115,9 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 	}
 	if failure != nil {
 		failure.attachAdapter(mux.Lost())
+	}
+	if adapter != nil {
+		adapter.mux = mux
 	}
 	cfg.Transport = raw
 	cfg.PassiveTransport = settings.PassiveTransport

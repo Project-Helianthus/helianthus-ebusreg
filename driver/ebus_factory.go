@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -32,6 +33,7 @@ type Factory struct {
 	lentObservations map[semdriver.InstanceKey]lentObservation
 	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
 	startOptions     map[semdriver.InstanceKey]instanceStartOptions
+	adapterCarries   map[semdriver.InstanceKey]*adaptermux.Carry
 	ownedTransport   bool
 }
 
@@ -56,6 +58,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		lentObservations: make(map[semdriver.InstanceKey]lentObservation),
 		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
 		startOptions:     make(map[semdriver.InstanceKey]instanceStartOptions),
+		adapterCarries:   make(map[semdriver.InstanceKey]*adaptermux.Carry),
 		open:             open,
 	}
 }
@@ -106,6 +109,9 @@ func (f *Factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 	}
 	f.mu.Lock()
 	f.planned[plan.Instance] = decoded
+	if f.adapterCarries[plan.Instance] == nil {
+		f.adapterCarries[plan.Instance] = &adaptermux.Carry{}
+	}
 	f.mu.Unlock()
 	return []semdriver.InstancePlan{plan}, nil
 }
@@ -159,6 +165,7 @@ func (f *Factory) constructLocked(key semdriver.InstanceKey) (semdriver.Instance
 		open: f.open, factory: f, attempts: f.attemptObserverFor(key),
 		awaitAdmission: options.awaitAdmission,
 		stepped:        steppedPass{enabled: options.holdPolling},
+		adapterCarry:   f.adapterCarries[key],
 	}
 	f.instances[key] = built
 	return built, nil

@@ -378,7 +378,8 @@ func TestAddressTableEnrichmentRoutesFirstSystemPlane(t *testing.T) {
 		},
 	})
 	acquired.Admit(source, 0x36)
-	admission, _ := acquired.AdmissionContext(nil)
+	admission, cancelAdmission := acquired.AdmissionContext(ctx)
+	defer cancelAdmission()
 	inserter := newAddressTableInserter(NewAddressTable(devices), source, 0x36)
 	var observations []addressTableNotice
 	inserter.runtimeStateObserver = func(addr byte, at time.Time, via string) {

@@ -250,8 +250,7 @@ func (p *Provider) Identification(ctx context.Context) (IdentificationDescriptor
 // comparison helper.
 type IdentitySource string
 
-// Evidence source labels per docs/architecture/ebus_standard/07-identity-
-// provenance.md.
+// Evidence source labels per architecture/ebus-standard/07-identity-provenance.md.
 const (
 	SourceDeviceInfo         IdentitySource = "device_info"
 	SourceEBUSStandardIdent  IdentitySource = "ebus_standard.identification"

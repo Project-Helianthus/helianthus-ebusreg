@@ -3,7 +3,7 @@ package ebusstandard
 import "testing"
 
 // TestCompareIdentity_RetainsBothOnDisagreement confirms the non-overwrite
-// policy from docs/architecture/ebus_standard/07-identity-provenance.md:
+// policy from architecture/ebus-standard/07-identity-provenance.md:
 // when DeviceInfo and the ebus_standard Identification disagree, both
 // values MUST be retained with source labels and Agreement=false.
 func TestCompareIdentity_RetainsBothOnDisagreement(t *testing.T) {
@@ -66,8 +66,8 @@ func TestCompareIdentity_DoesNotMutateExisting(t *testing.T) {
 // (desc.Valid == false), the malformed descriptor value MUST NOT be
 // promoted to Preferred. This guards against surfacing failed-decode
 // identity as the canonical preferred value for new devices, which would
-// mislabel them until manually corrected (see docs/architecture/
-// ebus_standard/07-identity-provenance.md §"Deterministic Precedence":
+// mislabel them until manually corrected (see
+// architecture/ebus-standard/07-identity-provenance.md §"Deterministic Precedence":
 // an invalid descriptor is not a confident identity source).
 func TestCompareIdentity_InvalidDescriptorDoesNotPromoteEmptyExisting(t *testing.T) {
 	existing := DeviceInfo{} // no prior device_info evidence

@@ -2,7 +2,7 @@
 #
 # Plan: ebus-standard-l7-services-w16-26.locked/00-canonical.md
 # Canonical SHA-256: 9e0a29bb76d99f551904b05749e322aafd3972621858aa6d1acbe49b9ef37305
-# Services sourced from architecture/ebus_standard/01-services-catalog.md
+# Services catalog: architecture/ebus-standard/01-services-catalog.md
 #
 # M2 scope: enumerate every method with full 14-tuple identity keys. Command
 # bodies (Request/Response parameter schemas) land in M3 once L7 type

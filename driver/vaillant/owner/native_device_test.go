@@ -8,12 +8,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 func TestVaillantNativeRegistrationReportsRefusedDevice(t *testing.T) {
@@ -189,5 +193,117 @@ func TestVaillantBoundScheduleFencesDeviceAndSource(t *testing.T) {
 	cancel()
 	if p.scheduleDispatchCurrent(request, source, target) {
 		t.Fatal("schedule request survived instance cancellation")
+	}
+}
+
+func TestVaillantNativePointOwnerLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		class                 nativepoints.DeviceClass
+		deviceID              string
+		controller            bool
+		target                byte
+		point, channel, value string
+		reply                 []byte
+	}{
+		{nativepoints.DeviceClassBoiler, "BAI00", false, 8, "flow_temperature", "", "37.5", []byte{0x18, 0, 0x58, 2}},
+		{nativepoints.DeviceClassController, "72000", true, 0x15, "zone_room_temperature", "2", "20.5", []byte{0, 2, 3, 0x0f, 0, 0, 0, 0xa4, 0x41}},
+	} {
+		t.Run(string(tc.class), func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Unix(100, 0)
+			identity := registry.DeviceInfo{Address: tc.target, Manufacturer: "Vaillant", DeviceID: tc.deviceID, SerialNumber: "test-identity"}
+			p := &vaillantSemanticPoller{
+				reg: newTestRegistry(identity), tasks: newSemanticTaskScheduler(),
+				scheduler: engine.NewSemanticReadScheduler(), source: 0x31,
+				nowFn: func() time.Time { return now },
+			}
+			if tc.controller {
+				p.controller = tc.target
+			} else {
+				p.boilerAddress = tc.target
+			}
+			var device NativeDevice
+			p.registerNativeDevice = func(current NativeDevice) error { device = current; return nil }
+			publish := func() {
+				draft := p.thermalDraftLocked()
+				p.registerNativeDevices(draft, p.thermalStatement(draft))
+			}
+			publish()
+			if device.PointClass != tc.class || device.PointIdentity == "" || device.PointSample == nil {
+				t.Fatalf("owner did not register the documented class %q", tc.class)
+			}
+			var member native.RetainedPointMember
+			for _, candidate := range native.RetainedPointMembers(device.PointClass, device.PointFamily, "ebusreg") {
+				if string(candidate.Spec.Local) == tc.point && candidate.Spec.Channel == tc.channel {
+					member = candidate
+				}
+			}
+			if member.Read.Name == "" {
+				t.Fatal("eligible row was not selected")
+			}
+			key := sweepKey{target: tc.target, RegisterSelector: member.Read.Selector}
+			sends := 0
+			p.sendFrameFn = func(_ context.Context, request protocol.Frame) (*protocol.Frame, error) {
+				sends++
+				if request.Target != tc.target || request.Primary != key.Primary || request.Secondary != key.Secondary {
+					t.Fatalf("wrong sweep request: %+v", request)
+				}
+				return &protocol.Frame{Data: tc.reply}, nil
+			}
+			if !p.sweepRegister(ctx, key, member.Read) || sends != 1 {
+				t.Fatalf("idle sweep sent %d requests", sends)
+			}
+			read := member.Reader(device.PointSample, device.Now)
+			for range 2 {
+				got, err := read(ctx)
+				if err != nil || got.Absent || got.Freshness != semreg.FreshnessFresh || string(got.Encoded) != tc.value {
+					t.Fatalf("retained observation = %+v, %v", got, err)
+				}
+			}
+			if sends != 1 || p.tasks.seq != 0 {
+				t.Fatalf("retained reads used %d sends and queued %d tasks", sends-1, p.tasks.seq)
+			}
+			now = now.Add(time.Hour)
+			got, err := read(ctx)
+			if err != nil || got.Freshness != semreg.FreshnessStale || got.Age == nil || *got.Age != "3600000000000" || got.Encoded != nil {
+				t.Fatalf("stale observation = %+v, %v", got, err)
+			}
+			original := device.PointIdentity
+			p.reg.Register(identity)
+			publish()
+			if device.PointIdentity != original {
+				t.Fatal("re-observation changed the device identity")
+			}
+			identity.SerialNumber = "test-replacement"
+			p.reg.Register(identity)
+			publish()
+			if device.PointIdentity == "" || device.PointIdentity == original {
+				t.Fatal("replacement reused the device identity")
+			}
+			for _, next := range []semdriver.ObservedReader{read, member.Reader(device.PointSample, device.Now)} {
+				got, err := next(ctx)
+				if err != nil || !got.Absent || got.Age != nil {
+					t.Fatalf("replacement inherited an observation: %+v, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativePointIdentityUsesCompleteAuthority(t *testing.T) {
+	baseline := registry.QualifiedIdentityAuthority{Manufacturer: "test-maker", DeviceID: "test-device", SerialNumber: "test-identity"}
+	original := nativePointIdentity(baseline)
+	for name, vary := range map[string]func(*registry.QualifiedIdentityAuthority){
+		"manufacturer": func(a *registry.QualifiedIdentityAuthority) { a.Manufacturer += "-other" },
+		"device":       func(a *registry.QualifiedIdentityAuthority) { a.DeviceID += "-other" },
+		"serial":       func(a *registry.QualifiedIdentityAuthority) { a.SerialNumber += "-other" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := baseline
+			vary(&other)
+			if nativePointIdentity(other) == original {
+				t.Fatal("change of authority reused the identity")
+			}
+		})
 	}
 }

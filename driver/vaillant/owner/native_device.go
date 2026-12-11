@@ -2,7 +2,9 @@ package owner
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
@@ -17,6 +20,10 @@ import (
 type NativeDevice struct {
 	Resource         semreg.ResourceID
 	Kind             semreg.DefinitionID
+	PointClass       nativepoints.DeviceClass
+	PointFamily      string
+	PointIdentity    string
+	PointSample      func(native.RegisterSelector) (native.RetainedRegister, time.Duration)
 	Registers        func() ([]native.RetainedRegister, error)
 	Now              func() time.Time
 	BoilerConfig     func(context.Context) (native.BoilerConfigAccess, error)
@@ -60,11 +67,44 @@ func (p *vaillantSemanticPoller) registerNativeTarget(target byte, serial string
 			return nil, errors.New("retained device route is no longer uniquely observed")
 		},
 	}
+	snap, found := p.reg.LookupEntrySnapshot(target)
+	if found && witness == p.nativeDeviceWitness(target) {
+		switch {
+		case controller:
+			device.PointClass = nativepoints.DeviceClassController
+			device.PointFamily = controllerCodebookFamily(snap)
+		case isBoilerDeviceSnapshotCandidate(snap):
+			device.PointClass = nativepoints.DeviceClassBoiler
+		case normalizeDeviceID(snap.DeviceID) == "EHP00":
+			device.PointClass = nativepoints.DeviceClassHeatPump
+		case strings.HasPrefix(normalizeDeviceID(snap.DeviceID), "HMU"):
+			device.PointClass = nativepoints.DeviceClassHeatPumpInterfaceUnit
+		}
+	}
+	if device.PointClass != "" {
+		device.PointIdentity = nativePointIdentity(authority)
+		device.PointSample = func(selector native.RegisterSelector) (native.RetainedRegister, time.Duration) {
+			current := p.nativeDeviceWitness(target)
+			if current.IdentityAuthority != authority {
+				return native.RetainedRegister{}, 0
+			}
+			key := sweepKey{target: target, RegisterSelector: selector}
+			sample, ok := p.registerSweep.sample(key)
+			if !ok || sample.witness != current {
+				return native.RetainedRegister{}, 0
+			}
+			_, ttl := p.sweepFreshness(sweepWatch(key), selector.Opcode)
+			entry := sample.read.Retain(sample.raw, sample.at)
+			if current != p.nativeDeviceWitness(target) {
+				return native.RetainedRegister{}, 0
+			}
+			return entry, ttl
+		}
+	}
 	if controller {
 		device.schedule = &boundSchedule{poller: p, target: target, authority: authority}
 		device.ControllerConfig = (boundControllerConfig{poller: p, target: target, authority: authority}).SetControllerConfig
-	} else if snap, found := p.reg.LookupEntrySnapshot(target); found &&
-		isBoilerDeviceSnapshotCandidate(snap) && witness == p.nativeDeviceWitness(target) {
+	} else if device.PointClass == nativepoints.DeviceClassBoiler {
 		binding := boundBoilerConfig{poller: p, target: target, authority: authority}
 		device.BoilerConfig = binding.resolve
 	}
@@ -79,4 +119,9 @@ func (p *vaillantSemanticPoller) nativeDeviceWitness(target byte) registry.Quali
 		witness = current
 	})
 	return witness
+}
+
+func nativePointIdentity(authority registry.QualifiedIdentityAuthority) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q",
+		authority.Manufacturer, authority.DeviceID, authority.SerialNumber))))
 }

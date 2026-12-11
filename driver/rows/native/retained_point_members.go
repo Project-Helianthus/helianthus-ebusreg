@@ -1,0 +1,107 @@
+package native
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"math/big"
+	"strconv"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+type RetainedPointMember struct {
+	Read RegisterRead
+	Spec semdriver.MemberSpec
+}
+
+func RetainedPointMembers(class nativepoints.DeviceClass, family string, scope semdriver.ScopeID) []RetainedPointMember {
+	instances := make(map[RegisterGroup][]byte)
+	for _, table := range registerTables {
+		for _, row := range table {
+			if row.point.DeviceClass != class {
+				continue
+			}
+			location := row.point.Locations[0]
+			group := RegisterGroup{Opcode: location.Opcode, Group: location.Group}
+			for index := int(location.InstanceMin); index <= int(location.InstanceMax); index++ {
+				instances[group] = append(instances[group], byte(index))
+			}
+		}
+	}
+
+	var members []RetainedPointMember
+	for _, read := range RegisterSweep(class, family, instances, nil) {
+		point := read.point
+		if !point.Exportable || point.Codec == nativepoints.CodecUnknown || point.ValueClass != nativepoints.ValueNumeric {
+			continue
+		}
+		unit := retainedPointUnits[point.NativeUnit]
+		if unit == "" {
+			continue
+		}
+		spec := semdriver.MemberSpec{
+			Local: semdriver.MemberID(point.Name), Schema: "ebusreg.retained_point.number",
+			Units: unit, Mode: "retained", Scope: scope,
+		}
+		location := point.Locations[0]
+		if location.InstanceRule == nativepoints.InstanceIndexed {
+			if read.Selector.Instance < location.InstanceMin || read.Selector.Instance > location.InstanceMax {
+				continue
+			}
+			spec.Channel = strconv.Itoa(int(read.Selector.Instance))
+		} else if read.Selector.Instance != 0 {
+			continue
+		}
+		members = append(members, RetainedPointMember{Read: read, Spec: spec})
+	}
+	return members
+}
+
+var retainedPointUnits = map[string]semreg.DefinitionID{
+	"°C": "unit.celsius", "bar": "unit.bar", "L/min": "unit.litre_per_minute",
+	"L/h": "unit.cubic_metre_per_second", "kWh": "unit.kilowatt_hour",
+	"W": "unit.watt", "kW": "unit.watt", "h": "unit.second", "min": "unit.second",
+	"s": "unit.second", "%": "unit.percent", "count": "unit.count", "steps": "unit.count",
+	"rpm": "unit.revolution_per_minute",
+}
+
+func (member RetainedPointMember) NodeID(deviceIdentity string) semdriver.NodeID {
+	key := member.Read.Selector
+	return semdriver.NodeID(fmt.Sprintf("point.%s.%02x%02x.%02x.%02x.%02x.%04x",
+		deviceIdentity, key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register))
+}
+
+func (member RetainedPointMember) Reader(sample func(RegisterSelector) (RetainedRegister, time.Duration), now func() time.Time) semdriver.ObservedReader {
+	return func(context.Context) (semdriver.NativeObservation, error) {
+		entry, ttl := sample(member.Read.Selector)
+		if entry.Selector != member.Read.Selector || entry.Name != member.Read.Name || entry.ReceivedAt.IsZero() {
+			return semdriver.NativeObservation{Absent: true}, nil
+		}
+		age := max(now().Sub(entry.ReceivedAt), 0)
+		ageNS := semreg.Uint64(strconv.FormatInt(int64(age), 10))
+		observation := semdriver.NativeObservation{
+			Raw: bytes.Clone(entry.Raw), Age: &ageNS, Freshness: semreg.FreshnessStale,
+			ReceivedAt: &semreg.TimePoint{ClockID: "clock.utc", UncertaintyNS: "0",
+				UnixNanoseconds: semreg.Int64(strconv.FormatInt(entry.ReceivedAt.UnixNano(), 10))},
+		}
+		if age >= ttl || entry.SI == nil || entry.DecodeError != nil || entry.Candidate != nil {
+			return observation, nil
+		}
+		value := entry.SI.Native
+		switch member.Read.point.NativeUnit {
+		case "L/h", "kW", "h", "min":
+			value = entry.SI.SI
+		}
+		number, ok := new(big.Rat).SetString(value)
+		if ok {
+			encoded, _ := number.Float64()
+			observation.Encoded = strconv.AppendFloat(nil, encoded, 'g', -1, 64)
+			observation.Freshness = semreg.FreshnessFresh
+		}
+		return observation, nil
+	}
+}

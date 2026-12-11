@@ -10,6 +10,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
@@ -43,6 +44,22 @@ type factoryDeviceNode struct {
 	schedules   int
 	boilers     int
 	controllers int
+	points      map[semdriver.NodeID]factoryPointNode
+	pointSet    factoryPointSet
+}
+
+type factoryPointNode struct {
+	ref        semdriver.NodeRef
+	registered bool
+}
+
+type factoryPointSet struct {
+	identity, family string
+	class            nativepoints.DeviceClass
+}
+
+func pointSet(device owner.NativeDevice) factoryPointSet {
+	return factoryPointSet{identity: device.PointIdentity, family: device.PointFamily, class: device.PointClass}
 }
 
 type factoryDeviceRoute struct {
@@ -110,7 +127,9 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 		if err != nil {
 			return err
 		}
-		node = &factoryDeviceNode{ref: ref}
+		node = &factoryDeviceNode{
+			ref: ref, points: make(map[semdriver.NodeID]factoryPointNode),
+		}
 		d.nodes[device.Resource] = node
 	}
 	node.route.Store(&factoryDeviceRoute{device: device, schedule: schedule})
@@ -151,5 +170,42 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 			node.boilers++
 		}
 	}
+	if observed, ok := d.registry.(semdriver.ObservedNativeRegistry); ok && device.PointSample != nil && device.PointIdentity != "" && node.pointSet != pointSet(device) {
+		return node.registerPoints(observed, device, scope)
+	}
+	return nil
+}
+
+func (n *factoryDeviceNode) registerPoints(registry semdriver.ObservedNativeRegistry, device owner.NativeDevice, scope semdriver.ScopeID) error {
+	set := pointSet(device)
+	for _, member := range native.RetainedPointMembers(set.class, set.family, scope) {
+		id := member.NodeID(set.identity)
+		point := n.points[id]
+		if point.registered {
+			continue
+		}
+		if point.ref.ID == "" {
+			ref, err := registry.Node(semdriver.NodeSpec{
+				Parent: &n.ref, Kind: semreg.DefinitionID("native.device." + set.class), Local: id, Contract: "ebusreg.retained_point",
+			})
+			if err != nil {
+				return err
+			}
+			point.ref = ref
+			n.points[id] = point
+		}
+		if err := registry.ObserveMember(point.ref, member.Spec, func(ctx context.Context) (semdriver.NativeObservation, error) {
+			current := n.route.Load().device
+			if pointSet(current) != set || current.PointSample == nil {
+				return semdriver.NativeObservation{Absent: true}, nil
+			}
+			return member.Reader(current.PointSample, current.Now)(ctx)
+		}); err != nil {
+			return err
+		}
+		point.registered = true
+		n.points[id] = point
+	}
+	n.pointSet = set
 	return nil
 }

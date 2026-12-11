@@ -39,6 +39,9 @@ func TestFactoryB503LiveMonitorSharesTheInstanceSession(t *testing.T) {
 	if restartErr == nil || restartErr.Code != "UNKNOWN" {
 		t.Fatalf("restart-fenced enable = %v", restartErr)
 	}
+	if got := retainedCallsFrames(first); len(got) != 0 {
+		t.Fatalf("restart-fenced availability and enable sent frames: %v", got)
+	}
 	releaseB503TestFence(t, first)
 	releaseB503TestFence(t, second)
 	if got, err := factory.Availability("first", ctx); err != nil || got != "AVAILABLE" {

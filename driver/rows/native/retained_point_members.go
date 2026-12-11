@@ -13,11 +13,13 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// RetainedPointMember pairs a register read with its native member specification.
 type RetainedPointMember struct {
 	Read RegisterRead
 	Spec semdriver.MemberSpec
 }
 
+// RetainedPointMembers lists eligible numeric register points with known units for the device class and family.
 func RetainedPointMembers(class nativepoints.DeviceClass, family string, scope semdriver.ScopeID) []RetainedPointMember {
 	instances := make(map[RegisterGroup][]byte)
 	for _, table := range registerTables {
@@ -69,12 +71,14 @@ var retainedPointUnits = map[string]semreg.DefinitionID{
 	"rpm": "unit.revolution_per_minute",
 }
 
+// NodeID derives a stable point identifier from the device identity and full register selector.
 func (member RetainedPointMember) NodeID(deviceIdentity string) semdriver.NodeID {
 	key := member.Read.Selector
 	return semdriver.NodeID(fmt.Sprintf("point.%s.%02x%02x.%02x.%02x.%02x.%04x",
 		deviceIdentity, key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register))
 }
 
+// Reader builds a native observation from the supplied retained sample and its freshness window.
 func (member RetainedPointMember) Reader(sample func(RegisterSelector) (RetainedRegister, time.Duration), now func() time.Time) semdriver.ObservedReader {
 	return func(context.Context) (semdriver.NativeObservation, error) {
 		entry, ttl := sample(member.Read.Selector)

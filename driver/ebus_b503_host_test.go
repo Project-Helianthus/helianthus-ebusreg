@@ -113,8 +113,8 @@ func TestFactoryB503HostReadsCurrentAndSharedMonitor(t *testing.T) {
 	if got, err := factory.LiveMonitorSession("host", 0x38); err != nil || got.State != "Active" || !got.Owned {
 		t.Fatalf("shared session = %+v, %v", got, err)
 	}
-	if got, err := factory.AvailabilityAt("host", ctx, 0x38); err != nil || got != "SESSION_BUSY" {
-		t.Fatalf("selected availability during monitor = %q, %v", got, err)
+	if got, err := factory.AvailabilityAt("host", ctx, 0x38); err != nil || got != "UNKNOWN" {
+		t.Fatalf("availability at the other target during pending cleanup = %q, %v, want UNKNOWN", got, err)
 	}
 	if _, err := factory.LiveMonitor("host", ctx, "disable", enabled.IssuerToken, 0x38); err == nil || err.Code != "SESSION_BUSY" {
 		t.Fatalf("disable at the other target = %v", err)

@@ -18,8 +18,11 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 )
 
 func TestEbusFactoryRegistersIndexed(t *testing.T) {
@@ -726,4 +729,157 @@ func testIndexedOperationRoutes(t *testing.T, devices *factoryDevices, configure
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestEbusFactoryRetainedPointsThroughGenericTree(t *testing.T) {
+	ctx := context.Background()
+	catalog, err := graph.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generic, err := tree.New(tree.Config{
+		Registry: tree.RegistryConfig{Installation: "test", Bridge: "test-bridge", Incarnation: "test", Lifecycle: retainedPointTreeLife{}},
+		Cuts:     retainedPointTreeCuts{catalog: catalog}, Operations: struct{ tree.OperationPort }{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const instance = "bus-a"
+	if err := generic.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{instance}); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := generic.Registry.Bind("ebusreg", instance, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	for _, tc := range []struct {
+		class                       nativepoints.DeviceClass
+		family, point, index, value string
+		raw                         []byte
+	}{
+		{nativepoints.DeviceClassBoiler, "", "flow_temperature", "", "37.5", []byte{0x58, 2}},
+		{nativepoints.DeviceClassController, "controller-720", "zone_room_temperature", "2", "20.5", []byte{0, 0, 0xa4, 0x41}},
+	} {
+		t.Run(string(tc.class), func(t *testing.T) {
+			var member native.RetainedPointMember
+			for _, candidate := range native.RetainedPointMembers(tc.class, tc.family, "ebusreg") {
+				if string(candidate.Spec.Local) == tc.point && candidate.Spec.Channel == tc.index {
+					member = candidate
+				}
+			}
+			if member.Read.Name == "" {
+				t.Fatal("missing eligible sweep row")
+			}
+			received := time.Unix(100, 0)
+			now := received
+			entry := member.Read.Retain(tc.raw, received)
+			device := owner.NativeDevice{
+				Resource: semreg.ResourceID("device-" + string(tc.class)), Kind: "resource.equipment",
+				PointClass: tc.class, PointFamily: tc.family, PointIdentity: "physical-" + string(tc.class),
+				Now:       func() time.Time { return now },
+				Registers: func() ([]native.RetainedRegister, error) { return []native.RetainedRegister{entry}, nil },
+				PointSample: func(selector native.RegisterSelector) (native.RetainedRegister, time.Duration) {
+					if selector != member.Read.Selector {
+						return native.RetainedRegister{}, 0
+					}
+					return entry, time.Second
+				},
+			}
+			for range 2 {
+				if err := devices.register(device, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			node := devices.nodes[device.Resource]
+			refFor := func(identity string) (tree.Ref, tree.Ref) {
+				t.Helper()
+				point := node.points[member.NodeID(identity)].ref
+				path, err := tree.ParseNodePath("/" + string(point.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				segment, err := tree.NativeSegment("ebusreg", member.Spec.Local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tree.Ref(path.String()), tree.Ref((tree.Key{Node: path, Facet: tree.KeywordAttributes, Domain: tree.KeywordNative, Segment: segment}).String())
+			}
+			nodeRef, memberRef := refFor(device.PointIdentity)
+			read := func(nodeRef, memberRef tree.Ref, want tree.Status, wantValue, wantAge string) {
+				t.Helper()
+				cut, err := generic.Capture(ctx, tree.CutOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := cut.Close(); err != nil {
+						t.Errorf("close tree cut: %v", err)
+					}
+				}()
+				nodeDesc, err := cut.Describe(ctx, nodeRef)
+				if err != nil || nodeDesc.NodeKind != semreg.DefinitionID("native.device."+tc.class) || nodeDesc.Contract != "ebusreg.retained_point" {
+					t.Fatalf("point node = %+v, %v", nodeDesc, err)
+				}
+				desc, err := cut.Describe(ctx, memberRef)
+				if err != nil || desc.Local != tc.point || desc.Channel != tc.index || desc.Unit != "unit.celsius" ||
+					desc.Instance.Instance != instance || desc.Namespace != "ebusreg" || desc.Scope != "ebusreg" {
+					t.Fatalf("point descriptor = %+v, %v", desc, err)
+				}
+				value, err := cut.Read(ctx, memberRef, tree.ReadOptions{})
+				if err != nil || value.Status != want || string(value.Encoded) != wantValue {
+					t.Fatalf("point value = %+v, %v", value, err)
+				}
+				if wantAge == "" {
+					if value.Age != nil || value.ReceivedAt != nil {
+						t.Fatalf("absent point has metadata: %+v", value)
+					}
+				} else if value.Age == nil || string(*value.Age) != wantAge ||
+					value.ReceivedAt == nil || value.ReceivedAt.UnixNanoseconds != "100000000000" {
+					t.Fatalf("held point has wrong metadata: %+v", value)
+				}
+			}
+			read(nodeRef, memberRef, tree.StatusLiveOnly, tc.value, "0")
+			read(nodeRef, memberRef, tree.StatusLiveOnly, tc.value, "0")
+			now = received.Add(time.Second)
+			read(nodeRef, memberRef, tree.StatusStale, "", "1000000000")
+			now = received
+			entry = member.Read.Retain([]byte{0xff}, received)
+			read(nodeRef, memberRef, tree.StatusStale, "", "0")
+			entry = member.Read.Retain(tc.raw, received)
+			device.PointIdentity += "-replacement"
+			if err := devices.register(device, nil); err != nil {
+				t.Fatal(err)
+			}
+			newNodeRef, newMemberRef := refFor(device.PointIdentity)
+			if newNodeRef == nodeRef || newMemberRef == memberRef {
+				t.Fatal("replacement reused the old tree key")
+			}
+			read(nodeRef, memberRef, tree.StatusAbsent, "", "")
+			read(newNodeRef, newMemberRef, tree.StatusLiveOnly, tc.value, "0")
+		})
+	}
+}
+
+type retainedPointTreeLife struct{ tree.LifecycleSource }
+
+func (retainedPointTreeLife) OnFence(func(tree.Fence)) func() { return func() {} }
+func (retainedPointTreeLife) State(tree.InstanceRef) (tree.InstanceState, error) {
+	return tree.InstanceState{Name: "running", Generation: 1}, nil
+}
+
+type retainedPointTreeCuts struct {
+	tree.CutSource
+	catalog *graph.Catalog
+}
+
+func (c retainedPointTreeCuts) Capture(context.Context, semdriver.Filter) (tree.CutView, error) {
+	cut, err := graph.AssembleCut(nil, c.catalog, graph.CutComplete)
+	if err != nil {
+		return tree.CutView{}, err
+	}
+	return tree.CutView{
+		Ref: graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members()},
+		Cut: cut, Catalog: c.catalog,
+	}, nil
 }

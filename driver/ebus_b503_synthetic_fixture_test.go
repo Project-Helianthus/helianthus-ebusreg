@@ -1,4 +1,4 @@
-//go:build ebus_b503_fixture && !release
+//go:build monitor_session_fixture && !release
 
 package driver_test
 

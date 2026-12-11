@@ -83,19 +83,37 @@ func (a *Acquisition) readB503Current(ctx context.Context, target byte, payload 
 
 // ErrorHistory reads the error history record selected by the device.
 func (a *Acquisition) ErrorHistory(ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
-	read, err := readErrorHistory(ctx, a.dispatcher, target, nil)
+	return a.ErrorHistoryAt(ctx, target, nil)
+}
+
+// ErrorHistoryAt reads a single error history record with an optional index.
+func (a *Acquisition) ErrorHistoryAt(ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
+	read, err := readErrorHistory(ctx, a.dispatcher, target, index)
 	return b503HistoryResult(read, err)
 }
 
 // ServiceHistory reads the service history record selected by the device.
 func (a *Acquisition) ServiceHistory(ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
-	read, err := readServiceHistory(ctx, a.dispatcher, target, nil)
+	return a.ServiceHistoryAt(ctx, target, nil)
+}
+
+// ServiceHistoryAt reads a single service history record with an optional index.
+func (a *Acquisition) ServiceHistoryAt(ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
+	read, err := readServiceHistory(ctx, a.dispatcher, target, index)
 	return b503HistoryResult(read, err)
 }
 
 // ErrorsHistoryList reads the default number of error history records in index order.
 func (a *Acquisition) ErrorsHistoryList(ctx context.Context, target byte) (B503HistoryList, *B503ReadError) {
-	list, err := readErrorHistoryList(ctx, a.dispatcher, target, nil)
+	return a.ErrorsHistoryListWithLimit(ctx, target, nil)
+}
+
+// ErrorsHistoryListWithLimit reads the requested number of error history records in index order.
+func (a *Acquisition) ErrorsHistoryListWithLimit(ctx context.Context, target byte, limit *int) (B503HistoryList, *B503ReadError) {
+	list, err := readErrorHistoryList(ctx, a.dispatcher, target, limit)
+	if errors.Is(err, errHistoryLimit) {
+		return B503HistoryList{}, b503ReadError("INVALID_ARGUMENT", fmt.Errorf("limit must be between %d and %d", historyListMinimum, historyListMaximum))
+	}
 	result := B503HistoryList{Records: make([]B503HistoryRecord, 0, len(list.Items))}
 	for _, read := range list.Items {
 		result.Records = append(result.Records, b503HistoryRecord(read))
@@ -120,7 +138,8 @@ func b503HistoryResult(read output.HistoryRead, err error) (B503HistoryRecord, *
 	if read.DecodeError != "" {
 		return B503HistoryRecord{}, b503ReadError("DECODE_FAILED", err)
 	}
-	if err != nil {
+	// A single record exposes the decoded index. An ordered list requires an exact echo.
+	if err != nil && !errors.Is(err, errHistoryEcho) {
 		return B503HistoryRecord{}, b503OperationError(err)
 	}
 	return b503HistoryRecord(read), nil

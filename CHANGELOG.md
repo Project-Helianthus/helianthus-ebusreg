@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pass optional B503 error and service history indexes and error history list
+  limits through the eBUS factory. Expose typed B503 results for hosts, including
+  partial history and shared monitor status. Closes #726.
+
 - Keep recorded eBUS members when directed revalidation is inconclusive, use
   slot observation times for presence, and refresh router subscriptions after
   successful revalidation and passive identity enrichment. Resume revalidation

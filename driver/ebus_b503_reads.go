@@ -3,51 +3,65 @@ package driver
 import (
 	"context"
 
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // ErrorsGet reads the target's current error slots on the running instance.
-func (f *Factory) ErrorsGet(key string, ctx context.Context, target byte) (owner.B503Current, *owner.B503ReadError) {
+func (f *Factory) ErrorsGet(key string, ctx context.Context, target byte) (B503Current, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503Current{}, &owner.B503ReadError{Message: err.Error()}
+		return B503Current{}, &B503ReadError{Message: err.Error()}
 	}
 	return acquired.ErrorsGet(ctx, target)
 }
 
 // ServiceCurrentGet reads the target's current service slots on the running instance.
-func (f *Factory) ServiceCurrentGet(key string, ctx context.Context, target byte) (owner.B503Current, *owner.B503ReadError) {
+func (f *Factory) ServiceCurrentGet(key string, ctx context.Context, target byte) (B503Current, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503Current{}, &owner.B503ReadError{Message: err.Error()}
+		return B503Current{}, &B503ReadError{Message: err.Error()}
 	}
 	return acquired.ServiceCurrentGet(ctx, target)
 }
 
 // ErrorHistory reads the target's device-selected error history record.
-func (f *Factory) ErrorHistory(key string, ctx context.Context, target byte) (owner.B503HistoryRecord, *owner.B503ReadError) {
+func (f *Factory) ErrorHistory(key string, ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
+	return f.ErrorHistoryAt(key, ctx, target, nil)
+}
+
+// ErrorHistoryAt reads the error history at index. A nil index lets the device select the record.
+func (f *Factory) ErrorHistoryAt(key string, ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503HistoryRecord{}, &owner.B503ReadError{Message: err.Error()}
+		return B503HistoryRecord{}, &B503ReadError{Message: err.Error()}
 	}
-	return acquired.ErrorHistory(ctx, target)
+	return acquired.ErrorHistoryAt(ctx, target, index)
 }
 
 // ServiceHistory reads the target's device-selected service history record.
-func (f *Factory) ServiceHistory(key string, ctx context.Context, target byte) (owner.B503HistoryRecord, *owner.B503ReadError) {
+func (f *Factory) ServiceHistory(key string, ctx context.Context, target byte) (B503HistoryRecord, *B503ReadError) {
+	return f.ServiceHistoryAt(key, ctx, target, nil)
+}
+
+// ServiceHistoryAt reads the service history at index. A nil index lets the device select the record.
+func (f *Factory) ServiceHistoryAt(key string, ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503HistoryRecord{}, &owner.B503ReadError{Message: err.Error()}
+		return B503HistoryRecord{}, &B503ReadError{Message: err.Error()}
 	}
-	return acquired.ServiceHistory(ctx, target)
+	return acquired.ServiceHistoryAt(ctx, target, index)
 }
 
 // ErrorsHistoryList reads the target's default error history list.
-func (f *Factory) ErrorsHistoryList(key string, ctx context.Context, target byte) (owner.B503HistoryList, *owner.B503ReadError) {
+func (f *Factory) ErrorsHistoryList(key string, ctx context.Context, target byte) (B503HistoryList, *B503ReadError) {
+	return f.ErrorsHistoryListWithLimit(key, ctx, target, nil)
+}
+
+// ErrorsHistoryListWithLimit reads indexes in order, stopping at the first failure. A nil limit uses the default.
+func (f *Factory) ErrorsHistoryListWithLimit(key string, ctx context.Context, target byte, limit *int) (B503HistoryList, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503HistoryList{}, &owner.B503ReadError{Message: err.Error()}
+		return B503HistoryList{}, &B503ReadError{Message: err.Error()}
 	}
-	return acquired.ErrorsHistoryList(ctx, target)
+	return acquired.ErrorsHistoryListWithLimit(ctx, target, limit)
 }

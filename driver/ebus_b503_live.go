@@ -3,24 +3,23 @@ package driver
 import (
 	"context"
 
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // LiveMonitor operates the B503 monitor on the running instance.
-func (f *Factory) LiveMonitor(key string, ctx context.Context, action, issuerToken string, target byte) (owner.B503LiveMonitor, *owner.B503ReadError) {
+func (f *Factory) LiveMonitor(key string, ctx context.Context, action, issuerToken string, target byte) (B503LiveMonitor, *B503ReadError) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503LiveMonitor{}, &owner.B503ReadError{Message: err.Error()}
+		return B503LiveMonitor{}, &B503ReadError{Message: err.Error()}
 	}
 	return acquired.LiveMonitor(ctx, action, issuerToken, target)
 }
 
 // LiveMonitorSession reports the running instance's shared B503 session.
-func (f *Factory) LiveMonitorSession(key string, target byte) (owner.B503LiveMonitorSession, error) {
+func (f *Factory) LiveMonitorSession(key string, target byte) (B503LiveMonitorSession, error) {
 	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
 	if err != nil {
-		return owner.B503LiveMonitorSession{}, err
+		return B503LiveMonitorSession{}, err
 	}
 	return acquired.LiveMonitorSession(target), nil
 }

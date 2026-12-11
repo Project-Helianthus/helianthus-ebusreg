@@ -54,6 +54,34 @@ func TestAcquisitionB503ReadsUseFixedFramesAndPreserveSlots(t *testing.T) {
 	}
 }
 
+func TestAcquisitionB503SingleHistoryReportsTheDecodedIndex(t *testing.T) {
+	dispatcher, bus, _ := newTestDispatcher(t)
+	acquired := &Acquisition{dispatcher: dispatcher}
+	ctx := context.Background()
+	index := byte(0)
+	bus.setResp([2]byte{1, 1}, historyBody(9, 41))
+	bus.setResp([2]byte{1, 2}, historyBody(3, 42))
+
+	record, err := acquired.ErrorHistoryAt(ctx, 0x15, &index)
+	if record.Index != 9 {
+		t.Errorf("returned error history index = %d, want 9", record.Index)
+	}
+	assertB503Slots(t, B503Current{Slots: record.Slots, FirstActiveError: record.FirstActiveError}, err, []int{41, -1, -1, -1, -1}, 41)
+	record, err = acquired.ServiceHistoryAt(ctx, 0x08, &index)
+	if record.Index != 3 {
+		t.Errorf("returned service history index = %d, want 3", record.Index)
+	}
+	assertB503Slots(t, B503Current{Slots: record.Slots, FirstActiveError: record.FirstActiveError}, err, []int{42, -1, -1, -1, -1}, 42)
+
+	want := []protocol.Frame{
+		{Source: adapterSource, Target: 0x15, Primary: 0xb5, Secondary: 3, Data: []byte{1, 1, 0}},
+		{Source: adapterSource, Target: 0x08, Primary: 0xb5, Secondary: 3, Data: []byte{1, 2, 0}},
+	}
+	if !reflect.DeepEqual(bus.calls, want) {
+		t.Fatalf("frames = %+v, want %+v", bus.calls, want)
+	}
+}
+
 func TestAcquisitionB503HistoryListStopsAtFirstFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

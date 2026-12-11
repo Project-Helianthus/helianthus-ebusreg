@@ -54,13 +54,17 @@ func TestFactoryB503LiveMonitorSharesTheInstanceSession(t *testing.T) {
 	}
 	assertFactoryB503Session(t, factory, "first", 0x08, "Active", true)
 	assertFactoryB503Session(t, factory, "second", target, "Idle", false)
-	if got, err := factory.AvailabilityAt("first", ctx, target); err != nil || got != "SESSION_BUSY" {
-		t.Errorf("owned explicit availability = %q, %v, want SESSION_BUSY", got, err)
+	if got, err := factory.AvailabilityAt("first", ctx, target); err != nil || got != "UNKNOWN" {
+		t.Errorf("owned, fenced explicit availability = %q, %v, want UNKNOWN", got, err)
 	}
-	if got, err := factory.Availability("first", ctx); err != nil || got != "SESSION_BUSY" {
-		t.Errorf("owned default availability = %q, %v, want SESSION_BUSY", got, err)
+	if got, err := factory.Availability("first", ctx); err != nil || got != "UNKNOWN" {
+		t.Errorf("owned, fenced default availability = %q, %v, want UNKNOWN", got, err)
 	}
 	assertFactoryB503Denials(t, factory, enabled.IssuerToken, target)
+	assertFactoryB503Session(t, factory, "first", target, "Active", true)
+	if got, want := retainedCallsFrames(first), []string{"10>08 b503:0001", "10>15 b503:0003"}; !slices.Equal(got, want) {
+		t.Errorf("first instance frames before owner read and disable = %v, want %v", got, want)
+	}
 	read, err := factory.LiveMonitor("first", ctx, "read", "", target)
 	if err != nil || read.RawHex != "ab01" || read.Disabled || read.IssuerToken != "" {
 		t.Fatalf("read did not return the raw monitor bytes: %v", err)
@@ -73,8 +77,8 @@ func TestFactoryB503LiveMonitorSharesTheInstanceSession(t *testing.T) {
 	if got, err := factory.Availability("first", ctx); err != nil || got != "UNKNOWN" {
 		t.Fatalf("unsettled availability = %q, %v", got, err)
 	}
-	if got, want := retainedCallsFrames(first), []string{"10>08 b503:0001", "10>15 b503:0003", "10>15 b503:0003", "10>15 b503:0003"}; !slices.Equal(got, want) {
-		t.Errorf("first instance frames = %v, want %v", got, want)
+	if got, want := retainedCallsFrames(first), []string{"10>15 b503:0003", "10>15 b503:0003"}; !slices.Equal(got, want) {
+		t.Errorf("first instance frames after owner read and disable = %v, want %v", got, want)
 	}
 	if got, want := retainedCallsFrames(second), []string{"33>38 b503:0001"}; !slices.Equal(got, want) {
 		t.Errorf("second instance frames = %v, want %v", got, want)
@@ -87,7 +91,7 @@ func assertFactoryB503Denials(t *testing.T, factory *Factory, token string, targ
 		name, key, action, token, want string
 		target                         byte
 	}{
-		{name: "second enable", key: "first", action: "enable", target: target, want: "SESSION_BUSY"},
+		{name: "second enable", key: "first", action: "enable", target: target, want: "UNKNOWN"},
 		{name: "wrong token", key: "first", action: "disable", token: "unrelated", target: target, want: "SESSION_BUSY"},
 		{name: "wrong target", key: "first", action: "disable", token: token, target: 0x08, want: "SESSION_BUSY"},
 		{name: "wrong instance", key: "second", action: "disable", token: token, target: target, want: "SESSION_BUSY"},

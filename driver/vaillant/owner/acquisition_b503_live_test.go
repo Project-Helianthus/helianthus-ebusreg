@@ -64,6 +64,29 @@ func TestAcquisitionB503AvailabilityProbesTheRequestedTarget(t *testing.T) {
 	}
 }
 
+func TestAcquisitionB503ReportsContentionBeforeEnableEmission(t *testing.T) {
+	dispatcher, bus, manager := newTestDispatcher(t)
+	acquired := &Acquisition{dispatcher: dispatcher, manager: manager}
+	ctx := context.Background()
+	const target = 0x15
+	transport := manager.TransportKey()
+	_, err := manager.EnableOperation(ctx, target, func(ctx context.Context, target byte) b503session.DispatchOutcome {
+		if got := acquired.AvailabilityAt(ctx, target); got != "SESSION_BUSY" {
+			t.Errorf("availability before enable emission = %q, want SESSION_BUSY", got)
+		}
+		if _, err := acquired.LiveMonitor(ctx, "enable", "", target); err == nil || err.Code != "SESSION_BUSY" {
+			t.Errorf("contending enable = %v, want SESSION_BUSY", err)
+		}
+		return b503session.DispatchOutcome{Transport: transport, Err: b503session.ErrTransportDown}
+	})
+	if !errors.Is(err, b503session.ErrTransportDown) {
+		t.Fatalf("initial enable = %v, want transport down before emission", err)
+	}
+	if got := bus.callCount(); got != 0 {
+		t.Errorf("operations before enable emission sent %d frames, want 0", got)
+	}
+}
+
 func TestAcquisitionB503AvailabilityTracksSessionOwnershipAndRefresh(t *testing.T) {
 	refreshEntered := make(chan struct{})
 	refreshDone := make(chan struct{})
@@ -83,12 +106,12 @@ func TestAcquisitionB503AvailabilityTracksSessionOwnershipAndRefresh(t *testing.
 	acquired := &Acquisition{dispatcher: dispatcher, manager: manager}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	const target = 0
+	const target = 0x15
 	if _, err := acquired.LiveMonitor(ctx, "enable", "", target); err != nil {
 		t.Fatal(err)
 	}
-	if got := acquired.AvailabilityAt(ctx, target); got != "SESSION_BUSY" {
-		t.Errorf("owned availability = %q, want SESSION_BUSY", got)
+	if got := acquired.AvailabilityAt(ctx, target); got != "UNKNOWN" {
+		t.Errorf("owned, fenced availability = %q, want UNKNOWN", got)
 	}
 	acquired.Runtime().EBusDriverActivated(2)
 	readDone := make(chan *B503ReadError, 1)
@@ -108,6 +131,9 @@ func TestAcquisitionB503AvailabilityTracksSessionOwnershipAndRefresh(t *testing.
 	}
 	if got := acquired.Availability(ctx); got != "UNKNOWN" {
 		t.Errorf("refreshing availability = %q, want UNKNOWN", got)
+	}
+	if _, err := acquired.LiveMonitor(ctx, "read", "", target); err == nil || err.Code != "SESSION_BUSY" {
+		t.Errorf("concurrent read during refresh = %v, want SESSION_BUSY", err)
 	}
 	close(refreshDone)
 	select {

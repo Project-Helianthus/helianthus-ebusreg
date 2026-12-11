@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Return `UNKNOWN` for repeated B503 live-monitor enables and capability reads
+  while cleanup is pending. Keep the active owner's read and disable actions
+  available. Closes #728.
+
 - Pass optional B503 error and service history indexes and error history list
   limits through the eBUS factory. Expose typed B503 results for hosts, including
   partial history and shared monitor status. Closes #726.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts construct an isolated B503 monitor fixture through their composed
+  factory in fixture builds. Closes #733.
+
 - Add a build-tagged synthetic eBUS factory fixture for testing the B503 monitor
   from an initially settled session. Closes #731.
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a build-tagged synthetic eBUS factory fixture for testing the B503 monitor
+  from an initially settled session. Closes #731.
+
 - Return `UNKNOWN` for repeated B503 live-monitor enables and capability reads
   while cleanup is pending. Keep the active owner's read and disable actions
   available. Closes #728.

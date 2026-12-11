@@ -21,7 +21,7 @@ import (
 // NewB503SyntheticFixture starts a fresh, settled instance on a synthetic wire.
 // The wire answers B503 monitor actions and the capability probe. The second
 // result drains the request records. The test owns the instance's lifetime.
-func NewB503SyntheticFixture(t testing.TB, key string) (*Factory, func() []string) {
+func (*Factory) NewB503SyntheticFixture(t testing.TB, key string) (*Factory, func() []string) {
 	t.Helper()
 	ctx := context.Background()
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {

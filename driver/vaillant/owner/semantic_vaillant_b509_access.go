@@ -8,6 +8,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 )
 
 type semanticReadWatchRuntime struct {
@@ -281,7 +282,20 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 				Data:      buildB509ReadSelector(addr),
 			}
 			ceiling, observed := p.boilerCeilingOwner(reqCtx, request, addr)
+			witness := p.nativeDeviceWitness(target)
 			response, err := p.sendSemanticFrame(reqCtx, request)
+			var payload []byte
+			var matched bool
+			if err == nil && response != nil {
+				payload, matched = parseB509ReadPayload(response.Data, addr)
+				if matched && witness.Current {
+					key := sweepKey{target: target, RegisterSelector: native.RegisterSelector{
+						Primary: request.Primary, Secondary: request.Secondary,
+						Opcode: vaillantB509OpcodeRead, Register: addr,
+					}}
+					p.retainScheduledRegister(key, witness, payload, p.now())
+				}
+			}
 			if observed && err == nil {
 				ceiling.retain(response)
 			}
@@ -295,7 +309,7 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 				lastErr = err
 			} else if response == nil {
 				lastErr = fmt.Errorf("b509 read returned nil response")
-			} else if payload, ok := parseB509ReadPayload(response.Data, addr); ok {
+			} else if matched {
 				return payload, nil
 			} else {
 				lastErr = fmt.Errorf("b509 read failed: target=0x%02x addr=0x%04x", target, addr)

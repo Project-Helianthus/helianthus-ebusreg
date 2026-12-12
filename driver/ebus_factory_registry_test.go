@@ -731,20 +731,21 @@ func testIndexedOperationRoutes(t *testing.T, devices *factoryDevices, configure
 	}
 }
 
-func TestEbusFactoryRetainedPointsThroughGenericTree(t *testing.T) {
+func TestManagedRetainedPointIdentity(t *testing.T) {
 	ctx := context.Background()
 	catalog, err := graph.Embedded()
 	if err != nil {
 		t.Fatal(err)
 	}
 	generic, err := tree.New(tree.Config{
-		Registry: tree.RegistryConfig{Installation: "test", Bridge: "test-bridge", Incarnation: "test", Lifecycle: retainedPointTreeLife{}},
+		Registry: tree.RegistryConfig{Installation: "installation.0123456789abcdef", Bridge: "bridge.synthetic", Incarnation: "synthetic", Lifecycle: retainedPointTreeLife{}},
 		Cuts:     retainedPointTreeCuts{catalog: catalog}, Operations: struct{ tree.OperationPort }{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const instance = "bus-a"
+	t.Cleanup(generic.Registry.Close)
+	const instance = "primary"
 	if err := generic.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{instance}); err != nil {
 		t.Fatal(err)
 	}
@@ -753,13 +754,23 @@ func TestEbusFactoryRetainedPointsThroughGenericTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+	root, err := tree.ParseNodePath("/" + string(bound.Root().ID))
+	if err != nil {
+		t.Fatal("managed instance path could not be parsed")
+	}
+	transport, err := root.Child(transportProvider)
+	if err != nil {
+		t.Fatal("managed transport path could not be constructed")
+	}
 	for _, tc := range []struct {
 		class                       nativepoints.DeviceClass
 		family, point, index, value string
-		raw                         []byte
+		raw, otherRaw               []byte
+		otherValue                  string
+		deviceBytes                 int
 	}{
-		{nativepoints.DeviceClassBoiler, "", "flow_temperature", "", "37.5", []byte{0x58, 2}},
-		{nativepoints.DeviceClassController, "controller-720", "zone_room_temperature", "2", "20.5", []byte{0, 0, 0xa4, 0x41}},
+		{nativepoints.DeviceClassBoiler, "", "flow_temperature", "", "37.5", []byte{0x58, 2}, []byte{0x68, 2}, "38.5", 244},
+		{nativepoints.DeviceClassController, "controller-720", "zone_room_temperature", "0", "20.5", []byte{0, 0, 0xa4, 0x41}, []byte{0, 0, 0xa8, 0x41}, "21", 245},
 	} {
 		t.Run(string(tc.class), func(t *testing.T) {
 			var member native.RetainedPointMember
@@ -774,38 +785,68 @@ func TestEbusFactoryRetainedPointsThroughGenericTree(t *testing.T) {
 			received := time.Unix(100, 0)
 			now := received
 			entry := member.Read.Retain(tc.raw, received)
-			device := owner.NativeDevice{
-				Resource: semreg.ResourceID("device-" + string(tc.class)), Kind: "resource.equipment",
-				PointClass: tc.class, PointFamily: tc.family, PointIdentity: "physical-" + string(tc.class),
-				Now:       func() time.Time { return now },
-				Registers: func() ([]native.RetainedRegister, error) { return []native.RetainedRegister{entry}, nil },
-				PointSample: func(selector native.RegisterSelector) (native.RetainedRegister, time.Duration) {
+			configure := func(device owner.NativeDevice, entry *native.RetainedRegister) owner.NativeDevice {
+				device.PointClass, device.PointFamily = tc.class, tc.family
+				device.Now = func() time.Time { return now }
+				device.Registers = func() ([]native.RetainedRegister, error) {
+					return []native.RetainedRegister{*entry}, nil
+				}
+				device.PointSample = func(selector native.RegisterSelector) (native.RetainedRegister, time.Duration) {
 					if selector != member.Read.Selector {
 						return native.RetainedRegister{}, 0
 					}
-					return entry, time.Second
-				},
+					return *entry, time.Second
+				}
+				return device
 			}
-			for range 2 {
+			controller := tc.class == nativepoints.DeviceClassController
+			device := configure(managedRetainedDevice(t, controller, ""), &entry)
+			register := func(device owner.NativeDevice) {
+				t.Helper()
 				if err := devices.register(device, nil); err != nil {
-					t.Fatal(err)
+					t.Fatalf("managed registration failed: %s", managedPointErrorID(err))
 				}
 			}
+			register(device)
 			node := devices.nodes[device.Resource]
-			refFor := func(identity string) (tree.Ref, tree.Ref) {
+			refFor := func(device owner.NativeDevice) (tree.Ref, tree.Ref) {
 				t.Helper()
-				point := node.points[member.NodeID(identity)].ref
+				point := devices.nodes[device.Resource].points[member.NodeID(pointSet(device))].ref
+				if err := point.ID.Validate(); err != nil {
+					t.Fatalf("full point resource ID is invalid (%d bytes)", len(point.ID))
+				}
 				path, err := tree.ParseNodePath("/" + string(point.ID))
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal("point path could not be parsed")
+				}
+				parent, ok := path.Parent()
+				if !ok || parent.NodeID() != transport.NodeID() {
+					t.Fatal("point was not registered under the managed transport")
 				}
 				segment, err := tree.NativeSegment("ebusreg", member.Spec.Local)
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal("retained member segment could not be constructed")
 				}
 				return tree.Ref(path.String()), tree.Ref((tree.Key{Node: path, Facet: tree.KeywordAttributes, Domain: tree.KeywordNative, Segment: segment}).String())
 			}
-			nodeRef, memberRef := refFor(device.PointIdentity)
+			nodeRef, memberRef := refFor(device)
+			if len(node.ref.ID) != tc.deviceBytes {
+				t.Fatalf("managed device ancestry measured %d bytes, want %d", len(node.ref.ID), tc.deviceBytes)
+			}
+			t.Logf("managed device resource ID: %d bytes, point resource ID: %d bytes", len(node.ref.ID), len(nodeRef)-1)
+			register(device)
+			if againNode, againMember := refFor(device); againNode != nodeRef || againMember != memberRef {
+				t.Fatal("re-registration changed the point keys")
+			}
+			checkManagedRetainedMethod(t, generic, transport, device, entry)
+			otherEntry := member.Read.Retain(tc.otherRaw, received)
+			other := configure(managedRetainedDevice(t, controller, "-other"), &otherEntry)
+			register(other)
+			otherNodeRef, otherMemberRef := refFor(other)
+			if otherNodeRef == nodeRef || otherMemberRef == memberRef {
+				t.Fatal("independent device reused the point keys")
+			}
+			checkManagedRetainedMethod(t, generic, transport, other, otherEntry)
 			read := func(nodeRef, memberRef tree.Ref, want tree.Status, wantValue, wantAge string) {
 				t.Helper()
 				cut, err := generic.Capture(ctx, tree.CutOptions{})
@@ -819,44 +860,48 @@ func TestEbusFactoryRetainedPointsThroughGenericTree(t *testing.T) {
 				}()
 				nodeDesc, err := cut.Describe(ctx, nodeRef)
 				if err != nil || nodeDesc.NodeKind != semreg.DefinitionID("native.device."+tc.class) || nodeDesc.Contract != "ebusreg.retained_point" {
-					t.Fatalf("point node = %+v, %v", nodeDesc, err)
+					t.Fatal("point node descriptor changed")
 				}
 				desc, err := cut.Describe(ctx, memberRef)
 				if err != nil || desc.Local != tc.point || desc.Channel != tc.index || desc.Unit != "unit.celsius" ||
-					desc.Instance.Instance != instance || desc.Namespace != "ebusreg" || desc.Scope != "ebusreg" {
-					t.Fatalf("point descriptor = %+v, %v", desc, err)
+					desc.Instance.Instance != instance || desc.Namespace != "ebusreg" || desc.Scope != "ebusreg" || desc.Mode != "retained" {
+					t.Fatal("retained point member descriptor changed")
 				}
 				value, err := cut.Read(ctx, memberRef, tree.ReadOptions{})
 				if err != nil || value.Status != want || string(value.Encoded) != wantValue {
-					t.Fatalf("point value = %+v, %v", value, err)
+					t.Fatalf("point status and value = %s/%q, want %s/%q", value.Status, value.Encoded, want, wantValue)
 				}
 				if wantAge == "" {
 					if value.Age != nil || value.ReceivedAt != nil {
-						t.Fatalf("absent point has metadata: %+v", value)
+						t.Fatal("absent point has metadata")
 					}
 				} else if value.Age == nil || string(*value.Age) != wantAge ||
 					value.ReceivedAt == nil || value.ReceivedAt.UnixNanoseconds != "100000000000" {
-					t.Fatalf("held point has wrong metadata: %+v", value)
+					t.Fatal("held point has wrong metadata")
 				}
 			}
 			read(nodeRef, memberRef, tree.StatusLiveOnly, tc.value, "0")
-			read(nodeRef, memberRef, tree.StatusLiveOnly, tc.value, "0")
+			read(otherNodeRef, otherMemberRef, tree.StatusLiveOnly, tc.otherValue, "0")
 			now = received.Add(time.Second)
 			read(nodeRef, memberRef, tree.StatusStale, "", "1000000000")
 			now = received
 			entry = member.Read.Retain([]byte{0xff}, received)
 			read(nodeRef, memberRef, tree.StatusStale, "", "0")
+			entry = native.RetainedRegister{}
+			read(nodeRef, memberRef, tree.StatusAbsent, "", "")
 			entry = member.Read.Retain(tc.raw, received)
-			device.PointIdentity += "-replacement"
-			if err := devices.register(device, nil); err != nil {
-				t.Fatal(err)
+			replacement := configure(device, &entry)
+			replacement.PointIdentity = other.PointIdentity
+			register(replacement)
+			newNodeRef, newMemberRef := refFor(replacement)
+			if newNodeRef == nodeRef || newMemberRef == memberRef ||
+				newNodeRef == otherNodeRef || newMemberRef == otherMemberRef {
+				t.Fatal("replacement reused an existing point key")
 			}
-			newNodeRef, newMemberRef := refFor(device.PointIdentity)
-			if newNodeRef == nodeRef || newMemberRef == memberRef {
-				t.Fatal("replacement reused the old tree key")
-			}
+			checkManagedRetainedMethod(t, generic, transport, replacement, entry)
 			read(nodeRef, memberRef, tree.StatusAbsent, "", "")
 			read(newNodeRef, newMemberRef, tree.StatusLiveOnly, tc.value, "0")
+			read(otherNodeRef, otherMemberRef, tree.StatusLiveOnly, tc.otherValue, "0")
 		})
 	}
 }

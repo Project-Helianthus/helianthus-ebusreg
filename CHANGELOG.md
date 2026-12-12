@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Register retained native points alongside device resources with compact,
+  device-scoped identifiers. Closes #737.
+
 - Let hosts attach a request-scoped bus view snapshot to a lent eBUS instance
   for summary, messages, periodicity and identification evidence. Closes #735.
 

@@ -9,6 +9,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 )
 
@@ -156,15 +157,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 		decision, reportUnitFailure, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
-		var admission func() busAdmissionTransition
-		if !manualAdmission {
-			admission = i.busAdmissionSnapshot
-		}
-		bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"], admission: admission}
-		roots := bus.roots()
-		if provider != nil {
-			roots = lentBusViewRoots(runCtx, provider)
-		}
+		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
@@ -224,6 +217,18 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 	failure.started(i.attempts)
 	i.failure.Store(failure)
 	return nil
+}
+
+func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, provider lentBusViewProvider, manualAdmission bool) []output.QueryViewRoot {
+	if provider != nil {
+		return lentBusViewRoots(runCtx, provider)
+	}
+	var admission func() busAdmissionTransition
+	if !manualAdmission {
+		admission = i.busAdmissionSnapshot
+	}
+	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"], admission: admission}
+	return bus.roots()
 }
 
 // FenceWithdrawal suspends the running owner without a supervisor callback.

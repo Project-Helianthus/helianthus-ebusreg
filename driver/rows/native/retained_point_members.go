@@ -72,6 +72,7 @@ var retainedPointUnits = map[string]semreg.DefinitionID{
 	"rpm": "unit.revolution_per_minute",
 }
 
+// RetainedPointSource scopes retained points to a device resource, physical authority, class, and family.
 type RetainedPointSource struct {
 	Resource  semreg.ResourceID
 	Authority string
@@ -79,6 +80,7 @@ type RetainedPointSource struct {
 	Family    string
 }
 
+// NodeID returns a stable, opaque point ID derived from the source and full register selector.
 func (member RetainedPointMember) NodeID(source RetainedPointSource) semdriver.NodeID {
 	key := member.Read.Selector
 	canonical := fmt.Sprintf("%q/%q/%q/%q/%02x%02x%02x%02x%02x%04x",

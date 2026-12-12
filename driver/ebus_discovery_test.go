@@ -236,6 +236,17 @@ func startAdmittedRetainedCalls(t *testing.T, factory *Factory, name string, sou
 
 func drainRetainedCalls(t *testing.T, built *instance) {
 	t.Helper()
+	wire := built.substrate.Transport.(*retainedCallsWire)
+	wire.framesMu.Lock()
+	before := len(wire.frames)
+	wire.framesMu.Unlock()
+	started := time.Now()
+	defer func() {
+		wire.framesMu.Lock()
+		requests := len(wire.frames) - before
+		wire.framesMu.Unlock()
+		t.Logf("scheduled drain took %v for %d requests", time.Since(started), requests)
+	}()
 	// A drain can run discovery and every follow-up it enqueues before the queue is empty.
 	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
 	defer cancel()

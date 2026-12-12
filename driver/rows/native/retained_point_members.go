@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -71,11 +72,21 @@ var retainedPointUnits = map[string]semreg.DefinitionID{
 	"rpm": "unit.revolution_per_minute",
 }
 
-// NodeID derives a stable point identifier from the device identity and full register selector.
-func (member RetainedPointMember) NodeID(deviceIdentity string) semdriver.NodeID {
+// RetainedPointSource scopes retained points to a device resource, physical authority, class, and family.
+type RetainedPointSource struct {
+	Resource  semreg.ResourceID
+	Authority string
+	Class     nativepoints.DeviceClass
+	Family    string
+}
+
+// NodeID returns a stable, opaque point ID derived from the source and full register selector.
+func (member RetainedPointMember) NodeID(source RetainedPointSource) semdriver.NodeID {
 	key := member.Read.Selector
-	return semdriver.NodeID(fmt.Sprintf("point.%s.%02x%02x.%02x.%02x.%02x.%04x",
-		deviceIdentity, key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register))
+	canonical := fmt.Sprintf("%q/%q/%q/%q/%02x%02x%02x%02x%02x%04x",
+		source.Resource, source.Authority, source.Class, source.Family,
+		key.Primary, key.Secondary, key.Opcode, key.Group, key.Instance, key.Register)
+	return semdriver.NodeID(fmt.Sprintf("point.%x", sha256.Sum256([]byte(canonical))))
 }
 
 // Reader builds a native observation from the supplied retained sample and its freshness window.

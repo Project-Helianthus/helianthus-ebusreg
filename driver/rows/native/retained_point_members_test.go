@@ -80,24 +80,46 @@ func TestRetainedPointMembersUseCatalogAdmission(t *testing.T) {
 	}
 }
 
-func TestRetainedPointIdentityIncludesDeviceAndFullSelector(t *testing.T) {
+func TestRetainedPointIdentityIncludesScopeAndFullSelector(t *testing.T) {
 	base := RetainedPointMember{Read: RegisterRead{Selector: RegisterSelector{0xb5, 0x24, 2, 3, 1, 15}}}
-	id := base.NodeID("device-a")
-	if id != base.NodeID("device-a") || id == base.NodeID("device-b") {
-		t.Fatal("point identity did not stay tied to the device")
+	source := RetainedPointSource{Resource: "device-a", Authority: "authority-a", Class: nativepoints.DeviceClassBoiler, Family: "family-a"}
+	id := base.NodeID(source)
+	if id != base.NodeID(source) {
+		t.Fatal("point identity was unstable")
+	}
+	for name, vary := range map[string]func(*RetainedPointSource){
+		"resource":  func(source *RetainedPointSource) { source.Resource = "device-b" },
+		"authority": func(source *RetainedPointSource) { source.Authority = "authority-b" },
+		"class":     func(source *RetainedPointSource) { source.Class = nativepoints.DeviceClassController },
+		"family":    func(source *RetainedPointSource) { source.Family = "family-b" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := source
+			vary(&other)
+			if base.NodeID(other) == id {
+				t.Fatal("different source reused the point identity")
+			}
+		})
+	}
+	left, right := source, source
+	left.Resource, left.Authority = "a/b", "c"
+	right.Resource, right.Authority = "a", "b/c"
+	if base.NodeID(left) == base.NodeID(right) {
+		t.Fatal("ambiguous field boundary reused the point identity")
 	}
 	for name, vary := range map[string]func(*RegisterSelector){
-		"primary":   func(key *RegisterSelector) { key.Primary++ },
-		"secondary": func(key *RegisterSelector) { key.Secondary++ },
-		"opcode":    func(key *RegisterSelector) { key.Opcode++ },
-		"group":     func(key *RegisterSelector) { key.Group++ },
-		"instance":  func(key *RegisterSelector) { key.Instance++ },
-		"register":  func(key *RegisterSelector) { key.Register += 0x100 },
+		"primary":            func(key *RegisterSelector) { key.Primary++ },
+		"secondary":          func(key *RegisterSelector) { key.Secondary++ },
+		"opcode":             func(key *RegisterSelector) { key.Opcode++ },
+		"group":              func(key *RegisterSelector) { key.Group++ },
+		"instance":           func(key *RegisterSelector) { key.Instance++ },
+		"register low byte":  func(key *RegisterSelector) { key.Register++ },
+		"register high byte": func(key *RegisterSelector) { key.Register += 0x100 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			other := base
 			vary(&other.Read.Selector)
-			if other.NodeID("device-a") == id {
+			if other.NodeID(source) == id {
 				t.Fatal("different selector reused the point identity")
 			}
 			received := time.Unix(100, 0)

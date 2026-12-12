@@ -46,8 +46,15 @@ func RetainedPointMembers(class nativepoints.DeviceClass, family string, scope s
 		if unit == "" {
 			continue
 		}
+		quantity := point.Quantity()
+		schema := retainedPointNumberSchema
+		if quantity == nativepoints.QuantityTemperatureDifference {
+			schema = retainedPointTemperatureDifferenceSchema
+		} else if unit == "unit.kelvin" {
+			continue
+		}
 		spec := semdriver.MemberSpec{
-			Local: semdriver.MemberID(point.Name), Schema: "ebusreg.retained_point.number",
+			Local: semdriver.MemberID(point.Name), Schema: schema,
 			Units: unit, Mode: "retained", Scope: scope,
 		}
 		location := point.Locations[0]
@@ -64,8 +71,13 @@ func RetainedPointMembers(class nativepoints.DeviceClass, family string, scope s
 	return members
 }
 
+const (
+	retainedPointNumberSchema                semdriver.SchemaRef = "ebusreg.retained_point.number"
+	retainedPointTemperatureDifferenceSchema semdriver.SchemaRef = "ebusreg.retained_point.temperature_difference"
+)
+
 var retainedPointUnits = map[string]semreg.DefinitionID{
-	"°C": "unit.celsius", "bar": "unit.bar", "L/min": "unit.litre_per_minute",
+	"°C": "unit.celsius", "K": "unit.kelvin", "bar": "unit.bar", "L/min": "unit.litre_per_minute",
 	"L/h": "unit.cubic_metre_per_second", "kWh": "unit.kilowatt_hour",
 	"W": "unit.watt", "kW": "unit.watt", "h": "unit.second", "min": "unit.second",
 	"s": "unit.second", "%": "unit.percent", "count": "unit.count", "steps": "unit.count",

@@ -10,11 +10,12 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/router"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // NewLentFactory constructs a factory that starts on substrate values supplied by the host.
 func NewLentFactory(lend func(ctx context.Context) (registry, bus, transport, router any, refreshPlanes func() int, passiveState func() string, err error)) *Factory {
-	return NewFactoryWithTransport(func(ctx context.Context, _ owner.Config) (owner.Substrate, error) {
+	factory := NewFactoryWithTransport(func(ctx context.Context, _ owner.Config) (owner.Substrate, error) {
 		registryValue, busValue, transportValue, routerValue, refreshPlanes, passiveState, err := lend(ctx)
 		if err != nil {
 			return owner.Substrate{}, err
@@ -45,6 +46,8 @@ func NewLentFactory(lend func(ctx context.Context) (registry, bus, transport, ro
 			Lent:                true,
 		}, nil
 	})
+	factory.lentBusViews = make(map[semdriver.InstanceKey]lentBusViewRegistration)
+	return factory
 }
 
 func nilLentTransport(raw transport.RawTransport) bool {

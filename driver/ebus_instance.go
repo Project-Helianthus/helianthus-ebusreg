@@ -73,6 +73,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 }
 
 func (i *instance) start(ctx context.Context, session semdriver.Session) error {
+	provider := i.factory.lentBusViewProvider(i.key)
 	i.mu.Lock()
 	if i.open == nil {
 		i.mu.Unlock()
@@ -159,7 +160,12 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 		if !manualAdmission {
 			admission = i.busAdmissionSnapshot
 		}
-		err = registerFactoryIndex(registry, i.key, acquired, admission)
+		bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"], admission: admission}
+		roots := bus.roots()
+		if provider != nil {
+			roots = lentBusViewRoots(runCtx, provider)
+		}
+		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
 		acquired.StopHostSink()

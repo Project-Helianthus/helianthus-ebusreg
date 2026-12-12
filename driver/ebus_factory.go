@@ -35,6 +35,7 @@ type Factory struct {
 	startOptions     map[semdriver.InstanceKey]instanceStartOptions
 	adapterCarries   map[semdriver.InstanceKey]*adaptermux.Carry
 	ownedTransport   bool
+	lentBusViews     map[semdriver.InstanceKey]lentBusViewRegistration
 }
 
 type openFunc func(context.Context, owner.Config) (owner.Substrate, error)

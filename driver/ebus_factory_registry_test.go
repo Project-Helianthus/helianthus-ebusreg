@@ -969,8 +969,6 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 			devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
 			device := managedRetainedDevice(t, true, "")
 			device.PointClass, device.PointFamily = nativepoints.DeviceClassController, family
-			device.Now = func() time.Time { return time.Unix(100, 0) }
-			device.Registers = func() ([]native.RetainedRegister, error) { return nil, nil }
 			device.PointSample = func(native.RegisterSelector) (native.RetainedRegister, time.Duration) {
 				return native.RetainedRegister{}, 0
 			}

@@ -768,11 +768,15 @@ func TestManagedRetainedPointIdentity(t *testing.T) {
 		raw, otherRaw               []byte
 		otherValue                  string
 		deviceBytes                 int
+		unit                        semreg.DefinitionID
+		schema                      semdriver.SchemaRef
 	}{
-		{nativepoints.DeviceClassBoiler, "", "flow_temperature", "", "37.5", []byte{0x58, 2}, []byte{0x68, 2}, "38.5", 244},
-		{nativepoints.DeviceClassController, "controller-720", "zone_room_temperature", "0", "20.5", []byte{0, 0, 0xa4, 0x41}, []byte{0, 0, 0xa8, 0x41}, "21", 245},
+		{nativepoints.DeviceClassBoiler, "", "flow_temperature", "", "37.5", []byte{0x58, 2}, []byte{0x68, 2}, "38.5", 244, "unit.celsius", "ebusreg.retained_point.number"},
+		{nativepoints.DeviceClassController, "controller-720", "zone_room_temperature", "0", "20.5", []byte{0, 0, 0xa4, 0x41}, []byte{0, 0, 0xa8, 0x41}, "21", 245, "unit.celsius", "ebusreg.retained_point.number"},
+		{nativepoints.DeviceClassController, "controller-720", "cylinder_loading_offset", "", "5", []byte{0, 0, 0xa0, 0x40}, []byte{0, 0, 0xc0, 0x40}, "6", 245, "unit.kelvin", "ebusreg.retained_point.temperature_difference"},
+		{nativepoints.DeviceClassController, "controller-700", "heating_circuit_flow_temperature_offset", "3", "2.5", []byte{0, 0, 0x20, 0x40}, []byte{0, 0, 0x40, 0x40}, "3", 245, "unit.kelvin", "ebusreg.retained_point.temperature_difference"},
 	} {
-		t.Run(string(tc.class), func(t *testing.T) {
+		t.Run(string(tc.class)+"/"+tc.point, func(t *testing.T) {
 			var member native.RetainedPointMember
 			for _, candidate := range native.RetainedPointMembers(tc.class, tc.family, "ebusreg") {
 				if string(candidate.Spec.Local) == tc.point && candidate.Spec.Channel == tc.index {
@@ -863,7 +867,7 @@ func TestManagedRetainedPointIdentity(t *testing.T) {
 					t.Fatal("point node descriptor changed")
 				}
 				desc, err := cut.Describe(ctx, memberRef)
-				if err != nil || desc.Local != tc.point || desc.Channel != tc.index || desc.Unit != "unit.celsius" ||
+				if err != nil || desc.Local != tc.point || desc.Channel != tc.index || desc.Unit != tc.unit || desc.Schema != tc.schema ||
 					desc.Instance.Instance != instance || desc.Namespace != "ebusreg" || desc.Scope != "ebusreg" || desc.Mode != "retained" {
 					t.Fatal("retained point member descriptor changed")
 				}
@@ -927,4 +931,143 @@ func (c retainedPointTreeCuts) Capture(context.Context, semdriver.Filter) (tree.
 		Ref: graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members()},
 		Cut: cut, Catalog: c.catalog,
 	}, nil
+}
+
+func TestManagedRetainedIntervalAdmission(t *testing.T) {
+	declared := []string{
+		"cylinder_loading_offset", "cylinder_loading_start_hysteresis", "cylinder_loading_stop_offset",
+		"differential_control_start_temperature_difference_limit", "differential_control_stop_temperature_difference_limit",
+		"heating_circuit_flow_temperature_offset", "outdoor_temperature_offset",
+		"solar_cylinder_start_temperature_difference_limit", "solar_cylinder_stop_temperature_difference_limit",
+	}
+	withheld := []string{
+		"differential_control_temperature_limit_minimum", "solar_collector_temperature_limit_minimum",
+		"heating_cylinder_offset_at_pv_surplus",
+	}
+	for _, family := range []string{"controller-700", "controller-720"} {
+		t.Run(family, func(t *testing.T) {
+			ctx := context.Background()
+			catalog, err := graph.Embedded()
+			if err != nil {
+				t.Fatal(err)
+			}
+			generic, err := tree.New(tree.Config{
+				Registry: tree.RegistryConfig{Installation: "installation.0123456789abcdef", Bridge: "bridge.synthetic", Incarnation: "synthetic", Lifecycle: retainedPointTreeLife{}},
+				Cuts:     retainedPointTreeCuts{catalog: catalog}, Operations: struct{ tree.OperationPort }{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(generic.Registry.Close)
+			if err := generic.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{"primary"}); err != nil {
+				t.Fatal(err)
+			}
+			bound, err := generic.Registry.Bind("ebusreg", "primary", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
+			device := managedRetainedDevice(t, true, "")
+			device.PointClass, device.PointFamily = nativepoints.DeviceClassController, family
+			device.Now = func() time.Time { return time.Unix(100, 0) }
+			device.Registers = func() ([]native.RetainedRegister, error) { return nil, nil }
+			device.PointSample = func(native.RegisterSelector) (native.RetainedRegister, time.Duration) {
+				return native.RetainedRegister{}, 0
+			}
+			if err := devices.register(device, nil); err != nil {
+				t.Fatalf("managed registration failed: %s", managedPointErrorID(err))
+			}
+			node := devices.nodes[device.Resource]
+			set := pointSet(device)
+
+			registered := make(map[semdriver.NodeID]bool)
+			for id, point := range node.points {
+				if point.registered {
+					registered[id] = true
+				}
+			}
+			sweepNames := make(map[string]bool)
+			instances := make(map[native.RegisterGroup][]byte)
+			for _, point := range nativepoints.Points() {
+				if point.DeviceClass != set.Class {
+					continue
+				}
+				location := point.Locations[0]
+				group := native.RegisterGroup{Opcode: location.Opcode, Group: location.Group}
+				for index := int(location.InstanceMin); index <= int(location.InstanceMax); index++ {
+					instances[group] = append(instances[group], byte(index))
+				}
+			}
+			for _, read := range native.RegisterSweep(set.Class, set.Family, instances, nil) {
+				sweepNames[read.Name] = true
+				id := native.RetainedPointMember{Read: read}.NodeID(set)
+				for _, name := range withheld {
+					if read.Name == name && registered[id] {
+						t.Errorf("%s: ambiguous or unestablished kelvin row was registered", name)
+					}
+				}
+			}
+			for _, name := range append(append([]string(nil), declared...), withheld...) {
+				if !sweepNames[name] {
+					t.Errorf("%s: row is not in the register sweep of %s, so its admission is not exercised", name, family)
+				}
+			}
+
+			cut, err := generic.Capture(ctx, tree.CutOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := cut.Close(); err != nil {
+					t.Errorf("close tree cut: %v", err)
+				}
+			}()
+			kelvin := make(map[string]bool)
+			var absolute int
+			for _, member := range native.RetainedPointMembers(set.Class, set.Family, "ebusreg") {
+				point := node.points[member.NodeID(set)]
+				if !point.registered {
+					t.Fatalf("%s: eligible member was not registered", member.Spec.Local)
+				}
+				path, err := tree.ParseNodePath("/" + string(point.ref.ID))
+				if err != nil {
+					t.Fatal("point path could not be parsed")
+				}
+				segment, err := tree.NativeSegment("ebusreg", member.Spec.Local)
+				if err != nil {
+					t.Fatal("retained member segment could not be constructed")
+				}
+				desc, err := cut.Describe(ctx, tree.Ref((tree.Key{Node: path, Facet: tree.KeywordAttributes, Domain: tree.KeywordNative, Segment: segment}).String()))
+				if err != nil {
+					t.Fatalf("%s: describe: %v", member.Spec.Local, err)
+				}
+				switch {
+				case desc.Unit == "unit.kelvin":
+					kelvin[desc.Local] = true
+					if desc.Schema != "ebusreg.retained_point.temperature_difference" {
+						t.Errorf("%s: kelvin member carries schema %s", desc.Local, desc.Schema)
+					}
+				case desc.Schema == "ebusreg.retained_point.temperature_difference":
+					t.Errorf("%s: difference member carries unit %s", desc.Local, desc.Unit)
+				case desc.Unit == "unit.celsius":
+					absolute++
+					if desc.Schema != "ebusreg.retained_point.number" {
+						t.Errorf("%s: absolute temperature carries schema %s", desc.Local, desc.Schema)
+					}
+				}
+			}
+			if absolute == 0 {
+				t.Error("no absolute temperature was registered next to the intervals")
+			}
+			for _, name := range declared {
+				if !kelvin[name] {
+					t.Errorf("%s: declared difference was not registered as a temperature difference", name)
+				}
+				delete(kelvin, name)
+			}
+			for name := range kelvin {
+				t.Errorf("%s: undeclared kelvin member was registered", name)
+			}
+		})
+	}
 }

@@ -200,6 +200,58 @@ func (point Point) ForLocation(index int) (Point, bool) {
 	return narrowed, true
 }
 
+// Quantity is the physical quantity a point's native value measures, where
+// the catalog row declares it. The unit alone does not decide it: a value in
+// kelvin is an absolute temperature or a temperature difference, and the
+// catalog row says which.
+type Quantity string
+
+// Quantities: QuantityUnknown is a row whose quantity the documentation does
+// not state; a temperature is an absolute temperature in degrees Celsius; a
+// temperature difference is an interval whose native unit is kelvin or the
+// Celsius degree.
+const (
+	QuantityUnknown               Quantity = ""
+	QuantityTemperature           Quantity = "temperature"
+	QuantityTemperatureDifference Quantity = "temperature_difference"
+)
+
+type quantityKey struct {
+	deviceClass DeviceClass
+	name        string
+}
+
+// declaredTemperatureDifferences lists the controller rows whose register map
+// entry names an offset, a hysteresis or a temperature difference limit and
+// states the unit kelvin. Rows in kelvin that state no such quantity, such as
+// a temperature limit minimum, and the row whose own note leaves the unit
+// open, stay out so that they are withheld rather than guessed.
+var declaredTemperatureDifferences = map[quantityKey]bool{
+	{DeviceClassController, "cylinder_loading_offset"}:                                 true,
+	{DeviceClassController, "cylinder_loading_start_hysteresis"}:                       true,
+	{DeviceClassController, "cylinder_loading_stop_offset"}:                            true,
+	{DeviceClassController, "differential_control_start_temperature_difference_limit"}: true,
+	{DeviceClassController, "differential_control_stop_temperature_difference_limit"}:  true,
+	{DeviceClassController, "heating_circuit_flow_temperature_offset"}:                 true,
+	{DeviceClassController, "outdoor_temperature_offset"}:                              true,
+	{DeviceClassController, "solar_cylinder_start_temperature_difference_limit"}:       true,
+	{DeviceClassController, "solar_cylinder_stop_temperature_difference_limit"}:        true,
+}
+
+// Quantity reports the temperature quantity of the row. A declared
+// temperature difference in kelvin or degrees Celsius is a difference; a
+// value in degrees Celsius is an absolute temperature; every other row,
+// including an undeclared row in kelvin, is QuantityUnknown.
+func (point Point) Quantity() Quantity {
+	if declaredTemperatureDifferences[quantityKey{point.DeviceClass, point.Name}] && (point.NativeUnit == "K" || point.NativeUnit == "°C") {
+		return QuantityTemperatureDifference
+	}
+	if point.NativeUnit == "°C" {
+		return QuantityTemperature
+	}
+	return QuantityUnknown
+}
+
 // Points returns a copy of every catalog row, ordered by device class and
 // name.
 func Points() []Point {

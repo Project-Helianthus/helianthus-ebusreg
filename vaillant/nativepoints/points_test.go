@@ -831,3 +831,96 @@ func TestPointsAndLookupReturnCopies(t *testing.T) {
 		t.Fatal("Lookup ignored the device class")
 	}
 }
+
+func TestQuantityOfKelvinRows(t *testing.T) {
+	declared := map[string]bool{
+		"cylinder_loading_offset": true, "cylinder_loading_start_hysteresis": true, "cylinder_loading_stop_offset": true,
+		"differential_control_start_temperature_difference_limit": true, "differential_control_stop_temperature_difference_limit": true,
+		"heating_circuit_flow_temperature_offset": true, "outdoor_temperature_offset": true,
+		"solar_cylinder_start_temperature_difference_limit": true, "solar_cylinder_stop_temperature_difference_limit": true,
+	}
+	undetermined := map[string]bool{
+		"differential_control_temperature_limit_minimum": true, "solar_collector_temperature_limit_minimum": true,
+		"heating_cylinder_offset_at_pv_surplus": true,
+	}
+	seen := map[string]bool{}
+	for _, point := range nativepoints.Points() {
+		if !point.Exportable || point.NativeUnit != "K" {
+			continue
+		}
+		seen[point.Name] = true
+		want := nativepoints.QuantityUnknown
+		if declared[point.Name] {
+			want = nativepoints.QuantityTemperatureDifference
+		} else if !undetermined[point.Name] {
+			t.Errorf("%s/%s is an exportable kelvin row that is neither declared nor listed as undetermined", point.DeviceClass, point.Name)
+		}
+		if point.DeviceClass != nativepoints.DeviceClassController {
+			t.Errorf("%s/%s: kelvin row outside the controller class", point.DeviceClass, point.Name)
+		}
+		if got := point.Quantity(); got != want {
+			t.Errorf("%s/%s quantity = %q, want %q", point.DeviceClass, point.Name, got, want)
+		}
+	}
+	for name := range declared {
+		if !seen[name] {
+			t.Errorf("declared difference %s is not an exportable kelvin row", name)
+		}
+	}
+	for name := range undetermined {
+		if !seen[name] {
+			t.Errorf("undetermined row %s is not an exportable kelvin row", name)
+		}
+	}
+	if got := mustLookup(t, nativepoints.DeviceClassController, "zone_room_temperature").Quantity(); got != nativepoints.QuantityTemperature {
+		t.Errorf("zone_room_temperature quantity = %q", got)
+	}
+	if got := mustLookup(t, nativepoints.DeviceClassBoiler, "flow_temperature").Quantity(); got != nativepoints.QuantityTemperature {
+		t.Errorf("flow_temperature quantity = %q", got)
+	}
+	if got := mustLookup(t, nativepoints.DeviceClassBoiler, "fan_speed").Quantity(); got != nativepoints.QuantityUnknown {
+		t.Errorf("fan_speed quantity = %q", got)
+	}
+}
+
+func TestQuantityDeclarationKey(t *testing.T) {
+	const declared = "cylinder_loading_offset"
+	base := nativepoints.Point{DeviceClass: nativepoints.DeviceClassController, Name: declared, NativeUnit: "K"}
+	if base.Quantity() != nativepoints.QuantityTemperatureDifference {
+		t.Fatal("declared difference lost its quantity")
+	}
+	for name, vary := range map[string]func(*nativepoints.Point){
+		"device class": func(point *nativepoints.Point) { point.DeviceClass = nativepoints.DeviceClassBoiler },
+		"name":         func(point *nativepoints.Point) { point.Name = "cylinder_loading_offset_other" },
+		"unit bar":     func(point *nativepoints.Point) { point.NativeUnit = "bar" },
+		"unit missing": func(point *nativepoints.Point) { point.NativeUnit = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := base
+			vary(&other)
+			if got := other.Quantity(); got != nativepoints.QuantityUnknown {
+				t.Fatalf("varied %s kept quantity %q", name, got)
+			}
+		})
+	}
+	absolute := base
+	absolute.Name = "synthetic_absolute"
+	if got := absolute.Quantity(); got != nativepoints.QuantityUnknown {
+		t.Fatalf("undeclared kelvin row has quantity %q", got)
+	}
+	absolute.NativeUnit = "°C"
+	if got := absolute.Quantity(); got != nativepoints.QuantityTemperature {
+		t.Fatalf("undeclared Celsius row has quantity %q", got)
+	}
+}
+
+func TestIntervalDecodeStaysKelvinDifference(t *testing.T) {
+	offset := mustLookup(t, nativepoints.DeviceClassController, "cylinder_loading_offset")
+	if offset.Quantity() != nativepoints.QuantityTemperatureDifference {
+		t.Fatalf("quantity = %q", offset.Quantity())
+	}
+	decoded, err := nativepoints.Decode(offset, []byte{0, 0, 0xa0, 0x40})
+	if err != nil || decoded.Native != "5" || decoded.SI != "5" || decoded.SIUnit != "K" || decoded.NativeUnit != "K" {
+		t.Fatalf("decode = %+v, %v", decoded, err)
+	}
+}

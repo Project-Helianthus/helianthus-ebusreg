@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Publish documented retained temperature differences in kelvin with a
+  machine-readable temperature-difference description, distinct from absolute
+  temperatures. Rows whose documentation does not state the quantity stay
+  withheld. Closes #725.
+
 - Register retained native points alongside device resources with compact,
   device-scoped identifiers. Closes #737.
 

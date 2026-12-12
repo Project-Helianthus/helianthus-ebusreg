@@ -134,3 +134,78 @@ func TestRetainedPointIdentityIncludesScopeAndFullSelector(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainedPointMembersPublishDeclaredIntervals(t *testing.T) {
+	const (
+		difference = "ebusreg.retained_point.temperature_difference"
+		number     = "ebusreg.retained_point.number"
+	)
+	declared := map[string]bool{
+		"cylinder_loading_offset": true, "cylinder_loading_start_hysteresis": true, "cylinder_loading_stop_offset": true,
+		"differential_control_start_temperature_difference_limit": true, "differential_control_stop_temperature_difference_limit": true,
+		"heating_circuit_flow_temperature_offset": true, "outdoor_temperature_offset": true,
+		"solar_cylinder_start_temperature_difference_limit": true, "solar_cylinder_stop_temperature_difference_limit": true,
+	}
+	for _, family := range []string{"controller-700", "controller-720"} {
+		t.Run(family, func(t *testing.T) {
+			intervals := map[string]RetainedPointMember{}
+			var absolute RetainedPointMember
+			for _, member := range RetainedPointMembers(nativepoints.DeviceClassController, family, "ebusreg") {
+				name := string(member.Spec.Local)
+				if member.Spec.Units == "unit.kelvin" {
+					if !declared[name] || member.Spec.Schema != difference {
+						t.Fatalf("kelvin member %s with schema %s", name, member.Spec.Schema)
+					}
+					intervals[name] = member
+				} else if member.Spec.Schema == difference {
+					t.Fatalf("difference member %s carries unit %s", name, member.Spec.Units)
+				}
+				if name == "zone_room_temperature" && member.Spec.Channel == "0" {
+					absolute = member
+				}
+				switch name {
+				case "differential_control_temperature_limit_minimum", "solar_collector_temperature_limit_minimum", "heating_cylinder_offset_at_pv_surplus":
+					t.Fatalf("undetermined kelvin row %s was published", name)
+				}
+			}
+			for name := range declared {
+				if intervals[name].Spec.Local == "" {
+					t.Errorf("declared difference %s was not published", name)
+				}
+			}
+			if absolute.Spec.Units != "unit.celsius" || absolute.Spec.Schema != number {
+				t.Fatalf("absolute temperature spec = %+v", absolute.Spec)
+			}
+
+			received := time.Unix(100, 0)
+			read := func(member RetainedPointMember, raw []byte) string {
+				t.Helper()
+				entry := member.Read.Retain(raw, received)
+				sample, err := member.Reader(func(RegisterSelector) (RetainedRegister, time.Duration) {
+					return entry, time.Second
+				}, func() time.Time { return received })(context.Background())
+				if err != nil || sample.Freshness != semreg.FreshnessFresh {
+					t.Fatalf("observation = %+v, %v", sample, err)
+				}
+				return string(sample.Encoded)
+			}
+			if got := read(intervals["cylinder_loading_offset"], []byte{0, 0, 0xa0, 0x40}); got != "5" {
+				t.Fatalf("5 K difference encoded as %q", got)
+			}
+			if got := read(intervals["outdoor_temperature_offset"], []byte{0, 0, 0xa0, 0xc0}); got != "-5" {
+				t.Fatalf("-5 K difference encoded as %q", got)
+			}
+			if got := read(absolute, []byte{0, 0, 0xa0, 0x40}); got != "5" {
+				t.Fatalf("5 degree absolute temperature encoded as %q", got)
+			}
+			if intervals["cylinder_loading_offset"].Spec.Units == absolute.Spec.Units || intervals["cylinder_loading_offset"].Spec.Schema == absolute.Spec.Schema {
+				t.Fatal("difference and absolute temperature share a quantity description")
+			}
+		})
+	}
+	for _, member := range RetainedPointMembers(nativepoints.DeviceClassBoiler, "", "ebusreg") {
+		if member.Spec.Units == "unit.kelvin" || member.Spec.Schema == difference {
+			t.Fatalf("boiler member %s carries an interval description", member.Spec.Local)
+		}
+	}
+}

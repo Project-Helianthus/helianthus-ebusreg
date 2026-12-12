@@ -76,7 +76,9 @@ func TestFactoryBusQueryFieldsMatchLegacySchema(t *testing.T) {
 func busQueryRegistry(t *testing.T, id semdriver.InstanceKey, cfg owner.Config, substrate owner.Substrate) *indexedRegistry {
 	t.Helper()
 	registry := newIndexedSession(id).registry.(*indexedRegistry)
-	if err := registerFactoryIndex(registry, id, owner.NewAcquisition(cfg, substrate), nil); err != nil {
+	acquired := owner.NewAcquisition(cfg, substrate)
+	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"]}
+	if err := registerFactoryIndex(registry, id, acquired, bus.roots()...); err != nil {
 		t.Fatal(err)
 	}
 	return registry

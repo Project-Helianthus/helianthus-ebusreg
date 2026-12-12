@@ -95,8 +95,33 @@ func BusQueryRoot[T any](name string, get func() T, limit semdriver.ViewProjecto
 	return QueryViewRoot{name: name, reader: root}
 }
 
+// ContextualBusQueryRoot binds a bus record reader that uses the native read context.
+// A nil record reports unavailable data. The nullable argument declares the field's view type.
+func ContextualBusQueryRoot[T any](name string, get func(context.Context) (*T, error), limit semdriver.ViewProjector, nullable bool) QueryViewRoot {
+	fieldType := reflect.TypeOf((*T)(nil))
+	if !nullable {
+		fieldType = fieldType.Elem()
+	}
+	root := viewRoot{
+		fieldType: fieldType,
+		limit:     limit,
+		get: func(ctx context.Context) (reflect.Value, error) {
+			value, err := get(ctx)
+			if err != nil || value == nil {
+				return reflect.Value{}, err
+			}
+			result := reflect.ValueOf(value)
+			if !nullable {
+				result = result.Elem()
+			}
+			return result, nil
+		},
+	}
+	return QueryViewRoot{name: name, reader: root}
+}
+
 type viewRoot struct {
-	get         func(context.Context) reflect.Value
+	get         func(context.Context) (reflect.Value, error)
 	fieldType   reflect.Type
 	limit       semdriver.ViewProjector
 	unavailable bool
@@ -108,7 +133,7 @@ func viewGetter[T any](get func() T) viewRoot {
 
 func contextualViewGetter[T any](get func(context.Context) T) viewRoot {
 	return viewRoot{
-		get:       func(ctx context.Context) reflect.Value { return reflect.ValueOf(get(ctx)) },
+		get:       func(ctx context.Context) (reflect.Value, error) { return reflect.ValueOf(get(ctx)), nil },
 		fieldType: reflect.TypeOf((*T)(nil)).Elem(),
 	}
 }
@@ -262,8 +287,15 @@ func (index *queryViewIndex) reader(attr viewField) semdriver.NativeReader {
 			}
 			snapshot, held := snapshots[path.root]
 			if !held {
-				snapshot = path.root.get(ctx)
+				var err error
+				snapshot, err = path.root.get(ctx)
+				if err != nil {
+					return nil, err
+				}
 				snapshots[path.root] = snapshot
+			}
+			if !snapshot.IsValid() {
+				continue
 			}
 			values = retainedValues(snapshot, path.fields, attr, values)
 		}

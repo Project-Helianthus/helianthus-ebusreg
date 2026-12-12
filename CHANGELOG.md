@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let hosts attach a request-scoped bus view snapshot to a lent eBUS instance
+  for summary, messages, periodicity and identification evidence. Closes #735.
+
 - Let hosts construct an isolated B503 monitor fixture through their composed
   factory in fixture builds. Closes #733.
 

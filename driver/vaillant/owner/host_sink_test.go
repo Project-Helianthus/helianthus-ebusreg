@@ -229,7 +229,9 @@ func TestHostSinkReplaysSteppedRetainedViews(t *testing.T) {
 	check := func(step string) {
 		t.Helper()
 		calls, observed := sink.snapshot()
-		assertHostSinkViews(t, step, replay.state, publicationOwner(acquired.poller).state)
+		got, _ := replay.state.SteppedPublicViews()
+		want, _ := publicationOwner(acquired.poller).state.SteppedPublicViews()
+		assertHostSinkViews(t, step, got, want)
 		assertHostSinkHubRecords(t, calls, observed)
 	}
 	check("Start")
@@ -264,10 +266,8 @@ func TestHostSinkReplaysSteppedRetainedViews(t *testing.T) {
 	}
 }
 
-func assertHostSinkViews(t *testing.T, step string, got, want *retainedSemanticState) {
+func assertHostSinkViews(t *testing.T, step string, gotViews, wantViews map[string]any) {
 	t.Helper()
-	gotViews, _ := got.SteppedPublicViews()
-	wantViews, _ := want.SteppedPublicViews()
 	for _, name := range []string{
 		"Zones", "DHW", "Circuits", "RadioDevices", "FM5SemanticMode", "FM5Interpretation",
 		"Solar", "Cylinders", "BoilerStatus", "System", "Schedules", "AdapterHardwareInfo",
@@ -284,7 +284,7 @@ func assertHostSinkViews(t *testing.T, step string, got, want *retainedSemanticS
 		}
 		return []any{energy.Gas, energy.Electric, energy.Solar}
 	}
-	if !reflect.DeepEqual(channels(got.EnergyTotals()), channels(want.EnergyTotals())) {
+	if !reflect.DeepEqual(channels(gotViews["EnergyTotals"].(*output.EnergyTotals)), channels(wantViews["EnergyTotals"].(*output.EnergyTotals))) {
 		t.Errorf("%s replay energy channel series differ", step)
 	}
 }
@@ -319,44 +319,64 @@ func assertHostSinkRecords(t *testing.T, calls []replayableSinkCall, want []host
 }
 
 func TestHostSinkMatchesObserverDuringNormalPolling(t *testing.T) {
+	setupStart := time.Now()
 	sink := &recordingHostSink{adapterUpdates: make(chan struct{}, 2)}
 	acquired, site := newHostSinkAcquisitionFixture(t, sink)
 	p := acquired.poller
 	p.pauseFn = site.clock.pause
+	// This fixture supplies active replies and has no passive watch feed.
+	p.shadow = nil
+	p.scheduler.SetShadowCache(nil)
 	energyNow := site.clock.Now()
 	publicationOwner(p).state.SetEnergyClock(func() time.Time { return energyNow })
+	t.Logf("fixture setup took %s", time.Since(setupStart))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	defer func() {
+		cancel()
+		acquired.WaitPolling()
+	}()
+	begin := time.Now()
 	acquired.Begin(ctx)
-	for range 2 {
+	for i := range 2 {
 		select {
 		case <-sink.adapterUpdates:
+			t.Logf("adapter publication %d received %s after Begin", i+1, time.Since(begin))
 		case <-ctx.Done():
-			t.Fatal("initial and polling adapter publications did not arrive")
+			t.Fatalf("waiting for adapter publication %d after Begin: %v", i+1, ctx.Err())
 		}
 	}
 	done := make(chan struct{})
-	var refreshStart, refreshEnd int
+	var refreshStart int
+	var calls []replayableSinkCall
+	var observed []hostSinkRecord
+	var wantViews map[string]any
+	enqueued := time.Now()
 	p.enqueueTask(semanticTaskKey("host_sink_test_poll"), semanticTaskPriorityLow, func(ctx context.Context) {
+		t.Logf("fixture refreshes started %s after enqueue", time.Since(enqueued))
 		before, _ := sink.snapshot()
 		refreshStart = len(before)
-		p.refreshState(ctx)
-		p.boilerStatusTierTask(boilerStatusTierFast)(ctx)
-		p.refreshRadioDevices(ctx)
-		p.refreshEnergy(ctx)
-		after, _ := sink.snapshot()
-		refreshEnd = len(after)
+		refresh := func(name string, run func(context.Context)) {
+			start := time.Now()
+			run(ctx)
+			t.Logf("%s refresh took %s", name, time.Since(start))
+		}
+		refresh("state", p.refreshState)
+		refresh("fast boiler status", p.boilerStatusTierTask(boilerStatusTierFast))
+		refresh("radio", p.refreshRadioDevices)
+		refresh("energy", p.refreshEnergy)
+		// Read both sides before the scheduler starts another poll task.
+		calls, observed = sink.snapshot()
+		wantViews, _ = publicationOwner(p).state.SteppedPublicViews()
 		close(done)
 	})
 	select {
 	case <-done:
 	case <-ctx.Done():
-		t.Fatal("normal poll worker did not run the fixture refreshes")
+		t.Fatalf("fixture refreshes did not complete within %s of enqueue: %v", time.Since(enqueued), ctx.Err())
 	}
-	calls, observed := sink.snapshot()
 	assertHostSinkHubRecords(t, calls, observed)
 	var retainedOrder []string
-	for _, call := range calls[refreshStart:refreshEnd] {
+	for _, call := range calls[refreshStart:] {
 		if call.replay != nil {
 			retainedOrder = append(retainedOrder, call.name)
 		}
@@ -386,7 +406,8 @@ func TestHostSinkMatchesObserverDuringNormalPolling(t *testing.T) {
 			call.replay(replay)
 		}
 	}
-	assertHostSinkViews(t, "normal polling", replay.state, publicationOwner(p).state)
+	gotViews, _ := replay.state.SteppedPublicViews()
+	assertHostSinkViews(t, "normal polling", gotViews, wantViews)
 }
 
 func TestHostSinkPreservesWithdrawalOrderAndCacheSource(t *testing.T) {

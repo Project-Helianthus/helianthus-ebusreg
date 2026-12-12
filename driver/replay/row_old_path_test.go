@@ -304,6 +304,12 @@ func (replayTransaction) Abort(context.Context) error                           
 
 func startFactory(t *testing.T, ctx context.Context, source byte, wire *replayWire, inventory ...registry.DeviceInfo) *replayRegistry {
 	t.Helper()
+	native, _ := startReplayFactory(t, ctx, source, wire, nil, inventory...)
+	return native
+}
+
+func startReplayFactory(t *testing.T, ctx context.Context, source byte, wire *replayWire, clock *sessionClock, inventory ...registry.DeviceInfo) (*replayRegistry, sessionControls) {
+	t.Helper()
 	busCtx, cancel := context.WithCancel(ctx)
 	t.Cleanup(cancel)
 	bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
@@ -330,6 +336,12 @@ func startFactory(t *testing.T, ctx context.Context, source byte, wire *replayWi
 	if err != nil {
 		t.Fatal(err)
 	}
+	var controls sessionControls
+	if clock != nil {
+		controls = instance.(sessionControls)
+		controls.HoldPolling()
+		controls.SetPollTiming(clock.Now, clock.pause)
+	}
 	native := &replayRegistry{readers: make(map[semdriver.MemberID]semdriver.NativeReader), methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
 	if err := instance.Start(ctx, replaySession{reg: native}); err != nil {
 		t.Fatal(err)
@@ -342,7 +354,7 @@ func startFactory(t *testing.T, ctx context.Context, source byte, wire *replayWi
 			t.Errorf("stop factory: %+v", closed)
 		}
 	})
-	return native
+	return native, controls
 }
 
 func waitMember(t *testing.T, ctx context.Context, reg *replayRegistry, id semdriver.MemberID, ready func([]byte) bool) {

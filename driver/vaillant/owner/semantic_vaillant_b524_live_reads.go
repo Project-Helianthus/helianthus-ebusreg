@@ -12,7 +12,6 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
-	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
 func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, group, instance byte, addr uint16) ([]byte, bool) {
@@ -52,12 +51,12 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 			Secondary: vaillantExtRegisterSecondary,
 			Data:      buildB524ReadSelector(opcode, group, instance, addr),
 		}
-		var witness registry.QualifiedIdentityWitness
-		if bindPosition || retainController || trackWriteAccess {
-			witness = p.nativeDeviceWitness(target)
-		}
+		witness := p.nativeDeviceWitness(target)
 		response, err := p.sendSemanticFrame(reqCtx, request)
 		cancel()
+		if err == nil && response != nil && witness.Current {
+			p.retainScheduledB524Read(target, selector, witness, response.Data, p.now())
+		}
 		p.readMu.Unlock()
 
 		if err == nil && response != nil {

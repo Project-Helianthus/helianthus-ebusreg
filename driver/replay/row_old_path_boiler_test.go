@@ -66,7 +66,9 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 	wire.respond[key] = script
 	ctx, cancel := context.WithTimeout(context.Background(), 72*time.Second)
 	t.Cleanup(cancel)
-	reg := startFactory(t, ctx, key.source, wire, registry.DeviceInfo{Address: key.target, Manufacturer: "Vaillant", DeviceID: "BAI00"})
+	clock := &sessionClock{now: time.Now()}
+	reg, controls := startReplayFactory(t, ctx, key.source, wire, clock,
+		registry.DeviceInfo{Address: key.target, Manufacturer: "Vaillant", DeviceID: "BAI00"})
 	t.Cleanup(func() {
 		if t.Failed() {
 			wire.mu.Lock()
@@ -85,17 +87,13 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 	if unit != "bar" {
 		t.Fatalf("pressure unit = %q, want bar", unit)
 	}
-	waitBoilerView(t, ctx, reg, func(raw json.RawMessage) bool {
-		// Flame is read after pressure in the same tier. Its publication proves
-		// the result was read after this pass, including the no-value cases.
-		var state struct {
-			Flame *bool `json:"flame_active"`
-		}
-		if err := json.Unmarshal(raw, &state); err != nil {
-			t.Fatal(err)
-		}
-		return state.Flame != nil && *state.Flame
-	})
+	if err := controls.RunRefreshStep(ctx, "discovery"); err != nil {
+		t.Fatal(err)
+	}
+	if err := controls.DrainSteppedTasks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertBoilerFlame(t, ctx, reg, true)
 	if baseline != nil {
 		assertRead(t, ctx, reg, pressureMember, baseline.Final)
 		// Make the next publication distinguishable from the baseline while
@@ -105,12 +103,13 @@ func checkPressure(t *testing.T, frozen frozenSession, vector boilerRead, baseli
 		wire.mu.Lock()
 		wire.replies[flame] = off
 		wire.mu.Unlock()
-		waitBoilerView(t, ctx, reg, func(raw json.RawMessage) bool {
-			state := decodeJSON[struct {
-				Flame *bool `json:"flame_active"`
-			}](t, raw)
-			return state.Flame != nil && !*state.Flame
-		})
+		// Advance by the normal fast-tier period and run that same pass
+		// synchronously instead of waiting for the wall-clock ticker.
+		clock.Advance(30 * time.Second)
+		if err := controls.RunRefreshStep(ctx, "boiler_fast"); err != nil {
+			t.Fatal(err)
+		}
+		assertBoilerFlame(t, ctx, reg, false)
 	}
 	n := wire.count(key)
 	if n != wantSends {
@@ -347,7 +346,22 @@ func boilerBus(t *testing.T, frozen frozenSession, source byte) *replayWire {
 	return wire
 }
 
-func waitBoilerView(t *testing.T, ctx context.Context, reg *replayRegistry, ready func(json.RawMessage) bool) {
+func assertBoilerFlame(t *testing.T, ctx context.Context, reg *replayRegistry, want bool) {
 	t.Helper()
-	waitMember(t, ctx, reg, "boiler_status.state", func(raw []byte) bool { return ready(raw) })
+	const id = "boiler_status.state"
+	read := reg.readers[id]
+	if read == nil {
+		t.Fatalf("missing retained member %s", id)
+	}
+	raw, err := read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := decodeJSON[struct {
+		Flame *bool `json:"flame_active"`
+	}](t, raw)
+	// Flame follows pressure in the same tier, including the no-value cases.
+	if state.Flame == nil || *state.Flame != want {
+		t.Fatalf("flame_active in %s, want %t", raw, want)
+	}
 }

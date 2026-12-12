@@ -820,7 +820,9 @@ func captureSessionGraph(t *testing.T, dir string, inventory []registry.DeviceIn
 			t.Fatal(err)
 		}
 	} else {
-		for _, step := range []string{"startup_discovery", "refresh_state", "refresh_config", "refresh_circuits", "refresh_fm5"} {
+		// Discovery queues the configuration and circuit refreshes, and
+		// executeSessionStep drains them before the next step.
+		for _, step := range []string{"startup_discovery", "refresh_state", "refresh_fm5"} {
 			if _, err := executeSessionStep(ctx, site, control, step); err != nil {
 				t.Fatal(err)
 			}

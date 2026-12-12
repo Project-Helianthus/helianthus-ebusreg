@@ -883,6 +883,21 @@ func TestQuantityOfKelvinRows(t *testing.T) {
 	}
 }
 
+func TestQuantityOfWithheldRowIsUnknown(t *testing.T) {
+	offset := mustLookup(t, nativepoints.DeviceClassController, "room_temperature_offset")
+	if offset.Withheld == nativepoints.WithheldNone || offset.NativeUnit != "°C" {
+		t.Fatalf("room_temperature_offset = %+v, want a withheld row in degrees Celsius", offset)
+	}
+	if got := offset.Quantity(); got != nativepoints.QuantityUnknown {
+		t.Fatalf("withheld room_temperature_offset quantity = %q", got)
+	}
+	for _, point := range nativepoints.Points() {
+		if point.Withheld != nativepoints.WithheldNone && point.Quantity() != nativepoints.QuantityUnknown {
+			t.Errorf("%s/%s is withheld (%s) but has quantity %q", point.DeviceClass, point.Name, point.Withheld, point.Quantity())
+		}
+	}
+}
+
 func TestQuantityDeclarationKey(t *testing.T) {
 	const declared = "cylinder_loading_offset"
 	base := nativepoints.Point{DeviceClass: nativepoints.DeviceClassController, Name: declared, NativeUnit: "K"}

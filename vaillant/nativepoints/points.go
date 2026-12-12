@@ -241,8 +241,12 @@ var declaredTemperatureDifferences = map[quantityKey]bool{
 // Quantity reports the temperature quantity of the row. A declared
 // temperature difference in kelvin or degrees Celsius is a difference; a
 // value in degrees Celsius is an absolute temperature; every other row,
-// including an undeclared row in kelvin, is QuantityUnknown.
+// including an undeclared row in kelvin and any row the catalog withholds, is
+// QuantityUnknown.
 func (point Point) Quantity() Quantity {
+	if point.Withheld != WithheldNone {
+		return QuantityUnknown
+	}
 	if declaredTemperatureDifferences[quantityKey{point.DeviceClass, point.Name}] && (point.NativeUnit == "K" || point.NativeUnit == "°C") {
 		return QuantityTemperatureDifference
 	}

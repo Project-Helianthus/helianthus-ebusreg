@@ -985,6 +985,7 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 				}
 			}
 			sweepNames := make(map[string]bool)
+			var sweepReads []native.RegisterRead
 			instances := make(map[native.RegisterGroup][]byte)
 			for _, point := range nativepoints.Points() {
 				if point.DeviceClass != set.Class {
@@ -998,6 +999,7 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 			}
 			for _, read := range native.RegisterSweep(set.Class, set.Family, instances, nil) {
 				sweepNames[read.Name] = true
+				sweepReads = append(sweepReads, read)
 				id := native.RetainedPointMember{Read: read}.NodeID(set)
 				for _, name := range withheld {
 					if read.Name == name && registered[id] {
@@ -1021,6 +1023,7 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 				}
 			}()
 			kelvin := make(map[string]bool)
+			kelvinSelectors := make(map[native.RegisterSelector]bool)
 			var absolute int
 			for _, member := range native.RetainedPointMembers(set.Class, set.Family, "ebusreg") {
 				point := node.points[member.NodeID(set)]
@@ -1042,6 +1045,7 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 				switch {
 				case desc.Unit == "unit.kelvin":
 					kelvin[desc.Local] = true
+					kelvinSelectors[member.Read.Selector] = true
 					if desc.Schema != "ebusreg.retained_point.temperature_difference" {
 						t.Errorf("%s: kelvin member carries schema %s", desc.Local, desc.Schema)
 					}
@@ -1056,6 +1060,15 @@ func TestManagedRetainedIntervalAdmission(t *testing.T) {
 			}
 			if absolute == 0 {
 				t.Error("no absolute temperature was registered next to the intervals")
+			}
+			declaredSet := make(map[string]bool, len(declared))
+			for _, name := range declared {
+				declaredSet[name] = true
+			}
+			for _, read := range sweepReads {
+				if declaredSet[read.Name] && !kelvinSelectors[read.Selector] {
+					t.Errorf("%s: sweep selector %+v has no registered temperature difference member", read.Name, read.Selector)
+				}
 			}
 			for _, name := range declared {
 				if !kelvin[name] {

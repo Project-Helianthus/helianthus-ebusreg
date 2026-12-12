@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -22,12 +21,11 @@ func TestFactoryWatchSummaryReturnsInstanceCacheSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := steps.RunRefreshStep(ctx, "discovery"); err != nil || ctx.Err() != nil {
-		t.Fatalf("direct discovery: %v (context: %v)", err, ctx.Err())
-	}
-	assertSteppedPassRequests(t, "discovery", retainedDiscoveryFirstRequest, retainedCallsFrames(steps))
+	started := time.Now()
+	assertSteppedRefresh(t, steps.RunRefreshStep, "discovery")
+	frames := retainedCallsFrames(steps)
+	t.Logf("direct discovery took %v for %d requests", time.Since(started), len(frames))
+	assertSteppedPassRequests(t, "discovery", retainedDiscoveryFirstRequest, frames)
 	drainRetainedCalls(t, steps)
 	assertRetainedSingleZone(t, steps)
 	got, err := factory.WatchSummary(steps.key)

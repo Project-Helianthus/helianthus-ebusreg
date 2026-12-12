@@ -312,6 +312,7 @@ func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 		{name: "radio_devices", firstRead: "b524:060009000100"},
 		{name: "function_module", clockReads: 2},
 	} {
+		started := time.Now()
 		before := clockReads.Load()
 		switch step.name {
 		case "boiler_fast":
@@ -320,12 +321,18 @@ func TestFactoryRunsSteppedVaillantPass(t *testing.T) {
 		default:
 			assertSteppedRefresh(t, steps.RunRefreshStep, step.name)
 		}
-		assertSteppedPassRequests(t, step.name, step.firstRead, wire.drainRequests())
+		requests := wire.drainRequests()
+		t.Logf("%s took %v for %d requests and %d clock reads", step.name, time.Since(started), len(requests), clockReads.Load()-before)
+		assertSteppedPassRequests(t, step.name, step.firstRead, requests)
 		if step.firstRead == "" && clockReads.Load()-before != step.clockReads {
 			t.Fatalf("%s read the clock %d times, want %d", step.name, clockReads.Load()-before, step.clockReads)
 		}
 		if step.name == "discovery" {
-			status := built.(*instance).acquired.RetainedView().BoilerStatus()
+			view := built.(*instance).acquired.RetainedView()
+			if zones := view.Zones(); len(zones) != 9 {
+				t.Fatalf("discovery published %d zones, want nine", len(zones))
+			}
+			status := view.BoilerStatus()
 			if status == nil || status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != boilerFlow {
 				t.Fatalf("discovery did not publish the retained boiler flow temperature: %+v", status)
 			}

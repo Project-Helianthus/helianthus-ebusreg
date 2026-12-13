@@ -354,3 +354,31 @@ const lentBusFullDocument = `{
     "notice":"synthetic evidence","items":[
       {"address":1,"sequence":7},{"address":2,"sequence":9,"request_hex":"0102","response_hex":"03"},{"address":3,"sequence":8}]}
 }`
+
+func TestLentBusViewsReadOutsideCaptureStayLiveUntilRunEnds(t *testing.T) {
+	factory, _ := newLentBusFixture(t)
+	var calls atomic.Int32
+	snapshots := []*LentBusViewSnapshot{
+		lentBusFixtureSnapshot(t, `{"bus_summary":{"status":{"startup":{"cache_epoch":"1"}}}}`),
+		lentBusFixtureSnapshot(t, `{"bus_summary":{"status":{"startup":{"cache_epoch":"2"}}}}`),
+	}
+	plan := planInstance(t, factory, "live-bus", 17, time.Second)
+	if err := factory.AttachLentBusView(plan.Instance, func(context.Context) (*LentBusViewSnapshot, error) {
+		return snapshots[calls.Add(1)-1], nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	built, registered := startLentBusFixture(t, factory, plan)
+	for _, want := range []string{`"1"`, `"2"`} {
+		if got := lentBusRead(t, registered, context.Background(), "bus_observability_startup.cache_epoch", nil); string(got) != want {
+			t.Fatalf("explicit read = %s, want %s", got, want)
+		}
+	}
+	if report := built.Stop(context.Background()); !report.Confirmed || report.Err != nil {
+		t.Fatalf("stop: %+v", report)
+	}
+	checkLentBusAbsent(t, registered, context.Background(), "bus_observability_startup.cache_epoch")
+	if calls.Load() != 2 {
+		t.Fatalf("provider evaluated %d times, want 2", calls.Load())
+	}
+}

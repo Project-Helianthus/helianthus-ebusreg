@@ -69,6 +69,8 @@ type lentBusViewRegistration struct {
 
 // AttachLentBusView binds a retained snapshot provider before the first start of a lent instance key.
 // The provider receives the native read context and may be called concurrently.
+// Within one tree capture every projection of the four bus roots shares a single provider
+// evaluation per running generation; reads outside a capture call the provider directly.
 func (f *Factory) AttachLentBusView(key semdriver.InstanceKey, provider func(context.Context) (*LentBusViewSnapshot, error)) error {
 	if f == nil || f.lentBusViews == nil {
 		return fmt.Errorf("bus view attachment requires a lent factory")
@@ -105,12 +107,12 @@ func (f *Factory) lentBusViewProvider(key semdriver.InstanceKey) lentBusViewProv
 }
 
 func lentBusViewRoots(run context.Context, provider lentBusViewProvider) []output.QueryViewRoot {
-	read := lentBusViewProvider(func(ctx context.Context) (*LentBusViewSnapshot, error) {
+	read := lentBusViewProvider(semdriver.OncePerCapture(func(ctx context.Context) (*LentBusViewSnapshot, error) {
 		if run.Err() != nil {
 			return nil, nil
 		}
 		return provider(ctx)
-	})
+	}))
 	return []output.QueryViewRoot{
 		output.ContextualBusQueryRoot("bus_summary", lentBusViewGetter(read, func(d lentBusViewDocument) *busSummary { return d.Summary }), nil, true),
 		output.ContextualBusQueryRoot("bus_messages", lentBusViewGetter(read, func(d lentBusViewDocument) *busMessagesList { return d.Messages }), projectBusMessages, true),

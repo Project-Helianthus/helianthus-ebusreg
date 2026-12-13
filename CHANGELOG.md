@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Evaluate a host's lent bus snapshot provider once per native capture of an
+  eBUS instance, shared by the summary, messages, periodicity and identification
+  projections. Explicit native reads outside a capture still call the provider
+  each time, and instances and restarts never share a result. Closes #748.
+
 - Publish documented retained temperature differences in kelvin with a
   machine-readable temperature-difference description, distinct from absolute
   temperatures. Rows whose documentation does not state the quantity stay

@@ -761,6 +761,45 @@ func TestExplorerReadAnsweredAfterTheGenerationBeganStoppingIsUnavailable(t *tes
 	}
 }
 
+func TestExplorerReadFailedAfterTheGenerationBeganStoppingIsUnavailable(t *testing.T) {
+	for _, name := range []string{"group", "instance", "register", "b509", "chunk"} {
+		t.Run(name, func(t *testing.T) {
+			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+			stopping := make(chan struct{})
+			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+			recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+				close(stopping)
+				return nil, errors.New("transport down")
+			}
+			data, err := explorerStoppingCalls(acquired)[name](dispatch)
+			if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
+				t.Fatalf("data = %x, err = %v, want no data and source unavailable", data, err)
+			}
+			if got := recorder.sent(); len(got) != 1 {
+				t.Fatalf("sent %d frames, want 1", len(got))
+			}
+		})
+	}
+}
+
+func TestExplorerSendPathSendsNothingOnceTheStoppingSignalClosedWhileTheAdmissionIsLive(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	stopping := make(chan struct{})
+	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+	// The signal closes after the exchange's own last check and before the send path's check.
+	close(stopping)
+	if acquired.explorerAdmittedSourceForTest(t, dispatch) {
+		t.Fatal("the test needs a live admission")
+	}
+	response, err := acquired.poller.sendSemanticFrame(dispatch, protocol.Frame{Source: 0x31, Target: 0x15, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0, 3}})
+	if response != nil || !errors.Is(err, errRawFrameSourceNotAdmitted) {
+		t.Fatalf("response = %+v, err = %v, want errRawFrameSourceNotAdmitted", response, err)
+	}
+	if got := recorder.sent(); len(got) != 0 {
+		t.Fatalf("sent %+v", got)
+	}
+}
+
 func TestExplorerReadCallerCancellationOutranksAStoppingGeneration(t *testing.T) {
 	for _, phase := range []string{"entry", "lock wait"} {
 		t.Run(phase, func(t *testing.T) {

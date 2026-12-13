@@ -207,6 +207,11 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 		if callerErr := explorerCallerErr(dispatch); callerErr != nil {
 			return nil, a.explorerContextError(dispatch, callerErr)
 		}
+		// A generation that began stopping during the exchange reports unavailable for a
+		// transport failure as well, even though its admission is not withdrawn yet.
+		if explorerStopped(dispatch) {
+			return nil, fmt.Errorf("%w: instance is stopping", ErrExplorerSourceUnavailable)
+		}
 		if errors.Is(err, errRawFrameSourceNotAdmitted) {
 			return nil, fmt.Errorf("%w: %w", ErrExplorerSourceUnavailable, err)
 		}

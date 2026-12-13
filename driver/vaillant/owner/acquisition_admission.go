@@ -75,7 +75,9 @@ func (p *vaillantSemanticPoller) admissionDispatchCurrent(ctx context.Context, s
 		return true
 	}
 	currentSource, companion := p.sourceAndCompanion()
-	return ctx.Err() == nil && dispatch.generation.Err() == nil && dispatch.owner.poller == p && source == dispatch.source &&
+	// A dispatch bound to a stopping signal is no longer current once the signal closes, which
+	// happens before the admission itself is withdrawn.
+	return !explorerStopped(ctx) && ctx.Err() == nil && dispatch.generation.Err() == nil && dispatch.owner.poller == p && source == dispatch.source &&
 		source == currentSource && companion == dispatch.companion
 }
 

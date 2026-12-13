@@ -484,6 +484,31 @@ func TestExplorerReadCancelledWhileWaitingForTheExchangeLockSendsNothing(t *test
 	}
 }
 
+func TestExplorerReadReportsTheCallerWhenTheTransportFailsAfterTheCallerCancelled(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	caller, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var unbound context.Context
+	admissionCtx, stop := acquired.AdmissionContext(unbound)
+	if admissionCtx == nil {
+		t.Fatal("no admission")
+	}
+	defer stop()
+	dispatch := admissionCallerContext{Context: admissionCtx, caller: caller}
+	transportErr := errors.New("distinct transport failure")
+	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+		cancel()
+		return nil, transportErr
+	}
+	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, transportErr) || ExplorerSourceUnavailable(err) || data != nil {
+		t.Fatalf("data = %v, err = %v, want the caller's cancellation and no data", data, err)
+	}
+	if got := recorder.sent(); len(got) != 1 {
+		t.Fatalf("sent %d frames, want 1", len(got))
+	}
+}
+
 func TestExplorerReadDiscardsAResponseThatArrivesAfterTheCallerCancelled(t *testing.T) {
 	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
 	caller, cancel := context.WithCancel(context.Background())

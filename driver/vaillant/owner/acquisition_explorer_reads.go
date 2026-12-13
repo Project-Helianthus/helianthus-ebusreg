@@ -158,10 +158,12 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 		Data:      data,
 	})
 	if err != nil {
+		// A caller that gave up is reported as such, whatever error the transport returned first;
+		// an ended admission is still reported as unavailable.
+		if callerErr := explorerCallerErr(dispatch); callerErr != nil {
+			return nil, a.explorerContextError(dispatch, callerErr)
+		}
 		if errors.Is(err, errRawFrameSourceNotAdmitted) {
-			if _, current := a.explorerAdmittedSource(dispatch, source); current == nil && explorerCallerErr(dispatch) != nil {
-				return nil, explorerCallerErr(dispatch)
-			}
 			return nil, fmt.Errorf("%w: %w", ErrExplorerSourceUnavailable, err)
 		}
 		return nil, err

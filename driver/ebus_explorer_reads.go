@@ -127,10 +127,46 @@ func (f *Factory) ExplorerIdentificationChunk(key string, ctx context.Context, s
 	return acquired.ExplorerIdentificationChunk(dispatch, source, target, chunk)
 }
 
+type explorerAdmitted struct {
+	acquired *owner.Acquisition
+	dispatch context.Context
+	cancel   context.CancelFunc
+	err      error
+}
+
+// explorerAcquisition binds the attempt to the instance's current admission. The lookup takes the
+// instance mutex, which startup holds while it selects its source, so it gives up when the caller's
+// context ends first and reports the caller's own error. An abandoned lookup releases its binding.
 func (f *Factory) explorerAcquisition(key string, ctx context.Context) (*owner.Acquisition, context.Context, context.CancelFunc, error) {
-	acquired, dispatch, cancel, err := f.admittedAcquisition(semdriver.InstanceKey(key), ctx)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", owner.ErrExplorerSourceUnavailable, err)
+	lookup := func() explorerAdmitted {
+		acquired, dispatch, cancel, err := f.admittedAcquisition(semdriver.InstanceKey(key), ctx)
+		if err != nil {
+			err = fmt.Errorf("%w: %w", owner.ErrExplorerSourceUnavailable, err)
+		}
+		return explorerAdmitted{acquired, dispatch, cancel, err}
 	}
-	return acquired, dispatch, cancel, nil
+	var result explorerAdmitted
+	if ctx == nil {
+		result = lookup()
+	} else {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+		done := make(chan explorerAdmitted, 1)
+		go func() { done <- lookup() }()
+		select {
+		case result = <-done:
+		case <-ctx.Done():
+			go func() {
+				if abandoned := <-done; abandoned.cancel != nil {
+					abandoned.cancel()
+				}
+			}()
+			return nil, nil, nil, ctx.Err()
+		}
+	}
+	if result.err != nil {
+		return nil, nil, nil, result.err
+	}
+	return result.acquired, result.dispatch, result.cancel, nil
 }

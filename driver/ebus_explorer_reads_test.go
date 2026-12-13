@@ -268,6 +268,61 @@ func TestFactoryExplorerReadWithdrawnDuringTheExchangeIsUnavailableAndSendsOnce(
 	}
 }
 
+func TestFactoryExplorerReadsHonorTheCallerDeadlineWhileTheInstanceMutexIsHeld(t *testing.T) {
+	factory := retainedCallsFactory(t, func(frame protocol.Frame) []byte { return explorerReplyEcho(frame) })
+	built := startAdmittedRetainedCalls(t, factory, "starting", 0x10, 0x19)
+	built.mu.Lock()
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			built.mu.Unlock()
+		}
+	}
+	defer release()
+	reads := map[string]func(ctx context.Context) ([]byte, error){
+		"group": func(ctx context.Context) ([]byte, error) {
+			return factory.ExplorerB524GroupDescriptor("starting", ctx, 0, 0x15, 0x02, 1)
+		},
+		"instance": func(ctx context.Context) ([]byte, error) {
+			return factory.ExplorerB524Instance("starting", ctx, 0, 0x15, 0x02, 1, 0)
+		},
+		"register": func(ctx context.Context) ([]byte, error) {
+			return factory.ExplorerB524Register("starting", ctx, 0, 0x15, 0x02, 1, 0, 3)
+		},
+		"b509": func(ctx context.Context) ([]byte, error) {
+			return factory.ExplorerB509Register("starting", ctx, 0, 0x15, 0x0D, 3)
+		},
+		"chunk": func(ctx context.Context) ([]byte, error) {
+			return factory.ExplorerIdentificationChunk("starting", ctx, 0, 0x15, 0x24)
+		},
+	}
+	for name, read := range reads {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		done := make(chan error, 1)
+		go func() {
+			_, err := read(ctx)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) || ExplorerSourceUnavailable(err) {
+				t.Errorf("%s: error = %v, want context.DeadlineExceeded while the instance mutex is held", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the read waited on the instance mutex past the caller's deadline", name)
+		}
+		cancel()
+	}
+	release()
+	if got := retainedCallsFrames(built); len(got) != 0 {
+		t.Fatalf("abandoned reads sent %v", got)
+	}
+	if _, err := factory.ExplorerB509Register("starting", context.Background(), 0, 0x15, 0x0D, 3); err != nil {
+		t.Fatalf("read after the mutex was released: %v", err)
+	}
+}
+
 func TestFactoryExplorerReadCancelledByTheCallerDuringTheExchangeIsNotUnavailable(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once

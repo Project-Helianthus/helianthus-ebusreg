@@ -418,3 +418,94 @@ func TestExplorerReadsShareOneExchangeAtATime(t *testing.T) {
 		t.Fatalf("peak concurrent exchanges = %d with %d sends, want 1 and 6", peak, len(recorder.sent()))
 	}
 }
+
+func TestExplorerReadDeadlineBoundsTheWaitForTheExchangeLock(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	acquired.poller.readMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			acquired.poller.readMu.Unlock()
+		}
+	}()
+	caller, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	dispatch := admittedDispatch(t, acquired, caller)
+	done := make(chan error, 1)
+	go func() {
+		_, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) || ExplorerSourceUnavailable(err) {
+			t.Fatalf("err = %v, want the caller's deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("read stayed blocked behind the held exchange lock")
+	}
+	if got := recorder.sent(); len(got) != 0 {
+		t.Fatalf("sent %d frames, want none", len(got))
+	}
+	acquired.poller.readMu.Unlock()
+	held = false
+	// The abandoned wait must not keep the lock: the next read proceeds.
+	if _, err := acquired.ExplorerB509Register(admittedDispatch(t, acquired, context.Background()), 0, 0x08, ExplorerB509OpcodeRead, 0x1234); err != nil {
+		t.Fatalf("next read: %v", err)
+	}
+	if got := recorder.sent(); len(got) != 1 {
+		t.Fatalf("sent %d frames, want 1", len(got))
+	}
+}
+
+func TestExplorerReadCancelledWhileWaitingForTheExchangeLockSendsNothing(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	acquired.poller.readMu.Lock()
+	defer acquired.poller.readMu.Unlock()
+	caller, cancel := context.WithCancel(context.Background())
+	dispatch := admittedDispatch(t, acquired, caller)
+	done := make(chan error, 1)
+	go func() {
+		_, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
+			t.Fatalf("err = %v, want the caller's cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled read stayed blocked behind the held exchange lock")
+	}
+	if got := recorder.sent(); len(got) != 0 {
+		t.Fatalf("sent %d frames, want none", len(got))
+	}
+}
+
+func TestExplorerReadDiscardsAResponseThatArrivesAfterTheCallerCancelled(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	caller, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The caller's cancellation reaches the dispatch context asynchronously. Binding the dispatch
+	// to the admission without that propagation holds the callback back for the whole exchange.
+	var unbound context.Context
+	admissionCtx, stop := acquired.AdmissionContext(unbound)
+	if admissionCtx == nil {
+		t.Fatal("no admission")
+	}
+	defer stop()
+	dispatch := admissionCallerContext{Context: admissionCtx, caller: caller}
+	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+		cancel()
+		return &protocol.Frame{Data: []byte{0xAA}}, nil
+	}
+	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+	if !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) || data != nil {
+		t.Fatalf("data = %v, err = %v, want the caller's cancellation and no data", data, err)
+	}
+	if got := recorder.sent(); len(got) != 1 {
+		t.Fatalf("sent %d frames, want 1", len(got))
+	}
+}

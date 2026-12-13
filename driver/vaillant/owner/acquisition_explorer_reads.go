@@ -135,16 +135,18 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 	if err != nil {
 		return nil, err
 	}
-	if err := dispatch.Err(); err != nil {
+	if err := explorerCallerErr(dispatch); err != nil {
 		return nil, a.explorerContextError(dispatch, err)
 	}
 	poller := a.poller
-	poller.readMu.Lock()
+	if err := a.explorerLock(dispatch); err != nil {
+		return nil, err
+	}
 	defer poller.readMu.Unlock()
 	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
 		return nil, err
 	}
-	if err := dispatch.Err(); err != nil {
+	if err := explorerCallerErr(dispatch); err != nil {
 		return nil, a.explorerContextError(dispatch, err)
 	}
 	response, err := poller.sendSemanticFrame(dispatch, protocol.Frame{
@@ -157,17 +159,69 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 	})
 	if err != nil {
 		if errors.Is(err, errRawFrameSourceNotAdmitted) {
-			if _, current := a.explorerAdmittedSource(dispatch, source); current == nil && dispatch.Err() != nil {
-				return nil, dispatch.Err()
+			if _, current := a.explorerAdmittedSource(dispatch, source); current == nil && explorerCallerErr(dispatch) != nil {
+				return nil, explorerCallerErr(dispatch)
 			}
 			return nil, fmt.Errorf("%w: %w", ErrExplorerSourceUnavailable, err)
 		}
 		return nil, err
 	}
+	// The caller's cancellation reaches the dispatch context asynchronously, so it is read from
+	// the caller itself: a response that arrives after the caller gave up is never returned.
+	if err := explorerCallerErr(dispatch); err != nil {
+		return nil, a.explorerContextError(dispatch, err)
+	}
 	if response == nil {
 		return nil, ErrExplorerEmptyResponse
 	}
 	return append([]byte{}, response.Data...), nil
+}
+
+// explorerCallerErr returns the caller's own error first, then the dispatch context's error.
+func explorerCallerErr(dispatch context.Context) error {
+	if caller := explorerCaller(dispatch); caller != nil {
+		if err := caller.Err(); err != nil {
+			return err
+		}
+	}
+	return dispatch.Err()
+}
+
+func explorerCaller(dispatch context.Context) context.Context {
+	if bound, ok := dispatch.(admissionCallerContext); ok {
+		return bound.caller
+	}
+	return nil
+}
+
+// explorerLock takes the exchange lock and gives up when the dispatch or its caller ends first.
+// A lock acquired after giving up is released again, so the exchange serialization is unchanged.
+func (a *Acquisition) explorerLock(dispatch context.Context) error {
+	mu := &a.poller.readMu
+	acquired := make(chan struct{})
+	go func() {
+		mu.Lock()
+		close(acquired)
+	}()
+	var callerDone <-chan struct{}
+	if caller := explorerCaller(dispatch); caller != nil {
+		callerDone = caller.Done()
+	}
+	select {
+	case <-acquired:
+		return nil
+	case <-dispatch.Done():
+	case <-callerDone:
+	}
+	go func() {
+		<-acquired
+		mu.Unlock()
+	}()
+	err := explorerCallerErr(dispatch)
+	if err == nil {
+		err = context.Canceled
+	}
+	return a.explorerContextError(dispatch, err)
 }
 
 // explorerContextError reports a caller cancellation as such and an ended admission as unavailable.

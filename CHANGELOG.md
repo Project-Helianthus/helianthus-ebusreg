@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Let hosts serve the Portal Explorer's B524 group descriptor, instance and
+  register reads, B509 register reads and B509 identification chunks through a
+  running, admitted eBUS instance. Each read is one typed exchange on the
+  instance's own acquisition and returns detached response bytes. It is bound to
+  the instance's generation and source admission, accepts only read profiles
+  and never retries. A missing admission, a withdrawn or replaced generation or
+  a source that is not the admitted one fails as source unavailable, separate
+  from transport failures and caller cancellation. Closes #750.
+
 - Evaluate a host's lent bus snapshot provider once per native capture of an
   eBUS instance, shared by the summary, messages, periodicity and identification
   projections. Explicit native reads outside a capture still call the provider

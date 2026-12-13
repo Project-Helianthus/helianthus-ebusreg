@@ -1,0 +1,179 @@
+package owner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+)
+
+const (
+	explorerB524Primary   = vaillantExtRegisterPrimary
+	explorerB524Secondary = vaillantExtRegisterSecondary
+	explorerB509Primary   = vaillantB509Primary
+	explorerB509Secondary = vaillantB509Secondary
+
+	// ExplorerB524OpcodeLocal is the B524 read profile of the controller's own groups.
+	ExplorerB524OpcodeLocal = vaillantB524OpcodeLocal
+	// ExplorerB524OpcodeRemote is the B524 read profile of the remote device slot groups.
+	ExplorerB524OpcodeRemote = vaillantB524OpcodeRead
+	// ExplorerB509OpcodeRead is the B509 register read profile.
+	ExplorerB509OpcodeRead = vaillantB509OpcodeRead
+	// ExplorerB509OpcodePassive is the B509 passive register read profile.
+	ExplorerB509OpcodePassive = byte(0x29)
+
+	// ExplorerIdentificationChunkFirst is the first B509 identification chunk selector.
+	ExplorerIdentificationChunkFirst = byte(0x24)
+	// ExplorerIdentificationChunkLast is the last B509 identification chunk selector.
+	ExplorerIdentificationChunkLast = byte(0x27)
+)
+
+var (
+	// ErrExplorerSourceUnavailable means the instance has no admitted source for the read.
+	// It covers an unknown, stopped, replaced, unadmitted or withdrawn instance and a
+	// requested source other than the admitted one. No frame was sent for the attempt,
+	// or the admission ended before its outcome could be used.
+	ErrExplorerSourceUnavailable = errors.New("explorer source unavailable")
+	// ErrExplorerEmptyResponse means the bus completed the exchange without a response frame.
+	ErrExplorerEmptyResponse = errors.New("empty response")
+	// ErrExplorerReadProfile means the opcode or chunk is not one of the supported read profiles.
+	// Nothing was sent.
+	ErrExplorerReadProfile = errors.New("explorer read profile not supported")
+)
+
+// ExplorerSourceUnavailable reports whether err is a source-admission failure of an explorer read.
+func ExplorerSourceUnavailable(err error) bool {
+	return errors.Is(err, ErrExplorerSourceUnavailable) || SourceUnavailable(err)
+}
+
+// ExplorerB524GroupDescriptor sends one B524 group descriptor request and returns the response data.
+func (a *Acquisition) ExplorerB524GroupDescriptor(dispatch context.Context, source, target, opcode, group byte) ([]byte, error) {
+	if !explorerB524Opcode(opcode) {
+		return nil, a.explorerProfileError(dispatch, source, "b524 opcode", opcode)
+	}
+	return a.explorerExchange(dispatch, source, target, explorerB524Primary, explorerB524Secondary,
+		[]byte{opcode, 0x00, group, 0x00, 0x00, 0x00})
+}
+
+// ExplorerB524Instance sends one B524 instance existence request and returns the response data.
+func (a *Acquisition) ExplorerB524Instance(dispatch context.Context, source, target, opcode, group, instance byte) ([]byte, error) {
+	if !explorerB524Opcode(opcode) {
+		return nil, a.explorerProfileError(dispatch, source, "b524 opcode", opcode)
+	}
+	return a.explorerExchange(dispatch, source, target, explorerB524Primary, explorerB524Secondary,
+		[]byte{opcode, 0x00, group, instance, 0x00, 0x00})
+}
+
+// ExplorerB524Register sends one B524 register read request and returns the response data.
+func (a *Acquisition) ExplorerB524Register(dispatch context.Context, source, target, opcode, group, instance byte, addr uint16) ([]byte, error) {
+	if !explorerB524Opcode(opcode) {
+		return nil, a.explorerProfileError(dispatch, source, "b524 opcode", opcode)
+	}
+	return a.explorerExchange(dispatch, source, target, explorerB524Primary, explorerB524Secondary,
+		[]byte{opcode, 0x00, group, instance, byte(addr), byte(addr >> 8)})
+}
+
+// ExplorerB509Register sends one B509 register read request and returns the response data.
+func (a *Acquisition) ExplorerB509Register(dispatch context.Context, source, target, opcode byte, addr uint16) ([]byte, error) {
+	if !explorerB509Opcode(opcode) {
+		return nil, a.explorerProfileError(dispatch, source, "b509 opcode", opcode)
+	}
+	return a.explorerExchange(dispatch, source, target, explorerB509Primary, explorerB509Secondary,
+		[]byte{opcode, byte(addr >> 8), byte(addr)})
+}
+
+// ExplorerIdentificationChunk sends one B509 identification chunk request and returns the response data.
+func (a *Acquisition) ExplorerIdentificationChunk(dispatch context.Context, source, target, chunk byte) ([]byte, error) {
+	if chunk < ExplorerIdentificationChunkFirst || chunk > ExplorerIdentificationChunkLast {
+		return nil, a.explorerProfileError(dispatch, source, "identification chunk", chunk)
+	}
+	return a.explorerExchange(dispatch, source, target, explorerB509Primary, explorerB509Secondary, []byte{chunk})
+}
+
+func explorerB524Opcode(opcode byte) bool {
+	return opcode == ExplorerB524OpcodeLocal || opcode == ExplorerB524OpcodeRemote
+}
+
+func explorerB509Opcode(opcode byte) bool {
+	return opcode == ExplorerB509OpcodeRead || opcode == ExplorerB509OpcodePassive
+}
+
+func (a *Acquisition) explorerProfileError(dispatch context.Context, source byte, name string, value byte) error {
+	if _, err := a.explorerAdmittedSource(dispatch, source); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s 0x%02X", ErrExplorerReadProfile, name, value)
+}
+
+// explorerAdmittedSource returns the source of the dispatch's admission when its generation, owner,
+// source and companion are still current and the requested source is zero or equal to it.
+// The caller's own cancellation does not end the admission.
+func (a *Acquisition) explorerAdmittedSource(dispatch context.Context, requested byte) (byte, error) {
+	if a == nil || a.poller == nil {
+		return 0, ErrExplorerSourceUnavailable
+	}
+	admission := admissionFromContext(dispatch)
+	if admission == nil {
+		return 0, ErrExplorerSourceUnavailable
+	}
+	source, companion := a.poller.sourceAndCompanion()
+	if admission.owner != a || admission.generation.Err() != nil || admission.source == 0 ||
+		source != admission.source || companion != admission.companion {
+		return 0, ErrExplorerSourceUnavailable
+	}
+	if requested != 0 && requested != admission.source {
+		return 0, fmt.Errorf("%w: requested source 0x%02X is not admitted", ErrExplorerSourceUnavailable, requested)
+	}
+	return admission.source, nil
+}
+
+// explorerExchange sends one request frame through the poller's admitted send path.
+// It never retries. The exchange lock is held for the single send, as for the poller's own reads.
+func (a *Acquisition) explorerExchange(dispatch context.Context, requested, target, primary, secondary byte, data []byte) ([]byte, error) {
+	source, err := a.explorerAdmittedSource(dispatch, requested)
+	if err != nil {
+		return nil, err
+	}
+	if err := dispatch.Err(); err != nil {
+		return nil, a.explorerContextError(dispatch, err)
+	}
+	poller := a.poller
+	poller.readMu.Lock()
+	defer poller.readMu.Unlock()
+	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
+		return nil, err
+	}
+	if err := dispatch.Err(); err != nil {
+		return nil, a.explorerContextError(dispatch, err)
+	}
+	response, err := poller.sendSemanticFrame(dispatch, protocol.Frame{
+		FrameType: protocol.FrameTypeForTarget(target),
+		Source:    source,
+		Target:    target,
+		Primary:   primary,
+		Secondary: secondary,
+		Data:      data,
+	})
+	if err != nil {
+		if errors.Is(err, errRawFrameSourceNotAdmitted) {
+			if _, current := a.explorerAdmittedSource(dispatch, source); current == nil && dispatch.Err() != nil {
+				return nil, dispatch.Err()
+			}
+			return nil, fmt.Errorf("%w: %w", ErrExplorerSourceUnavailable, err)
+		}
+		return nil, err
+	}
+	if response == nil {
+		return nil, ErrExplorerEmptyResponse
+	}
+	return append([]byte{}, response.Data...), nil
+}
+
+// explorerContextError reports a caller cancellation as such and an ended admission as unavailable.
+func (a *Acquisition) explorerContextError(dispatch context.Context, err error) error {
+	if _, admitted := a.explorerAdmittedSource(dispatch, 0); admitted != nil {
+		return admitted
+	}
+	return err
+}

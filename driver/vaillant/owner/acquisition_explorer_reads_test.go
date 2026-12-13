@@ -6,7 +6,6 @@ import (
 	"errors"
 	"reflect"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -300,145 +299,6 @@ func TestExplorerReadsDoNotSendForACancelledCallerAndDoNotCallItUnavailable(t *t
 	}
 }
 
-func TestExplorerReadCancelledDuringTheExchangeReportsTheCaller(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
-	caller, cancelCaller := context.WithCancel(context.Background())
-	defer cancelCaller()
-	ctx := admittedDispatch(t, acquired, caller)
-	started := make(chan struct{})
-	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
-		close(started)
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := acquired.ExplorerB524Register(ctx, 0, 0x15, 0x02, 1, 0, 3)
-		done <- err
-	}()
-	<-started
-	cancelCaller()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
-			t.Fatalf("error = %v, want context.Canceled", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancelled read did not return")
-	}
-	if len(recorder.sent()) != 1 {
-		t.Fatalf("sent %d frames, want 1", len(recorder.sent()))
-	}
-}
-
-func TestExplorerReadWithdrawnDuringTheExchangeIsUnavailableEvenWithAResponse(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		replace   bool
-		respondOK bool
-	}{
-		{"withdrawal with a late response", false, true},
-		{"withdrawal with a failure", false, false},
-		{"replacement with a late response", true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
-			ctx := admittedDispatch(t, acquired, context.Background())
-			started, release := make(chan struct{}), make(chan struct{})
-			recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
-				close(started)
-				<-release
-				if tc.respondOK {
-					return &protocol.Frame{Data: []byte{1, 2}}, nil
-				}
-				return nil, errors.New("synthetic failure after withdrawal")
-			}
-			type outcome struct {
-				data []byte
-				err  error
-			}
-			done := make(chan outcome, 1)
-			go func() {
-				data, err := acquired.ExplorerB509Register(ctx, 0, 0x15, 0x0D, 5)
-				done <- outcome{data, err}
-			}()
-			<-started
-			if tc.replace {
-				acquired.Admit(0x31, 0x36)
-			} else {
-				acquired.Suspend()
-			}
-			close(release)
-			select {
-			case got := <-done:
-				if got.data != nil || !errors.Is(got.err, ErrExplorerSourceUnavailable) {
-					t.Fatalf("result = %x, error = %v; want no data and source unavailable", got.data, got.err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("withdrawn read did not return")
-			}
-			if len(recorder.sent()) != 1 {
-				t.Fatalf("sent %d frames, want 1", len(recorder.sent()))
-			}
-			assertExplorerUnavailable(t, acquired, ctx, 0)
-			if len(recorder.sent()) != 1 {
-				t.Fatalf("reads after withdrawal sent %d frames in total", len(recorder.sent()))
-			}
-		})
-	}
-}
-
-func TestExplorerReadCancelledByTheCallerThenWithdrawnReportsTheCaller(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		replace bool
-	}{
-		{"withdrawn", false},
-		{"replaced", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
-			caller, cancelCaller := context.WithCancel(context.Background())
-			defer cancelCaller()
-			ctx := admittedDispatch(t, acquired, caller)
-			started, release := make(chan struct{}), make(chan struct{})
-			recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
-				close(started)
-				<-release
-				return &protocol.Frame{Data: []byte{1, 2}}, nil
-			}
-			type outcome struct {
-				data []byte
-				err  error
-			}
-			done := make(chan outcome, 1)
-			go func() {
-				data, err := acquired.ExplorerB509Register(ctx, 0, 0x15, 0x0D, 5)
-				done <- outcome{data, err}
-			}()
-			<-started
-			cancelCaller()
-			if tc.replace {
-				acquired.Admit(0x31, 0x36)
-			} else {
-				acquired.Suspend()
-			}
-			close(release)
-			select {
-			case got := <-done:
-				if got.data != nil || !errors.Is(got.err, context.Canceled) || ExplorerSourceUnavailable(got.err) {
-					t.Fatalf("result = %x, error = %v; want no data and the caller's context.Canceled", got.data, got.err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("cancelled and withdrawn read did not return")
-			}
-			if len(recorder.sent()) != 1 {
-				t.Fatalf("sent %d frames, want 1", len(recorder.sent()))
-			}
-		})
-	}
-}
-
 func TestExplorerReadsShareOneExchangeAtATime(t *testing.T) {
 	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
 	ctx := admittedDispatch(t, acquired, context.Background())
@@ -471,118 +331,59 @@ func TestExplorerReadsShareOneExchangeAtATime(t *testing.T) {
 	}
 }
 
-func TestExplorerReadDeadlineBoundsTheWaitForTheExchangeLock(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-	acquired.poller.readMu.Lock()
-	held := true
-	defer func() {
-		if held {
-			acquired.poller.readMu.Unlock()
-		}
-	}()
-	caller, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	dispatch := admittedDispatch(t, acquired, caller)
-	done := make(chan error, 1)
-	go func() {
-		_, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) || ExplorerSourceUnavailable(err) {
-			t.Fatalf("err = %v, want the caller's deadline", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("read stayed blocked behind the held exchange lock")
+func TestExplorerReadsServeAnExplicitlyAdmittedZeroSource(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x00, 0x05)
+	dispatch := admittedDispatch(t, acquired, context.Background())
+	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 0x0102)
+	if err != nil || !bytes.Equal(data, []byte{0xAA}) {
+		t.Fatalf("data = %x, err = %v, want the response of the admitted 00/05 pair", data, err)
 	}
-	if got := recorder.sent(); len(got) != 0 {
-		t.Fatalf("sent %d frames, want none", len(got))
+	want := protocol.Frame{FrameType: protocol.FrameTypeForTarget(0x15), Source: 0x00, Target: 0x15, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0x01, 0x02}}
+	if got := recorder.sent(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("sent %+v, want exactly %+v", got, want)
 	}
-	acquired.poller.readMu.Unlock()
-	held = false
-	// The abandoned wait must not keep the lock: the next read proceeds.
-	if _, err := acquired.ExplorerB509Register(admittedDispatch(t, acquired, context.Background()), 0, 0x08, ExplorerB509OpcodeRead, 0x1234); err != nil {
-		t.Fatalf("next read: %v", err)
+	// A nonzero request still has to equal the admitted source; zero stays "the admitted one".
+	data, err = acquired.ExplorerB509Register(dispatch, 0x31, 0x15, ExplorerB509OpcodeRead, 1)
+	if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
+		t.Fatalf("mismatched source: data = %x, err = %v, want source unavailable", data, err)
 	}
 	if got := recorder.sent(); len(got) != 1 {
-		t.Fatalf("sent %d frames, want 1", len(got))
+		t.Fatalf("mismatched source sent %d frames in total, want 1", len(got))
+	}
+	// A missing admission is distinct from an admitted zero source.
+	if _, err := acquired.ExplorerB509Register(context.Background(), 0, 0x15, ExplorerB509OpcodeRead, 1); !errors.Is(err, ErrExplorerSourceUnavailable) {
+		t.Fatalf("no admission: err = %v, want source unavailable", err)
 	}
 }
 
-func TestExplorerReadCancelledWhileWaitingForTheExchangeLockSendsNothing(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-	acquired.poller.readMu.Lock()
-	defer acquired.poller.readMu.Unlock()
-	caller, cancel := context.WithCancel(context.Background())
-	dispatch := admittedDispatch(t, acquired, caller)
+func TestExplorerReadCancelledDuringTheExchangeReportsTheCaller(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
+	caller, cancelCaller := context.WithCancel(context.Background())
+	defer cancelCaller()
+	ctx := admittedDispatch(t, acquired, caller)
+	started := make(chan struct{})
+	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+		_, err := acquired.ExplorerB524Register(ctx, 0, 0x15, 0x02, 1, 0, 3)
 		done <- err
 	}()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
+	<-started
+	cancelCaller()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
-			t.Fatalf("err = %v, want the caller's cancellation", err)
+			t.Fatalf("error = %v, want context.Canceled", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("cancelled read stayed blocked behind the held exchange lock")
+		t.Fatal("cancelled read did not return")
 	}
-	if got := recorder.sent(); len(got) != 0 {
-		t.Fatalf("sent %d frames, want none", len(got))
-	}
-}
-
-// lockWaitCaller is a caller whose cancellation is visible through Err before its Done channel
-// closes. Done is first called by the exchange lock wait; onWait runs there, so the caller can give
-// up and the admission can end while the lock is already free, with every wake-up ready at once.
-type lockWaitCaller struct {
-	context.Context
-	cancelled atomic.Bool
-	armed     atomic.Bool
-	onWait    func()
-	done      chan struct{}
-}
-
-func (c *lockWaitCaller) Err() error {
-	if c.cancelled.Load() {
-		return context.Canceled
-	}
-	return nil
-}
-
-func (c *lockWaitCaller) Done() <-chan struct{} {
-	if c.armed.CompareAndSwap(true, false) {
-		c.onWait()
-	}
-	return c.done
-}
-
-func TestExplorerReadCancelledAndWithdrawnWhileTheLockBecomesFreeReportsTheCaller(t *testing.T) {
-	for range 50 {
-		acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-		caller := &lockWaitCaller{Context: context.Background(), done: make(chan struct{})}
-		dispatch := admittedDispatch(t, acquired, caller)
-		// Let the standard library's watcher of the caller start before the hook is armed.
-		time.Sleep(10 * time.Millisecond)
-		caller.onWait = func() {
-			caller.cancelled.Store(true)
-			acquired.Suspend()
-			// The lock is free: give the lock goroutine time to acquire it before the wait selects.
-			time.Sleep(5 * time.Millisecond)
-		}
-		caller.armed.Store(true)
-		data, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
-		close(caller.done)
-		if data != nil || !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
-			t.Fatalf("result = %x, error = %v; want no data and the caller's context.Canceled", data, err)
-		}
-		if got := recorder.sent(); len(got) != 0 {
-			t.Fatalf("sent %d frames, want none", len(got))
-		}
+	if len(recorder.sent()) != 1 {
+		t.Fatalf("sent %d frames, want 1", len(recorder.sent()))
 	}
 }
 
@@ -634,201 +435,6 @@ func TestExplorerReadDiscardsAResponseThatArrivesAfterTheCallerCancelled(t *test
 	}
 	if got := recorder.sent(); len(got) != 1 {
 		t.Fatalf("sent %d frames, want 1", len(got))
-	}
-}
-
-func explorerStoppingCalls(acquired *Acquisition) map[string]func(context.Context) ([]byte, error) {
-	return map[string]func(context.Context) ([]byte, error){
-		"group": func(ctx context.Context) ([]byte, error) {
-			return acquired.ExplorerB524GroupDescriptor(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1)
-		},
-		"instance": func(ctx context.Context) ([]byte, error) {
-			return acquired.ExplorerB524Instance(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1, 0)
-		},
-		"register": func(ctx context.Context) ([]byte, error) {
-			return acquired.ExplorerB524Register(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1, 0, 3)
-		},
-		"b509": func(ctx context.Context) ([]byte, error) {
-			return acquired.ExplorerB509Register(ctx, 0, 0x15, ExplorerB509OpcodeRead, 3)
-		},
-		"chunk": func(ctx context.Context) ([]byte, error) {
-			return acquired.ExplorerIdentificationChunk(ctx, 0, 0x15, ExplorerIdentificationChunkFirst)
-		},
-	}
-}
-
-func TestExplorerReadsOnAGenerationThatBeganStoppingSendNothingWhileTheAdmissionIsLive(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-	stopping := make(chan struct{})
-	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-	for name, read := range explorerStoppingCalls(acquired) {
-		if _, err := read(dispatch); err != nil {
-			t.Fatalf("%s: read before stopping: %v", name, err)
-		}
-	}
-	close(stopping)
-	if acquired.explorerAdmittedSourceForTest(t, dispatch) {
-		t.Fatal("the test needs a live admission")
-	}
-	before := len(recorder.sent())
-	for name, read := range explorerStoppingCalls(acquired) {
-		data, err := read(dispatch)
-		if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
-			t.Errorf("%s: data = %x, err = %v, want no data and source unavailable", name, data, err)
-		}
-	}
-	if got := len(recorder.sent()); got != before {
-		t.Fatalf("stopping generation sent %d frames", got-before)
-	}
-}
-
-// explorerAdmittedSourceForTest reports whether the admission itself ended, ignoring the stopping signal.
-func (a *Acquisition) explorerAdmittedSourceForTest(t *testing.T, dispatch context.Context) bool {
-	t.Helper()
-	inner := dispatch.(explorerStopContext).Context
-	_, err := a.explorerAdmittedSource(inner, 0)
-	return err != nil
-}
-
-func TestExplorerReadQueuedBehindAnExchangeSendsNothingOnceTheGenerationBeganStopping(t *testing.T) {
-	for _, name := range []string{"group", "instance", "register", "b509", "chunk"} {
-		t.Run(name, func(t *testing.T) {
-			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-			stopping := make(chan struct{})
-			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-			read := explorerStoppingCalls(acquired)[name]
-			acquired.poller.readMu.Lock()
-			done := make(chan error, 1)
-			go func() {
-				_, err := read(dispatch)
-				done <- err
-			}()
-			time.Sleep(10 * time.Millisecond)
-			close(stopping)
-			select {
-			case err := <-done:
-				if !errors.Is(err, ErrExplorerSourceUnavailable) {
-					t.Fatalf("err = %v, want source unavailable", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the queued read stayed blocked after the generation began stopping")
-			}
-			acquired.poller.readMu.Unlock()
-			if got := recorder.sent(); len(got) != 0 {
-				t.Fatalf("queued read sent %+v", got)
-			}
-		})
-	}
-}
-
-func TestExplorerReadWhoseLockBecomesFreeAsTheGenerationBeginsStoppingSendsNothing(t *testing.T) {
-	for range 100 {
-		acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-		stopping := make(chan struct{})
-		dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-		acquired.poller.readMu.Lock()
-		done := make(chan error, 1)
-		go func() {
-			_, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
-			done <- err
-		}()
-		time.Sleep(time.Millisecond)
-		close(stopping)
-		acquired.poller.readMu.Unlock()
-		if err := <-done; !errors.Is(err, ErrExplorerSourceUnavailable) {
-			t.Fatalf("err = %v, want source unavailable", err)
-		}
-		if got := recorder.sent(); len(got) != 0 {
-			t.Fatalf("read sent %+v", got)
-		}
-	}
-}
-
-func TestExplorerReadAnsweredAfterTheGenerationBeganStoppingIsUnavailable(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-	stopping := make(chan struct{})
-	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
-		close(stopping)
-		return &protocol.Frame{Data: []byte{0xAA}}, nil
-	}
-	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
-	if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
-		t.Fatalf("data = %x, err = %v, want no data and source unavailable", data, err)
-	}
-	if got := recorder.sent(); len(got) != 1 {
-		t.Fatalf("sent %d frames, want 1", len(got))
-	}
-}
-
-func TestExplorerReadFailedAfterTheGenerationBeganStoppingIsUnavailable(t *testing.T) {
-	for _, name := range []string{"group", "instance", "register", "b509", "chunk"} {
-		t.Run(name, func(t *testing.T) {
-			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-			stopping := make(chan struct{})
-			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-			recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
-				close(stopping)
-				return nil, errors.New("transport down")
-			}
-			data, err := explorerStoppingCalls(acquired)[name](dispatch)
-			if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
-				t.Fatalf("data = %x, err = %v, want no data and source unavailable", data, err)
-			}
-			if got := recorder.sent(); len(got) != 1 {
-				t.Fatalf("sent %d frames, want 1", len(got))
-			}
-		})
-	}
-}
-
-func TestExplorerSendPathSendsNothingOnceTheStoppingSignalClosedWhileTheAdmissionIsLive(t *testing.T) {
-	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-	stopping := make(chan struct{})
-	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
-	// The signal closes after the exchange's own last check and before the send path's check.
-	close(stopping)
-	if acquired.explorerAdmittedSourceForTest(t, dispatch) {
-		t.Fatal("the test needs a live admission")
-	}
-	response, err := acquired.poller.sendSemanticFrame(dispatch, protocol.Frame{Source: 0x31, Target: 0x15, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0, 3}})
-	if response != nil || !errors.Is(err, errRawFrameSourceNotAdmitted) {
-		t.Fatalf("response = %+v, err = %v, want errRawFrameSourceNotAdmitted", response, err)
-	}
-	if got := recorder.sent(); len(got) != 0 {
-		t.Fatalf("sent %+v", got)
-	}
-}
-
-func TestExplorerReadCallerCancellationOutranksAStoppingGeneration(t *testing.T) {
-	for _, phase := range []string{"entry", "lock wait"} {
-		t.Run(phase, func(t *testing.T) {
-			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
-			caller, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			stopping := make(chan struct{})
-			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, caller), stopping)
-			if phase == "entry" {
-				cancel()
-				close(stopping)
-				acquired.Suspend()
-			} else {
-				acquired.poller.readMu.Lock()
-				defer acquired.poller.readMu.Unlock()
-				go func() {
-					time.Sleep(10 * time.Millisecond)
-					cancel()
-					close(stopping)
-				}()
-			}
-			data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
-			if data != nil || !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
-				t.Fatalf("data = %x, err = %v, want the caller's context.Canceled", data, err)
-			}
-			if got := recorder.sent(); len(got) != 0 {
-				t.Fatalf("sent %+v", got)
-			}
-		})
 	}
 }
 

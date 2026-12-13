@@ -125,10 +125,53 @@ func ExplorerBindStopping(dispatch context.Context, stopping <-chan struct{}) co
 }
 
 func explorerStopping(dispatch context.Context) <-chan struct{} {
-	if bound, ok := dispatch.(explorerStopContext); ok {
+	switch bound := dispatch.(type) {
+	case explorerStopContext:
+		return bound.stopping
+	case explorerSendContext:
 		return bound.stopping
 	}
 	return nil
+}
+
+// explorerSendContext is the context handed to the bus for one exchange. The bus keeps it with
+// the queued request and reads Err when it dequeues the request and again before it sends, so Err
+// reports a closed stopping signal synchronously, even while the bus worker is busy and the
+// asynchronous cancellation has not been scheduled yet. Done is closed by a watcher on the same
+// signal, which wakes a Send that waits in the queue while the worker is blocked.
+type explorerSendContext struct {
+	context.Context
+	stopping <-chan struct{}
+}
+
+func (c explorerSendContext) Err() error {
+	if err := c.Context.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-c.stopping:
+		return context.Canceled
+	default:
+	}
+	return nil
+}
+
+// explorerSendBinding binds the send context of one exchange to the stopping signal of the
+// dispatch. The returned release ends the watcher on every exit.
+func explorerSendBinding(dispatch context.Context) (context.Context, func()) {
+	stopping := explorerStopping(dispatch)
+	if stopping == nil {
+		return dispatch, func() {}
+	}
+	derived, cancel := context.WithCancel(dispatch)
+	go func() {
+		select {
+		case <-stopping:
+			cancel()
+		case <-derived.Done():
+		}
+	}()
+	return explorerSendContext{derived, stopping}, cancel
 }
 
 func explorerStopped(dispatch context.Context) bool {
@@ -157,7 +200,7 @@ func (a *Acquisition) explorerAdmittedSource(dispatch context.Context, requested
 		return 0, ErrExplorerSourceUnavailable
 	}
 	source, companion := a.poller.sourceAndCompanion()
-	if admission.owner != a || admission.generation.Err() != nil || admission.source == 0 ||
+	if admission.owner != a || admission.generation.Err() != nil ||
 		source != admission.source || companion != admission.companion {
 		return 0, ErrExplorerSourceUnavailable
 	}
@@ -193,7 +236,9 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
 		return nil, err
 	}
-	response, err := poller.sendSemanticFrame(dispatch, protocol.Frame{
+	sendCtx, release := explorerSendBinding(dispatch)
+	defer release()
+	response, err := poller.sendSemanticFrame(sendCtx, protocol.Frame{
 		FrameType: protocol.FrameTypeForTarget(target),
 		Source:    source,
 		Target:    target,

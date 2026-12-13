@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -532,6 +533,56 @@ func TestExplorerReadCancelledWhileWaitingForTheExchangeLockSendsNothing(t *test
 	}
 	if got := recorder.sent(); len(got) != 0 {
 		t.Fatalf("sent %d frames, want none", len(got))
+	}
+}
+
+// lockWaitCaller is a caller whose cancellation is visible through Err before its Done channel
+// closes. Done is first called by the exchange lock wait; onWait runs there, so the caller can give
+// up and the admission can end while the lock is already free, with every wake-up ready at once.
+type lockWaitCaller struct {
+	context.Context
+	cancelled atomic.Bool
+	armed     atomic.Bool
+	onWait    func()
+	done      chan struct{}
+}
+
+func (c *lockWaitCaller) Err() error {
+	if c.cancelled.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (c *lockWaitCaller) Done() <-chan struct{} {
+	if c.armed.CompareAndSwap(true, false) {
+		c.onWait()
+	}
+	return c.done
+}
+
+func TestExplorerReadCancelledAndWithdrawnWhileTheLockBecomesFreeReportsTheCaller(t *testing.T) {
+	for range 50 {
+		acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+		caller := &lockWaitCaller{Context: context.Background(), done: make(chan struct{})}
+		dispatch := admittedDispatch(t, acquired, caller)
+		// Let the standard library's watcher of the caller start before the hook is armed.
+		time.Sleep(10 * time.Millisecond)
+		caller.onWait = func() {
+			caller.cancelled.Store(true)
+			acquired.Suspend()
+			// The lock is free: give the lock goroutine time to acquire it before the wait selects.
+			time.Sleep(5 * time.Millisecond)
+		}
+		caller.armed.Store(true)
+		data, err := acquired.ExplorerB509Register(dispatch, 0, 0x08, ExplorerB509OpcodeRead, 0x1234)
+		close(caller.done)
+		if data != nil || !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
+			t.Fatalf("result = %x, error = %v; want no data and the caller's context.Canceled", data, err)
+		}
+		if got := recorder.sent(); len(got) != 0 {
+			t.Fatalf("sent %d frames, want none", len(got))
+		}
 	}
 }
 

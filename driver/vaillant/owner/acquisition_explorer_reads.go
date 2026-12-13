@@ -143,11 +143,13 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 		return nil, err
 	}
 	defer poller.readMu.Unlock()
-	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
-		return nil, err
-	}
+	// The caller is checked first: a caller that gave up while waiting for the lock is reported
+	// as such even when the admission ended too, whichever of the two events the wait observed.
 	if err := explorerCallerErr(dispatch); err != nil {
 		return nil, a.explorerContextError(dispatch, err)
+	}
+	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
+		return nil, err
 	}
 	response, err := poller.sendSemanticFrame(dispatch, protocol.Frame{
 		FrameType: protocol.FrameTypeForTarget(target),

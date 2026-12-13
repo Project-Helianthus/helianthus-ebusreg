@@ -636,3 +636,178 @@ func TestExplorerReadDiscardsAResponseThatArrivesAfterTheCallerCancelled(t *test
 		t.Fatalf("sent %d frames, want 1", len(got))
 	}
 }
+
+func explorerStoppingCalls(acquired *Acquisition) map[string]func(context.Context) ([]byte, error) {
+	return map[string]func(context.Context) ([]byte, error){
+		"group": func(ctx context.Context) ([]byte, error) {
+			return acquired.ExplorerB524GroupDescriptor(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1)
+		},
+		"instance": func(ctx context.Context) ([]byte, error) {
+			return acquired.ExplorerB524Instance(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1, 0)
+		},
+		"register": func(ctx context.Context) ([]byte, error) {
+			return acquired.ExplorerB524Register(ctx, 0, 0x15, ExplorerB524OpcodeLocal, 1, 0, 3)
+		},
+		"b509": func(ctx context.Context) ([]byte, error) {
+			return acquired.ExplorerB509Register(ctx, 0, 0x15, ExplorerB509OpcodeRead, 3)
+		},
+		"chunk": func(ctx context.Context) ([]byte, error) {
+			return acquired.ExplorerIdentificationChunk(ctx, 0, 0x15, ExplorerIdentificationChunkFirst)
+		},
+	}
+}
+
+func TestExplorerReadsOnAGenerationThatBeganStoppingSendNothingWhileTheAdmissionIsLive(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	stopping := make(chan struct{})
+	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+	for name, read := range explorerStoppingCalls(acquired) {
+		if _, err := read(dispatch); err != nil {
+			t.Fatalf("%s: read before stopping: %v", name, err)
+		}
+	}
+	close(stopping)
+	if acquired.explorerAdmittedSourceForTest(t, dispatch) {
+		t.Fatal("the test needs a live admission")
+	}
+	before := len(recorder.sent())
+	for name, read := range explorerStoppingCalls(acquired) {
+		data, err := read(dispatch)
+		if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
+			t.Errorf("%s: data = %x, err = %v, want no data and source unavailable", name, data, err)
+		}
+	}
+	if got := len(recorder.sent()); got != before {
+		t.Fatalf("stopping generation sent %d frames", got-before)
+	}
+}
+
+// explorerAdmittedSourceForTest reports whether the admission itself ended, ignoring the stopping signal.
+func (a *Acquisition) explorerAdmittedSourceForTest(t *testing.T, dispatch context.Context) bool {
+	t.Helper()
+	inner := dispatch.(explorerStopContext).Context
+	_, err := a.explorerAdmittedSource(inner, 0)
+	return err != nil
+}
+
+func TestExplorerReadQueuedBehindAnExchangeSendsNothingOnceTheGenerationBeganStopping(t *testing.T) {
+	for _, name := range []string{"group", "instance", "register", "b509", "chunk"} {
+		t.Run(name, func(t *testing.T) {
+			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+			stopping := make(chan struct{})
+			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+			read := explorerStoppingCalls(acquired)[name]
+			acquired.poller.readMu.Lock()
+			done := make(chan error, 1)
+			go func() {
+				_, err := read(dispatch)
+				done <- err
+			}()
+			time.Sleep(10 * time.Millisecond)
+			close(stopping)
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrExplorerSourceUnavailable) {
+					t.Fatalf("err = %v, want source unavailable", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the queued read stayed blocked after the generation began stopping")
+			}
+			acquired.poller.readMu.Unlock()
+			if got := recorder.sent(); len(got) != 0 {
+				t.Fatalf("queued read sent %+v", got)
+			}
+		})
+	}
+}
+
+func TestExplorerReadWhoseLockBecomesFreeAsTheGenerationBeginsStoppingSendsNothing(t *testing.T) {
+	for range 100 {
+		acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+		stopping := make(chan struct{})
+		dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+		acquired.poller.readMu.Lock()
+		done := make(chan error, 1)
+		go func() {
+			_, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
+			done <- err
+		}()
+		time.Sleep(time.Millisecond)
+		close(stopping)
+		acquired.poller.readMu.Unlock()
+		if err := <-done; !errors.Is(err, ErrExplorerSourceUnavailable) {
+			t.Fatalf("err = %v, want source unavailable", err)
+		}
+		if got := recorder.sent(); len(got) != 0 {
+			t.Fatalf("read sent %+v", got)
+		}
+	}
+}
+
+func TestExplorerReadAnsweredAfterTheGenerationBeganStoppingIsUnavailable(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	stopping := make(chan struct{})
+	dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, context.Background()), stopping)
+	recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+		close(stopping)
+		return &protocol.Frame{Data: []byte{0xAA}}, nil
+	}
+	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
+	if data != nil || !errors.Is(err, ErrExplorerSourceUnavailable) {
+		t.Fatalf("data = %x, err = %v, want no data and source unavailable", data, err)
+	}
+	if got := recorder.sent(); len(got) != 1 {
+		t.Fatalf("sent %d frames, want 1", len(got))
+	}
+}
+
+func TestExplorerReadCallerCancellationOutranksAStoppingGeneration(t *testing.T) {
+	for _, phase := range []string{"entry", "lock wait"} {
+		t.Run(phase, func(t *testing.T) {
+			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+			caller, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stopping := make(chan struct{})
+			dispatch := ExplorerBindStopping(admittedDispatch(t, acquired, caller), stopping)
+			if phase == "entry" {
+				cancel()
+				close(stopping)
+				acquired.Suspend()
+			} else {
+				acquired.poller.readMu.Lock()
+				defer acquired.poller.readMu.Unlock()
+				go func() {
+					time.Sleep(10 * time.Millisecond)
+					cancel()
+					close(stopping)
+				}()
+			}
+			data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
+			if data != nil || !errors.Is(err, context.Canceled) || ExplorerSourceUnavailable(err) {
+				t.Fatalf("data = %x, err = %v, want the caller's context.Canceled", data, err)
+			}
+			if got := recorder.sent(); len(got) != 0 {
+				t.Fatalf("sent %+v", got)
+			}
+		})
+	}
+}
+
+func TestExplorerReadCallerDeadlineOutranksAnEndedAdmissionAtEntry(t *testing.T) {
+	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+	caller, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-caller.Done()
+	var unbound context.Context
+	admissionCtx, stop := acquired.AdmissionContext(unbound)
+	defer stop()
+	dispatch := admissionCallerContext{Context: admissionCtx, caller: caller}
+	acquired.Suspend()
+	data, err := acquired.ExplorerB509Register(dispatch, 0, 0x15, ExplorerB509OpcodeRead, 3)
+	if data != nil || !errors.Is(err, context.DeadlineExceeded) || ExplorerSourceUnavailable(err) {
+		t.Fatalf("data = %x, err = %v, want the caller's deadline", data, err)
+	}
+	if got := recorder.sent(); len(got) != 0 {
+		t.Fatalf("sent %+v", got)
+	}
+}

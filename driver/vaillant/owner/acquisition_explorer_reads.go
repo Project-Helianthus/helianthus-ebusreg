@@ -106,12 +106,51 @@ func (a *Acquisition) explorerProfileError(dispatch context.Context, source byte
 	return fmt.Errorf("%w: %s 0x%02X", ErrExplorerReadProfile, name, value)
 }
 
+// explorerStopContext binds a dispatch to the stopping signal of the running generation that
+// lent the transport. The signal closes before the admission is withdrawn, so it is read
+// synchronously at every boundary instead of waiting for the withdrawal to propagate.
+type explorerStopContext struct {
+	context.Context
+	stopping <-chan struct{}
+}
+
+// ExplorerBindStopping binds an admitted dispatch to the stopping signal of its running
+// generation. Once the signal is closed every explorer read on the dispatch reports the source
+// as unavailable and sends nothing. A nil signal leaves the dispatch unchanged.
+func ExplorerBindStopping(dispatch context.Context, stopping <-chan struct{}) context.Context {
+	if dispatch == nil || stopping == nil {
+		return dispatch
+	}
+	return explorerStopContext{dispatch, stopping}
+}
+
+func explorerStopping(dispatch context.Context) <-chan struct{} {
+	if bound, ok := dispatch.(explorerStopContext); ok {
+		return bound.stopping
+	}
+	return nil
+}
+
+func explorerStopped(dispatch context.Context) bool {
+	if stopping := explorerStopping(dispatch); stopping != nil {
+		select {
+		case <-stopping:
+			return true
+		default:
+		}
+	}
+	return false
+}
+
 // explorerAdmittedSource returns the source of the dispatch's admission when its generation, owner,
 // source and companion are still current and the requested source is zero or equal to it.
 // The caller's own cancellation does not end the admission.
 func (a *Acquisition) explorerAdmittedSource(dispatch context.Context, requested byte) (byte, error) {
 	if a == nil || a.poller == nil {
 		return 0, ErrExplorerSourceUnavailable
+	}
+	if explorerStopped(dispatch) {
+		return 0, fmt.Errorf("%w: instance is stopping", ErrExplorerSourceUnavailable)
 	}
 	admission := admissionFromContext(dispatch)
 	if admission == nil {
@@ -131,12 +170,13 @@ func (a *Acquisition) explorerAdmittedSource(dispatch context.Context, requested
 // explorerExchange sends one request frame through the poller's admitted send path.
 // It never retries. The exchange lock is held for the single send, as for the poller's own reads.
 func (a *Acquisition) explorerExchange(dispatch context.Context, requested, target, primary, secondary byte, data []byte) ([]byte, error) {
+	// The caller is checked first so that its own error outranks an admission that ended as well.
+	if err := explorerCallerErr(dispatch); err != nil {
+		return nil, a.explorerContextError(dispatch, err)
+	}
 	source, err := a.explorerAdmittedSource(dispatch, requested)
 	if err != nil {
 		return nil, err
-	}
-	if err := explorerCallerErr(dispatch); err != nil {
-		return nil, a.explorerContextError(dispatch, err)
 	}
 	poller := a.poller
 	if err := a.explorerLock(dispatch); err != nil {
@@ -148,6 +188,8 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 	if err := explorerCallerErr(dispatch); err != nil {
 		return nil, a.explorerContextError(dispatch, err)
 	}
+	// The stopping signal is read here, after the lock and immediately before the send, so a read
+	// queued behind another exchange never sends on a generation that began stopping meanwhile.
 	if source, err = a.explorerAdmittedSource(dispatch, source); err != nil {
 		return nil, err
 	}
@@ -175,6 +217,10 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 	if err := explorerCallerErr(dispatch); err != nil {
 		return nil, a.explorerContextError(dispatch, err)
 	}
+	// A generation that began stopping during the exchange discards the response.
+	if explorerStopped(dispatch) {
+		return nil, fmt.Errorf("%w: instance is stopping", ErrExplorerSourceUnavailable)
+	}
 	if response == nil {
 		return nil, ErrExplorerEmptyResponse
 	}
@@ -183,6 +229,9 @@ func (a *Acquisition) explorerExchange(dispatch context.Context, requested, targ
 
 // explorerCallerErr returns the caller's own error first, then the dispatch context's error.
 func explorerCallerErr(dispatch context.Context) error {
+	if dispatch == nil {
+		return nil
+	}
 	if caller := explorerCaller(dispatch); caller != nil {
 		if err := caller.Err(); err != nil {
 			return err
@@ -192,6 +241,9 @@ func explorerCallerErr(dispatch context.Context) error {
 }
 
 func explorerCaller(dispatch context.Context) context.Context {
+	if stop, ok := dispatch.(explorerStopContext); ok {
+		dispatch = stop.Context
+	}
 	if bound, ok := dispatch.(admissionCallerContext); ok {
 		return bound.caller
 	}
@@ -216,6 +268,7 @@ func (a *Acquisition) explorerLock(dispatch context.Context) error {
 		return nil
 	case <-dispatch.Done():
 	case <-callerDone:
+	case <-explorerStopping(dispatch):
 	}
 	go func() {
 		<-acquired

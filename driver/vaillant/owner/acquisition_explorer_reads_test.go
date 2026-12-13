@@ -387,6 +387,57 @@ func TestExplorerReadWithdrawnDuringTheExchangeIsUnavailableEvenWithAResponse(t 
 	}
 }
 
+func TestExplorerReadCancelledByTheCallerThenWithdrawnReportsTheCaller(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace bool
+	}{
+		{"withdrawn", false},
+		{"replaced", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
+			caller, cancelCaller := context.WithCancel(context.Background())
+			defer cancelCaller()
+			ctx := admittedDispatch(t, acquired, caller)
+			started, release := make(chan struct{}), make(chan struct{})
+			recorder.reply = func(protocol.Frame) (*protocol.Frame, error) {
+				close(started)
+				<-release
+				return &protocol.Frame{Data: []byte{1, 2}}, nil
+			}
+			type outcome struct {
+				data []byte
+				err  error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				data, err := acquired.ExplorerB509Register(ctx, 0, 0x15, 0x0D, 5)
+				done <- outcome{data, err}
+			}()
+			<-started
+			cancelCaller()
+			if tc.replace {
+				acquired.Admit(0x31, 0x36)
+			} else {
+				acquired.Suspend()
+			}
+			close(release)
+			select {
+			case got := <-done:
+				if got.data != nil || !errors.Is(got.err, context.Canceled) || ExplorerSourceUnavailable(got.err) {
+					t.Fatalf("result = %x, error = %v; want no data and the caller's context.Canceled", got.data, got.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancelled and withdrawn read did not return")
+			}
+			if len(recorder.sent()) != 1 {
+				t.Fatalf("sent %d frames, want 1", len(recorder.sent()))
+			}
+		})
+	}
+}
+
 func TestExplorerReadsShareOneExchangeAtATime(t *testing.T) {
 	acquired, recorder := newExplorerAcquisition(t, 0x31, 0x36)
 	ctx := admittedDispatch(t, acquired, context.Background())

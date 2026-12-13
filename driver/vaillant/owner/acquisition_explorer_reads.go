@@ -226,8 +226,14 @@ func (a *Acquisition) explorerLock(dispatch context.Context) error {
 	return a.explorerContextError(dispatch, err)
 }
 
-// explorerContextError reports a caller cancellation as such and an ended admission as unavailable.
+// explorerContextError reports a caller that gave up as such, even when the admission ended as well,
+// and otherwise an ended admission as unavailable.
 func (a *Acquisition) explorerContextError(dispatch context.Context, err error) error {
+	if caller := explorerCaller(dispatch); caller != nil {
+		if callerErr := caller.Err(); callerErr != nil {
+			return callerErr
+		}
+	}
 	if _, admitted := a.explorerAdmittedSource(dispatch, 0); admitted != nil {
 		return admitted
 	}

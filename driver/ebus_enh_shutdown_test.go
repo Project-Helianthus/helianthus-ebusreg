@@ -134,9 +134,14 @@ type enhShutdownFixture struct {
 
 func startENHShutdownFixture(t *testing.T, respond bool, configure func(*countingENHConn)) *enhShutdownFixture {
 	t.Helper()
+	return startShutdownFixtureFor(t, enhShutdownDocument, respond, configure)
+}
+
+func startShutdownFixtureFor(t *testing.T, document string, respond bool, configure func(*countingENHConn)) *enhShutdownFixture {
+	t.Helper()
 	factory := NewFactory()
 	plans, err := factory.Plan(semdriver.Config{
-		Instance: "enh-shutdown", Enabled: true, Transport: []byte(enhShutdownDocument),
+		Instance: "enh-shutdown", Enabled: true, Transport: []byte(document),
 	})
 	if err != nil || len(plans) != 1 {
 		t.Fatalf("Plan: %v, %v", plans, err)
@@ -228,14 +233,30 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 		for range 3 {
 			go func() { reports <- fixture.built.Stop(context.Background()) }()
 		}
-		cancelled, cancel := context.WithCancel(context.Background())
-		cancel()
-		if report := fixture.built.Stop(cancelled); report.Confirmed && report.Err != nil {
-			t.Fatalf("cancelled caller returned %+v", report)
-		}
 		for range 3 {
 			requireConfirmedWithin(t, receiveStopReport(t, reports), started)
 		}
+		fixture.requireRetired(t)
+	})
+
+	t.Run("cancelled caller", func(t *testing.T) {
+		release := make(chan struct{})
+		releaseClose := sync.OnceFunc(func() { close(release) })
+		fixture := startENHShutdownFixture(t, false, func(c *countingENHConn) {
+			c.gate, c.entered = release, make(chan struct{})
+		})
+		defer releaseClose()
+		started := time.Now()
+		stopping := stopInBackground(fixture.built)
+		waitStartupSignal(t, fixture.conn.entered, "close of the connection")
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if report := fixture.built.Stop(cancelled); report.Confirmed || !errors.Is(report.Err, context.Canceled) {
+			t.Fatalf("cancelled caller returned %+v, want unconfirmed context.Canceled", report)
+		}
+		releaseClose()
+		requireConfirmedWithin(t, receiveStopReport(t, stopping), started)
+		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
 		fixture.requireRetired(t)
 	})
 
@@ -267,6 +288,30 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 		}
 		fixture.requireRetired(t)
 	})
+}
+
+// The pinned transport library builds the ENS transport as the ENH transport type, so only the
+// configured protocol keeps an owned ens connection out of the early interruption.
+func TestENSWithdrawalLeavesTheConnectionOpenUntilStop(t *testing.T) {
+	const document = `{"protocol":"ens","network":"unix","address":"synthetic-ens","scan_source":49,"read_timeout":"10s"}`
+	fixture := startShutdownFixtureFor(t, document, false, nil)
+	fixture.built.FenceWithdrawal()
+	time.Sleep(3 * enhFenceSettle)
+	if closes := fixture.conn.closes.Load(); closes != 0 {
+		t.Fatalf("withdrawal closed an owned ens connection: closes=%d", closes)
+	}
+	select {
+	case err := <-fixture.send:
+		t.Fatalf("withdrawal ended the outstanding ens request early: %v", err)
+	default:
+	}
+	report := fixture.built.Stop(context.Background())
+	if report.Confirmed || report.Err == nil {
+		t.Fatalf("Stop of a silent ens peer = %+v, want the unchanged unconfirmed result", report)
+	}
+	if closes := fixture.conn.closes.Load(); closes != 1 {
+		t.Fatalf("Stop closed the ens connection %d times, want 1", closes)
+	}
 }
 
 func TestENHFenceNeverWaitsForTheConnection(t *testing.T) {

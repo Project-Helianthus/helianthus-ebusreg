@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 )
 
@@ -15,8 +16,8 @@ import (
 // transport is refused before it writes. The first of fence and close starts that one Close on its own
 // goroutine, and the fence waits for that Close to return for at most enhFenceSettle, so a transport that
 // is closed in the normal case is already refusing arbitration, sends and reconnects when the fence
-// returns, while a stalled connection never holds a fence for longer than that bound. close returns once that Close has returned, with
-// its error, to every caller: the stop's close proof therefore still depends on the Close that actually
+// returns, while a stalled connection never holds a fence for longer than that bound. close returns once
+// that Close has returned, with its error, to every caller: the stop's close proof therefore still depends on the Close that actually
 // ran, and a stalled or failed Close stays unproven or reported.
 const enhFenceSettle = 100 * time.Millisecond
 
@@ -63,8 +64,13 @@ func (s *enhShutdown) close() error {
 	return s.err
 }
 
-// interruptibleENH reports whether closing raw interrupts a pending read of its connection.
-func interruptibleENH(raw transport.RawTransport) bool {
+// interruptibleENH reports whether the configured protocol is ENH and closing raw interrupts a pending read
+// of its connection. The pinned transport library builds the ENS transport as the same Go type, so the type
+// alone cannot select the ENH-only early interruption: the configured protocol decides first.
+func interruptibleENH(protocol engine.TransportProtocol, raw transport.RawTransport) bool {
+	if protocol != engine.TransportENH {
+		return false
+	}
 	_, ok := raw.(*transport.ENHTransport)
 	return ok
 }

@@ -57,6 +57,7 @@ type instance struct {
 	lentStartupScan  <-chan struct{}
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
+	ownedFlow        ownedBoilerFlowSlot
 }
 
 // markStarting refuses a startup selection observer for the key until the returned release runs,

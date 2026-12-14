@@ -304,3 +304,49 @@ func assertAcquisitionAddresses(t *testing.T, poller *vaillantSemanticPoller, so
 		t.Fatalf("source and companion = %02x, %02x, want %02x, %02x", gotSource, gotCompanion, source, companion)
 	}
 }
+
+func TestAcquisitionBindBoilerThermalNeverBindsAnAdmission(t *testing.T) {
+	handle := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:synthetic-boiler", generation: "1"}
+	hub := &recordingThermalHub{}
+	acquired := NewAcquisition(Config{}, Substrate{})
+	if err := acquired.BindBoilerThermal(0x31, 0x36, hub, handle, ""); err == nil {
+		t.Fatal("bound before any admission")
+	}
+	if acquired.admission != nil || acquired.poller.boilerThermal != nil {
+		t.Fatal("a refused binding created an admission or a publisher")
+	}
+	acquired.Admit(0x31, 0x36)
+	admission := acquired.admission
+	for _, observed := range [][2]byte{{0x33, 0x36}, {0x31, 0x38}, {0x33, 0x38}} {
+		if err := acquired.BindBoilerThermal(observed[0], observed[1], hub, handle, ""); err == nil {
+			t.Fatalf("bound observed addresses %02x, %02x", observed[0], observed[1])
+		}
+	}
+	if acquired.admission != admission || acquired.poller.boilerThermal != nil {
+		t.Fatal("a refused binding changed the admission or installed a publisher")
+	}
+	if err := acquired.BindBoilerThermal(0x31, 0x36, hub, handle, ""); err != nil {
+		t.Fatal(err)
+	}
+	if acquired.admission != admission || admission.Err() != nil {
+		t.Fatal("binding replaced the admission it follows")
+	}
+	publisher := acquired.poller.boilerThermal
+	if publisher == nil || publisher.hub != hub || publisher.suspended == nil || publisher.suspended() {
+		t.Fatalf("publisher after binding: %+v", publisher)
+	}
+
+	// The publisher ends with its admission even when the poller is released by other means.
+	acquired.Suspend()
+	acquired.poller.ResumeAcquisition()
+	if admission.Err() == nil || !publisher.suspended() {
+		t.Fatal("publisher outlived its admission")
+	}
+	if err := acquired.BindBoilerThermal(0x31, 0x36, hub, handle, ""); err == nil {
+		t.Fatal("bound a suspended admission")
+	}
+	acquired.Admit(0x31, 0x36)
+	if publisher.binding != nil || publisher.published != nil {
+		t.Fatal("a newer admission kept the earlier binding")
+	}
+}

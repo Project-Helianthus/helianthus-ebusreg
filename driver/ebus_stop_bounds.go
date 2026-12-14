@@ -209,6 +209,7 @@ func (i *instance) drainOwnedWork() error {
 		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	acquired.WaitPolling()
+	i.ownedFlow.retire()
 	acquired.ReleaseStoppedAdmission()
 	acquired.ReleaseCatalogueState()
 	return errors.Join(withdrawErr, passiveErr, closeObservability(substrate))

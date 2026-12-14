@@ -155,15 +155,9 @@ func (a *Acquisition) Admit(source, companion byte) {
 
 // AdmitBoilerThermal binds the host's admitted generation and resumes acquisition.
 func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string) error {
-	var binding *boilerThermalBinding
-	if qualification != "" {
-		binding = new(boilerThermalBinding)
-		if err := json.Unmarshal([]byte(qualification), binding); err != nil {
-			return fmt.Errorf("invalid boiler flow qualification: %w", err)
-		}
-		if !binding.valid() || !binding.matches(handle) || binding.Identity.Initiator != source {
-			return errors.New("boiler flow qualification does not match the admitted identity")
-		}
+	binding, err := parseBoilerThermalQualification(source, handle, qualification)
+	if err != nil {
+		return err
 	}
 
 	poller := a.poller
@@ -191,6 +185,87 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 	poller.clearBoilerThermalScalar()
 	a.bindAdmission(source, companion)
 	return nil
+}
+
+// BindBoilerThermal installs the host's boiler flow publisher on the source admission that is
+// current now. That admission must be live and carry exactly the observed source and companion.
+// It never binds, replaces or resumes an admission, and its publisher ends with that admission:
+// a later admission, withdrawal, suspension or stop publishes nothing through it.
+func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string) error {
+	if a == nil || a.poller == nil {
+		return errors.New("boiler flow binding needs an acquisition")
+	}
+	binding, err := parseBoilerThermalQualification(source, handle, qualification)
+	if err != nil {
+		return err
+	}
+	generation, err := a.admittedGeneration(source, companion)
+	if err != nil {
+		return err
+	}
+
+	poller := a.poller
+	withdrawErr := a.WithdrawBoilerThermal()
+	current := func() (BoilerThermalHandle, error) { return handle, nil }
+	pub := poller.attachBoilerThermal(hub, current)
+	lock := poller.boilerPublishLock()
+	lock.Lock()
+	pub.mu.Lock()
+	if withdrawErr != nil && pub.published != nil && pub.published.matches(handle) {
+		pub.mu.Unlock()
+		lock.Unlock()
+		return withdrawErr
+	}
+	pub.published = nil
+	pub.hub, pub.handle, pub.binding = hub, current, binding
+	pub.onWithheld = poller.clearBoilerThermalScalar
+	pub.suspended = func() bool {
+		if generation.Err() != nil {
+			return true
+		}
+		_, suspended := (&semanticPollSchedule{pollMu: &poller.pollMu}).suspension()
+		return suspended
+	}
+	pub.mu.Unlock()
+	poller.clearBoilerThermalScalar()
+	lock.Unlock()
+
+	a.admissionMu.Lock()
+	stillAdmitted := a.admission == generation
+	a.admissionMu.Unlock()
+	if !stillAdmitted {
+		_ = a.WithdrawBoilerThermal()
+		return errors.New("source admission changed before the boiler flow binding was installed")
+	}
+	return nil
+}
+
+func (a *Acquisition) admittedGeneration(source, companion byte) (context.Context, error) {
+	a.admissionMu.Lock()
+	generation := a.admission
+	a.admissionMu.Unlock()
+	if generation == nil || generation.Err() != nil {
+		return nil, errors.New("no source admission is active")
+	}
+	dispatch := admissionFromContext(generation)
+	if dispatch == nil || dispatch.owner != a || dispatch.source != source || dispatch.companion != companion {
+		return nil, errors.New("the admitted source is not the observed one")
+	}
+	return generation, nil
+}
+
+func parseBoilerThermalQualification(source byte, handle BoilerThermalHandle, qualification string) (*boilerThermalBinding, error) {
+	if qualification == "" {
+		return nil, nil
+	}
+	binding := new(boilerThermalBinding)
+	if err := json.Unmarshal([]byte(qualification), binding); err != nil {
+		return nil, fmt.Errorf("invalid boiler flow qualification: %w", err)
+	}
+	if !binding.valid() || !binding.matches(handle) || binding.Identity.Initiator != source {
+		return nil, errors.New("boiler flow qualification does not match the admitted identity")
+	}
+	return binding, nil
 }
 
 // WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.

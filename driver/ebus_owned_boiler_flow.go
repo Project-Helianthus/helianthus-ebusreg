@@ -1,0 +1,225 @@
+package driver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
+
+// OwnedBoilerFlow is the host's boiler flow publication binding for one running start of an owning
+// instance. Both functions belong to that start alone: once it stops, or a successor start of the same
+// key replaces it, they refuse every call and reach no host callback.
+//
+// Call order for a host. Start the instance and let it return; the driver alone selects and admits the
+// native source, and Start never waits for the host. After Start returns and the host has decided the
+// instance is running, call Factory.OwnedBoilerFlow once for that start. Bind only after the admitted
+// source was reported (AttachAdmittedSourceNotifier, or the active state of AttachAdmissionTransition)
+// and the host holds publication authority for exactly this start; pass the reported source and
+// companion back as the observed addresses. Bind fails without effect while the admission is pending,
+// degraded, withdrawn or has other addresses. Every admission begins without a binding, so after a new
+// active admission bind again. A withdrawal, a failed active probe, a stop or a newer admission end the
+// binding; nothing is published through it afterwards.
+//
+// Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
+// back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
+// replaced callbacks are never called again, and a transaction they began cannot commit. Until the host
+// binds, the instance reads and publishes the flow value exactly as an instance without a hub does; a
+// successful Bind withdraws that value and from then on only the qualified fact is published.
+type OwnedBoilerFlow struct {
+	// Bind installs the host's hub callbacks and publication authority on the admission that is current
+	// now. source and companion are the admitted addresses the host observed; they are checked against the
+	// admission and never select it. handle is the host's authority for this start, and qualification the
+	// host's JSON identity of the flow (empty publishes nothing). An unadmitted, withdrawn or replaced
+	// admission, a mismatching handle or qualification, or incomplete callbacks are refused and leave
+	// the current binding untouched. A successful call replaces the previous binding of this start and
+	// withdraws what it had published.
+	Bind func(
+		source, companion byte, handle any, qualification string,
+		declare func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error,
+		begin func(any, semreg.AssetID) (any, error),
+		readAdmitted func(semreg.AssetID) bool,
+		snapshot func(semreg.AssetID) (semreg.Snapshot, error),
+	) error
+	// Withdraw withdraws the published flow fact and ends the binding without touching the admission.
+	Withdraw func() error
+}
+
+// OwnedBoilerFlow returns the binding of the running, owning instance of key. It changes no admission,
+// selects nothing and sends nothing.
+func (f *Factory) OwnedBoilerFlow(key semdriver.InstanceKey) (OwnedBoilerFlow, error) {
+	built, err := f.admissionInstance(key)
+	if err != nil {
+		return OwnedBoilerFlow{}, err
+	}
+	built.mu.Lock()
+	runCtx, acquired, lent, running := built.runCtx, built.acquired, built.substrate.Lent, built.cancel != nil
+	built.mu.Unlock()
+	f.mu.Lock()
+	run, current := built.run, f.instances[key] == built
+	f.mu.Unlock()
+	switch {
+	case !current || run == nil || !running || runCtx == nil || runCtx.Err() != nil || acquired == nil:
+		return OwnedBoilerFlow{}, fmt.Errorf("instance %q is not running", key)
+	case lent:
+		return OwnedBoilerFlow{}, fmt.Errorf("instance %q has a lent bus", key)
+	}
+	start := &ownedBoilerFlowStart{instance: built, run: run, runCtx: runCtx, acquired: acquired}
+	return OwnedBoilerFlow{Bind: start.bind, Withdraw: start.withdraw}, nil
+}
+
+type ownedBoilerFlowStart struct {
+	instance *instance
+	run      *instanceRun
+	runCtx   context.Context
+	acquired *owner.Acquisition
+}
+
+type ownedBoilerFlowSlot struct {
+	bindMu sync.Mutex
+	hub    atomic.Pointer[ownedBoilerFlowHub]
+}
+
+func (s *ownedBoilerFlowSlot) retire() {
+	s.hub.Swap(nil).retire()
+}
+
+func (s *ownedBoilerFlowStart) live() error {
+	i := s.instance
+	f := i.factory
+	f.mu.Lock()
+	current := f.instances[i.key] == i && i.run == s.run
+	stopping := false
+	select {
+	case <-s.run.stopping:
+		stopping = true
+	default:
+	}
+	f.mu.Unlock()
+	if !current || stopping || s.runCtx.Err() != nil {
+		return fmt.Errorf("instance %q start is no longer running", i.key)
+	}
+	return nil
+}
+
+func (s *ownedBoilerFlowStart) bind(
+	source, companion byte, handle any, qualification string,
+	declare func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error,
+	begin func(any, semreg.AssetID) (any, error),
+	readAdmitted func(semreg.AssetID) bool,
+	snapshot func(semreg.AssetID) (semreg.Snapshot, error),
+) error {
+	authority, ok := handle.(owner.BoilerThermalHandle)
+	if !ok || nilLentBoilerFlowValue(handle) {
+		return fmt.Errorf("invalid owned boiler flow handle of type %T", handle)
+	}
+	if declare == nil || begin == nil || readAdmitted == nil || snapshot == nil {
+		return errors.New("incomplete owned boiler flow publication hub")
+	}
+	slot := &s.instance.ownedFlow
+	slot.bindMu.Lock()
+	defer slot.bindMu.Unlock()
+	if err := s.live(); err != nil {
+		return err
+	}
+	hub := &ownedBoilerFlowHub{declare: declare, begin: begin, readAdmitted: readAdmitted, snapshot: snapshot}
+	if err := s.acquired.BindBoilerThermal(source, companion, hub, authority, qualification); err != nil {
+		hub.retire()
+		return err
+	}
+	slot.hub.Swap(hub).retire()
+	if err := s.live(); err != nil {
+		_ = s.acquired.WithdrawBoilerThermal()
+		slot.hub.CompareAndSwap(hub, nil)
+		hub.retire()
+		return err
+	}
+	return nil
+}
+
+func (s *ownedBoilerFlowStart) withdraw() error {
+	slot := &s.instance.ownedFlow
+	slot.bindMu.Lock()
+	defer slot.bindMu.Unlock()
+	if err := s.live(); err != nil {
+		return err
+	}
+	err := s.acquired.WithdrawBoilerThermal()
+	slot.retire()
+	return err
+}
+
+type ownedBoilerFlowHub struct {
+	retired      atomic.Bool
+	declare      func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error
+	begin        func(any, semreg.AssetID) (any, error)
+	readAdmitted func(semreg.AssetID) bool
+	snapshot     func(semreg.AssetID) (semreg.Snapshot, error)
+}
+
+var errOwnedBoilerFlowRetired = errors.New("owned boiler flow binding is retired")
+
+func (h *ownedBoilerFlowHub) retire() {
+	if h != nil {
+		h.retired.Store(true)
+	}
+}
+
+func (h *ownedBoilerFlowHub) Declare(spec owner.BoilerThermalAssetSpec) error {
+	if h.retired.Load() {
+		return errOwnedBoilerFlowRetired
+	}
+	return h.declare(spec.AssetID, spec.SourceID, spec.Validators, spec.OnFenced)
+}
+
+func (h *ownedBoilerFlowHub) Begin(handle owner.BoilerThermalHandle, asset semreg.AssetID) (owner.BoilerThermalTransaction, error) {
+	if h.retired.Load() {
+		return nil, errOwnedBoilerFlowRetired
+	}
+	value, err := h.begin(handle, asset)
+	if err != nil {
+		return nil, err
+	}
+	tx, ok := value.(owner.BoilerThermalTransaction)
+	if !ok || nilLentBoilerFlowValue(value) {
+		return nil, fmt.Errorf("invalid owned boiler flow transaction of type %T", value)
+	}
+	return ownedBoilerFlowTransaction{BoilerThermalTransaction: tx, hub: h}, nil
+}
+
+func (h *ownedBoilerFlowHub) ReadAdmitted(asset semreg.AssetID) bool {
+	return !h.retired.Load() && h.readAdmitted(asset)
+}
+
+func (h *ownedBoilerFlowHub) Snapshot(asset semreg.AssetID) (semreg.Snapshot, error) {
+	if h.retired.Load() {
+		return semreg.Snapshot{}, errOwnedBoilerFlowRetired
+	}
+	return h.snapshot(asset)
+}
+
+type ownedBoilerFlowTransaction struct {
+	owner.BoilerThermalTransaction
+	hub *ownedBoilerFlowHub
+}
+
+func (tx ownedBoilerFlowTransaction) Apply(batch semreg.PublicationBatch, monotonic semreg.MonotonicPoint) error {
+	if tx.hub.retired.Load() {
+		tx.Abort()
+		return errOwnedBoilerFlowRetired
+	}
+	return tx.BoilerThermalTransaction.Apply(batch, monotonic)
+}
+
+func (tx ownedBoilerFlowTransaction) Commit() error {
+	if tx.hub.retired.Load() {
+		tx.Abort()
+		return errOwnedBoilerFlowRetired
+	}
+	return tx.BoilerThermalTransaction.Commit()
+}

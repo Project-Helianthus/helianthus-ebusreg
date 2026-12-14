@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Let a host bind boiler flow publication to an owning eBUS instance after
+  the driver admitted its native source. `Factory.OwnedBoilerFlow(key)` returns,
+  for one running start, `Bind` and `Withdraw` functions that take only
+  standard-library and SemReg values. After Start returned and the host decided
+  the instance runs, the host binds its publication hub callbacks and authority
+  for the addresses the driver reported (admitted-source notifier or the active
+  admission transition); the observed source and companion are checked against
+  the admission and never select it. The binding follows that admission alone: it
+  cannot be installed while the active probe is pending, after it failed, after a
+  withdrawal, a newer admission, a fence or Stop, and it never rebinds, resumes
+  or readmits a source, selects again, polls again or sends anything. Without a
+  qualification the unqualified fact stays suppressed. A replacing bind or
+  withdrawal withdraws the earlier fact; the replaced callbacks, and those of a
+  stopped or replaced start, are never called again and a transaction they began
+  cannot commit. Until the host binds, the instance reads and publishes as it
+  does without a hub. A new admission starts unbound, so the host binds again
+  after each active admission. The lent entry point and its guard are unchanged.
+  Closes #755.
+
 - Let hosts register a narrow startup selection observer for an eBUS instance
   key before Start. It reports each actual passive warmup once before the
   selector runs, and once per startup selection its provenance (automatic

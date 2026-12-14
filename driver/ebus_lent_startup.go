@@ -24,6 +24,9 @@ func (f *Factory) AttachLentStartupScanBarrier(key string, release <-chan struct
 }
 
 func (i *instance) startupScanBarrier(ctx context.Context, lent bool, localReady <-chan struct{}) <-chan struct{} {
+	if !lent && i.scanSignals.SemanticBootstrapReady != nil {
+		return i.ownedPollingBarrier(ctx, localReady)
+	}
 	hostRelease := i.lentStartupScan
 	if !lent || hostRelease == nil {
 		return localReady

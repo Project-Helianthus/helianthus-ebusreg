@@ -77,6 +77,14 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 	}
 	raw, closeTransport, err := engine.OpenTransport(ctx, *cfg)
 	cfg.Transport = raw
+	if err == nil && interruptibleENH(raw) {
+		var beforeClose func()
+		if failure := terminalFailureFromContext(ctx); failure != nil {
+			beforeClose = failure.stop
+		}
+		shutdown := newEnhShutdown(closeTransport, beforeClose)
+		return shutdown.fence, shutdown.close, nil
+	}
 	return nil, closeTransport, err
 }
 

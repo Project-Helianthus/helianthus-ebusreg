@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Let the driver interrupt a pending ENH read when it withdraws or stops an
+  instance that owns its connection. A bus worker blocked in an arbitration
+  request whose reply a silent adapter withholds no longer holds the stop for the
+  length of the read timeout. The owned ENH connection now has a fence: the
+  first of the fence (withdrawal or the start of Stop's drain) and the final
+  close runs the transport's own `Close` once, on its own goroutine, so the fence
+  never waits for the connection; that `Close` wakes the read, and the closed
+  transport refuses every later arbitration, send and reconnect before it writes.
+  The close proof is unchanged: Stop still waits for the work to drain and then
+  for that one `Close` to return, each within its own two-second bound, reports
+  its error, and stays unconfirmed when the work did not join, the close failed or
+  the close did not return in time; a replacement still waits for the
+  predecessor to join. Adapter-direct fencing, lent transports, passive
+  shutdown, the other transports, timeout settings and live requests are
+  unchanged. Remaining failure mode: a `Close` that itself never returns leaves
+  the stop unconfirmed after both bounds, as before.
 - Let a host bind boiler flow publication to an owning eBUS instance after
   the driver admitted its native source. `Factory.OwnedBoilerFlow(key)` returns,
   for one running start, `Bind` and `Withdraw` functions that take only

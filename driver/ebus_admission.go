@@ -45,7 +45,9 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	if err := built.checkAdmission(); err != nil {
 		return err
 	}
-	built.acquired.Admit(source, companion)
+	if err := built.acquired.AdmitChecked(source, companion); err != nil {
+		return fmt.Errorf("instance %q admission: %w", built.key, err)
+	}
 	built.admissionState = "active"
 	built.startAddressTableLocked(source, companion)
 	if built.revalidationDone != nil || built.busAdmission.state == "active" {

@@ -26,7 +26,8 @@ import (
 // active admission bind again. A withdrawal, a failed active probe, a fence, a stop or a newer admission
 // end the binding; nothing is published through it afterwards. A fence, Withdraw or replacing Bind whose
 // hub rejects the withdrawal of the published fact keeps the callbacks and the fact, so the host can
-// retry Withdraw or Bind.
+// retry Withdraw or Bind; Factory.Admit then fails too and leaves the earlier admission in place until
+// the hub accepts the withdrawal. A fence cleanup never reaches a binding installed after the fence.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
 // back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
@@ -85,6 +86,8 @@ type ownedBoilerFlowStart struct {
 type ownedBoilerFlowSlot struct {
 	bindMu sync.Mutex
 	hub    atomic.Pointer[ownedBoilerFlowHub]
+	// binds counts the binds that were installed; it changes only under bindMu.
+	binds atomic.Uint64
 }
 
 func (s *ownedBoilerFlowSlot) retire() {
@@ -135,6 +138,7 @@ func (s *ownedBoilerFlowStart) bind(
 		return err
 	}
 	slot.hub.Swap(hub).retire()
+	slot.binds.Add(1)
 	if err := s.live(); err != nil {
 		_ = s.acquired.WithdrawBoilerThermal()
 		slot.hub.CompareAndSwap(hub, nil)
@@ -161,10 +165,15 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 
 // withdrawFenced withdraws the published fact of an owned binding after the owner was fenced and
 // retires the callbacks once the hub accepted the withdrawal. A rejected withdrawal keeps them.
-func (i *instance) withdrawFenced(acquired *owner.Acquisition) {
+// binds is the bind count at the fence: a bind installed since then belongs to a newer admission,
+// whose fact the fence of the earlier one must leave alone.
+func (i *instance) withdrawFenced(acquired *owner.Acquisition, binds uint64) {
 	slot := &i.ownedFlow
 	slot.bindMu.Lock()
 	defer slot.bindMu.Unlock()
+	if slot.binds.Load() != binds {
+		return
+	}
 	if acquired.WithdrawBoilerThermal() == nil {
 		slot.retire()
 	}

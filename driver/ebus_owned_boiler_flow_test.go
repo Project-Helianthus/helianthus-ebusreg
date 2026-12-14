@@ -481,6 +481,98 @@ func TestOwnedBoilerFlowFenceWithdrawsThePublishedFact(t *testing.T) {
 	}
 }
 
+// A host Admit whose withdrawal of the earlier fact the hub rejects fails and leaves the earlier
+// admission and its fact in place; the retry after the hub recovers withdraws the fact and admits.
+func TestOwnedBoilerFlowAdmitFailsWhileTheHubKeepsTheEarlierFact(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("admit-hub-down")
+	built, wire := run.built, factory.wire(0)
+	handle := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(handle)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+	if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+	live := built.ownedFlow.hub.Load()
+	batches := len(host.hub.batches)
+
+	host.hub.beginErr = errors.New("hub unavailable")
+	if err := built.factory.Admit(built.key, 0x33, 0x36); err == nil {
+		t.Fatal("admit reported success while the hub kept the earlier fact")
+	}
+	if built.admissionState != "active" || len(host.hub.state.Facts) != 1 || len(host.hub.batches) != batches {
+		t.Fatalf("a failed admit changed the admission %q or the hub: %+v", built.admissionState, host.hub.state.Facts)
+	}
+	if built.ownedFlow.hub.Load() != live || live.retired.Load() {
+		t.Fatal("a failed admit retired the callbacks needed to retry")
+	}
+
+	host.hub.beginErr = nil
+	if err := built.factory.Admit(built.key, 0x33, 0x36); err != nil {
+		t.Fatalf("retried admit = %v", err)
+	}
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("retried admit did not withdraw the earlier fact: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err == nil {
+		t.Fatal("bound the superseded source after the admit")
+	}
+}
+
+// A fence whose cleanup runs only after a newer admission was bound must leave that binding's fact.
+func TestOwnedBoilerFlowLateFenceCleanupLeavesTheNewerAdmission(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("late-fence")
+	built, wire, clock := run.built, factory.wire(0), factory.clock
+	first := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(first)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+	if err := host.bind(flow, 0x31, 0, first, lentFlowQualification(first, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+
+	// The fence has released the instance lock; its cleanup has not run yet.
+	cleanup := built.fenceWithdrawal()
+	if cleanup == nil {
+		t.Fatal("fence of an owning instance returned no cleanup")
+	}
+	if err := built.factory.Admit(built.key, 0x33, 0x36); err != nil {
+		t.Fatal(err)
+	}
+	second := ownedFlowHandle("epoch:second", "2")
+	host.hub.current = second
+	if err := host.bind(flow, 0x33, 0x36, second, lentFlowQualification(second, "binding:second", 0x33)); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+	live := built.ownedFlow.hub.Load()
+	batches := len(host.hub.batches)
+
+	cleanup()
+	if len(host.hub.batches) != batches || built.ownedFlow.hub.Load() != live || live.retired.Load() {
+		t.Fatalf("the late fence cleanup reached the newer binding: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+}
+
 func equalCandidates(got []semreg.CandidateID, want ...semreg.CandidateID) bool {
 	if len(got) != len(want) {
 		return false

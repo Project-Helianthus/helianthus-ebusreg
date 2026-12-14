@@ -143,14 +143,24 @@ func (a *Acquisition) ReleaseStoppedAdmission() {
 
 // Admit binds the addresses at a task boundary before resuming polling.
 func (a *Acquisition) Admit(source, companion byte) {
+	_ = a.AdmitChecked(source, companion)
+}
+
+// AdmitChecked is Admit that refuses to bind the new admission while the hub still holds the
+// boiler flow fact of the earlier one: a withdrawal the hub rejected leaves the earlier admission,
+// its fact and its callbacks untouched, so the caller can retry.
+func (a *Acquisition) AdmitChecked(source, companion byte) error {
 	if a == nil || a.poller == nil {
-		return
+		return nil
 	}
 	poller := a.poller
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
-	_ = a.WithdrawBoilerThermal()
+	if err := a.WithdrawBoilerThermal(); err != nil {
+		return err
+	}
 	a.bindAdmission(source, companion)
+	return nil
 }
 
 // AdmitBoilerThermal binds the host's admitted generation and resumes acquisition.

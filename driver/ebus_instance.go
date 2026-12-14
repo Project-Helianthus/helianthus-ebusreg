@@ -255,25 +255,33 @@ func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acq
 
 // FenceWithdrawal suspends the running owner without a supervisor callback.
 func (i *instance) FenceWithdrawal() {
+	if withdraw := i.fenceWithdrawal(); withdraw != nil {
+		// Host callbacks run outside the instance lock.
+		withdraw()
+	}
+}
+
+// fenceWithdrawal fences the owner under the instance lock and returns the withdrawal of the owned
+// boiler flow fact that the fence ends, or nil. The withdrawal reaches only the binding that was
+// installed when the fence happened: a bind completed afterwards belongs to a newer admission.
+func (i *instance) fenceWithdrawal() func() {
 	if i == nil {
-		return
+		return nil
 	}
 	i.mu.Lock()
-	var withdraw *owner.Acquisition
-	if i.cancel != nil {
-		i.fenceTransport()
-		i.acquired.Suspend()
-		i.acquired.History().ResetForRestart()
-		i.admissionState = ""
-		if !i.substrate.Lent {
-			withdraw = i.acquired
-		}
+	defer i.mu.Unlock()
+	if i.cancel == nil {
+		return nil
 	}
-	i.mu.Unlock()
-	if withdraw != nil {
-		// Host callbacks run outside the instance lock.
-		i.withdrawFenced(withdraw)
+	i.fenceTransport()
+	i.acquired.Suspend()
+	i.acquired.History().ResetForRestart()
+	i.admissionState = ""
+	if i.substrate.Lent {
+		return nil
 	}
+	acquired, binds := i.acquired, i.ownedFlow.binds.Load()
+	return func() { i.withdrawFenced(acquired, binds) }
 }
 
 func (i *instance) running() bool {

@@ -56,6 +56,9 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	if err != nil {
 		return fmt.Errorf("instance %q admission: %w", built.key, err)
 	}
+	if built.afterAdmitBind != nil {
+		built.afterAdmitBind()
+	}
 	built.mu.Lock()
 	defer built.mu.Unlock()
 	if built.cancel == nil {

@@ -148,17 +148,25 @@ func (o *vaillantSemanticPublication) publishBoilerStatusView(snapshot *vaillant
 	}
 
 	current := output.BoilerStatusFromSnapshot((*output.NativeBoilerSnapshot)(snapshot))
-	// The store hands back the status as it published it, so the notification never presents a flow
-	// value whose admission ended before the store.
+	// The store hands back the status as it published it and the lifetime of that exact store. The
+	// notification is evaluated again here, the last point before it is emitted and after the store's
+	// logger returned, so an admission that ended in between never reaches a consumer as a flow value.
+	// The lifetime is the store's own, never a later generation's, and what the store already delivered
+	// is not changed. Whether to notify compares the effective value, so a stale equal flow cannot
+	// suppress its removal.
 	var published *output.BoilerStatus
+	var life func() bool
 	switch source {
 	case semanticSnapshotSourceCache:
-		published = o.state.storeBoilerStatus(current, semanticDataSourceCache, "boiler_cache_update")
+		published, life = o.state.storeBoilerStatus(current, semanticDataSourceCache, "boiler_cache_update")
 	default:
-		published = o.state.storeBoilerStatus(current, semanticDataSourceLive, "boiler_live_update")
+		published, life = o.state.storeBoilerStatus(current, semanticDataSourceLive, "boiler_live_update")
 	}
-	if o.events != nil && !output.BoilerStatusEquals(previous, published) {
-		o.events.PublishBoilerStatusUpdate(published)
+	if o.events != nil {
+		effective := boilerStatusAsPublished(published, life)
+		if !output.BoilerStatusEquals(previous, effective) {
+			o.events.PublishBoilerStatusUpdate(effective)
+		}
 	}
 	return true
 }

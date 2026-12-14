@@ -3,6 +3,10 @@ package driver
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,5 +262,114 @@ func TestOwnedBoilerFlowStartEndedSignal(t *testing.T) {
 	close(stopping)
 	if !ended() {
 		t.Fatal("a closed stopping channel did not end the start")
+	}
+}
+
+// resolveWaitsForTheAdmissionLock reports whether a goroutine inside resolveStartupAdmission is parked on a
+// mutex. It lets a test see that the late probe is serialized behind an admission without any sleep.
+func resolveWaitsForTheAdmissionLock() bool {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	for _, stack := range strings.Split(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(stack, "\n")
+		if strings.Contains(stack, "(*instance).resolveStartupAdmission") && (strings.Contains(header, "Mutex.Lock") || strings.Contains(header, "semacquire")) {
+			return true
+		}
+	}
+	return false
+}
+
+// A probe result that arrives while an explicit admission is completing waits for that admission, then
+// sees the instance active and does nothing: the explicit generation stays current and active, and no
+// probe transition, notification or failure is reported for it.
+func TestStartupAdmissionLateProbeWaitsForAnExplicitAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		passed bool
+	}{{"late successful probe", true}, {"late failed probe", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode := new(atomic.Int32)
+			mode.Store(2)
+			built := constructOwnedDelayedFlow(t, new(atomic.Int64), ownedFlowReply(mode))
+			transitions, notices := observeAdmissionFlow(t, built)
+			failures := make(chan string, 2)
+			if err := built.factory.AttachStartupUnitFailure(built.key, func(name string, _ error) { failures <- name }); err != nil {
+				t.Fatal(err)
+			}
+			rebuilding, resume := make(chan struct{}), make(chan struct{})
+			released := false
+			defer func() {
+				if !released {
+					close(resume)
+				}
+			}()
+			if err := built.factory.AttachStartupScanRebuild(built.key, func() error {
+				close(rebuilding)
+				<-resume
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			startSteppedPassFixture(t, built, newIndexedSession(built.key))
+			receiveAdmissionEvent(t, transitions, admissionTransition{"pending", 0x7f, 0x84, "active_probe_pending"})
+			waitStartupSignal(t, rebuilding, "probe result held at rebuild")
+			decision := StartupSourceSelection{Source: 0x7f, ScanSource: 0x7f, Companion: 0x84, Method: StartupSourceWarmup}
+
+			// The explicit admission bound its generation and has not yet marked it active.
+			parked, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			defer releaseOnce.Do(func() { close(release) })
+			built.afterAdmitBind = func() {
+				close(parked)
+				<-release
+			}
+			admitted := make(chan error, 1)
+			go func() { admitted <- built.factory.Admit(built.key, 0x31, 0x36) }()
+			waitStartupSignal(t, parked, "explicit admission before it marks the generation active")
+
+			resolved := make(chan struct{})
+			go func() {
+				built.resolveStartupAdmission(decision, tc.passed)
+				close(resolved)
+			}()
+			for !resolveWaitsForTheAdmissionLock() {
+				select {
+				case <-resolved:
+					t.Fatal("the late probe resolved the instance while an explicit admission was completing")
+				default:
+					runtime.Gosched()
+				}
+			}
+			releaseOnce.Do(func() { close(release) })
+			if err := <-admitted; err != nil {
+				t.Fatalf("explicit admission: %v", err)
+			}
+			generation, cancel := built.acquired.AdmissionContext(context.Background())
+			if generation == nil || generation.Err() != nil {
+				t.Fatal("the explicit admission did not stay current")
+			}
+			defer cancel()
+			waitStartupSignal(t, resolved, "late probe result")
+
+			built.mu.Lock()
+			state := built.admissionState
+			built.mu.Unlock()
+			if state != "active" {
+				t.Fatalf("admission state = %q, want the explicit admission to stay active", state)
+			}
+			if err := generation.Err(); err != nil {
+				t.Fatalf("the late probe ended the explicit generation: %v", err)
+			}
+			if current, cancelCurrent := built.acquired.AdmissionContext(context.Background()); current == nil || current.Err() != nil {
+				t.Fatal("the explicit generation is no longer current")
+			} else {
+				cancelCurrent()
+			}
+			if len(transitions) != 0 || len(notices) != 0 || len(failures) != 0 {
+				t.Fatalf("the late probe reported %d transitions, %d notifications, %d failures", len(transitions), len(notices), len(failures))
+			}
+			close(resume)
+			released = true
+		})
 	}
 }

@@ -266,12 +266,14 @@ func boilerStatusAsPublished(status *output.BoilerStatus, life func() bool) *out
 }
 
 // storeBoilerStatus stores a whole boiler status together with the lifetime staged for its flow value. It
-// hands the host sink the status as published and returns that same status, so the notification the
-// caller emits never presents a flow value whose admission already ended. A store without a staged
-// lifetime is an ordinary legacy update and keeps nothing of an earlier lifetime.
-func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerStatus, source semanticDataSource, reason string) *output.BoilerStatus {
+// hands the host sink the status as published and returns that status together with the lifetime this
+// exact store carries, so the caller can evaluate the notification at the last point before it emits
+// it (see boilerStatusAsPublished) and never presents a flow value whose admission ended in between. A
+// store without a staged lifetime is an ordinary legacy update, has no lifetime and keeps nothing of an
+// earlier one.
+func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerStatus, source semanticDataSource, reason string) (*output.BoilerStatus, func() bool) {
 	if provider == nil {
-		return nil
+		return nil, nil
 	}
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
@@ -288,7 +290,7 @@ func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerSt
 	if status == nil {
 		provider.boiler, provider.boilerFlowLife = nil, nil
 		provider.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	provider.boiler, provider.boilerFlowLife = detachedBoilerStatus(status), life
 	provider.boilerPublished = true
@@ -298,7 +300,7 @@ func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerSt
 	transition = provider.recordEpochUpdateLocked(source, semanticStreamBoiler, reason)
 	provider.mu.Unlock()
 	provider.logPhaseTransition(transition)
-	return published
+	return published, life
 }
 
 // overlayBoilerCatalogue merges the selector and operation catalogue into the status that is stored now.

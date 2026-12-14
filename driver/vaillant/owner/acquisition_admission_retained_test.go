@@ -374,6 +374,79 @@ func TestBoilerFlowStoreNeverPresentsAnEndedFlowToTheHost(t *testing.T) {
 	assertBoilerStatusFlow(t, "notification of the successor", f.events.last(), 51)
 }
 
+// The notification of a store is evaluated at the last point before it is emitted, after the store's
+// own logger returned. A flow whose admission ends while that logger is parked reaches no consumer
+// through the event, whatever generation exists by then, and every other changed field is kept; a flow
+// that is still live is delivered as it is. What the store already delivered to the sink is not recalled.
+func TestBoilerFlowNotificationFollowsTheAdmissionUntilItIsEmitted(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		end       bool
+		successor bool
+		wantFlow  bool
+	}{
+		{"flow still live", false, false, true},
+		{"admission ended while the logger was parked", true, false, false},
+		{"successor of the same temperature", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBoundFlowFixture(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once, unblock sync.Once
+			// Only the logger of the staged store parks; the later stores of the cleanup log freely.
+			f.state.phaseLogger = func(string, ...any) {
+				parkFirst := false
+				once.Do(func() { parkFirst = true; close(entered) })
+				if parkFirst {
+					<-release
+				}
+			}
+			defer unblock.Do(func() { close(release) })
+			generation := f.acquired.BoilerThermalAdmission()
+			f.stageFlow(800)
+			stored := make(chan struct{})
+			go func() {
+				defer close(stored)
+				f.storeStaged()
+			}()
+			receiveOrFail(t, entered, "the store's phase logger")
+			assertBoilerStatusFlow(t, "sink at the store", f.sink.last(), 50)
+			if got := f.events.count(); got != 0 {
+				t.Fatalf("a notification was emitted before the store returned: %d", got)
+			}
+			if tc.end {
+				if got := f.acquired.SuspendForFence(); got != generation {
+					t.Fatalf("the fence canceled %v", got)
+				}
+			}
+			if tc.successor {
+				if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+					t.Fatalf("cleanup = %v, %v", applied, err)
+				}
+				f.bind("binding:second", "epoch:second", "2", 0x33)
+				f.stageFlow(800)
+				if f.state.stagedFlowLife == nil {
+					t.Fatal("the successor staged no lifetime")
+				}
+			}
+			sinks, events := f.sink.count(), f.events.count()
+			unblock.Do(func() { close(release) })
+			receiveOrFail(t, stored, "the store to finish")
+			if f.sink.count() != sinks {
+				t.Fatalf("the emission reached the sink %d times", f.sink.count()-sinks)
+			}
+			if f.events.count() != events+1 {
+				t.Fatalf("the store emitted %d notifications", f.events.count()-events)
+			}
+			if tc.wantFlow {
+				assertBoilerStatusFlow(t, "notification", f.events.last(), 50)
+				return
+			}
+			assertBoilerStatusWithoutFlow(t, "notification", f.events.last())
+		})
+	}
+}
+
 func TestBoilerFlowStoreKeepsTheCallersStatusAndLegacyUpdates(t *testing.T) {
 	f := newBoundFlowFixture(t)
 	f.bind("binding:first", "epoch:third", "3", 0x31)

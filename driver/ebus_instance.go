@@ -62,6 +62,9 @@ type instance struct {
 	// admitMu orders host admissions and withdrawals, which call the hub, without holding mu across
 	// that call, so a fence never waits behind a slow host callback.
 	admitMu sync.Mutex
+	// afterAdmitBind runs in Factory.Admit once the owner bound the admission and before the instance
+	// marks it active, under admitMu alone; only tests set it.
+	afterAdmitBind func()
 	// stopWithdrawPending and stopRestErr are written by the stop drain and read once it is joined.
 	stopWithdrawPending error
 	stopRestErr         error

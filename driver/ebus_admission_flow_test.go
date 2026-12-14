@@ -356,12 +356,21 @@ func TestOwnedBoilerFlowFenceDuringBindWithdrawsTheInstalledFact(t *testing.T) {
 	}
 }
 
-// A fence cleanup that withdraws the fact and retires the binding while the stop drain is between its
-// own rejected withdrawal and its check for a live binding leaves nothing to retry: the transient hub
-// error must not become a permanent cleanup error that blocks the key.
-func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T) {
+// ownedFlowStoppedFixture is a started, bound and published owning instance whose hub the test controls.
+type ownedFlowStoppedFixture struct {
+	factory   *ownedFlowFactory
+	run       *ownedFlowRun
+	host      *ownedFlowHost
+	flow      OwnedBoilerFlow
+	handle    *lentFlowHandle
+	live      *ownedBoilerFlowHub
+	admission context.Context
+}
+
+func newOwnedFlowStoppedFixture(t *testing.T, key string) *ownedFlowStoppedFixture {
+	t.Helper()
 	factory := newOwnedFlowFactory(t)
-	run := factory.construct("stop-fence-overlap")
+	run := factory.construct(key)
 	if err := run.built.Start(context.Background(), newIndexedSession(run.built.key)); err != nil {
 		t.Fatal(err)
 	}
@@ -380,34 +389,236 @@ func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T)
 	}
 	assertLentFlowRead(t, built, wire)
 	assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
-	live := built.ownedFlow.hub.Load()
-	admission := built.acquired.BoilerThermalAdmission()
+	return &ownedFlowStoppedFixture{
+		factory: factory, run: run, host: host, flow: flow, handle: handle,
+		live: built.ownedFlow.hub.Load(), admission: built.acquired.BoilerThermalAdmission(),
+	}
+}
 
-	host.hub.beginErr = errors.New("hub rejected the withdrawal")
-	cleaned := false
-	built.ownedFlow.afterStopWithdraw = func() {
-		// The hub has recovered and the fence cleanup of the same admission completes first.
-		host.hub.beginErr = nil
-		built.withdrawFenced(built.acquired, admission)
-		cleaned = true
-	}
-	report := built.Stop(context.Background())
-	built.ownedFlow.afterStopWithdraw = nil
-	if !cleaned {
-		t.Fatal("the overlapping fence cleanup did not run")
-	}
+// assertSettled checks that the fact is gone, the binding retired, the key constructible without a
+// Withdraw and the predecessor's start unable to affect anything afterwards.
+func (x *ownedFlowStoppedFixture) assertSettled(t *testing.T) {
+	t.Helper()
+	built, host := x.run.built, x.host
 	assertLentFlowAbsent(t, built, host.hub)
-	if !live.retired.Load() || built.ownedFlow.hub.Load() != nil {
+	if !x.live.retired.Load() || built.ownedFlow.hub.Load() != nil {
 		t.Fatal("the withdrawn binding stayed live")
 	}
-	if !report.Confirmed || report.Err != nil {
-		t.Fatalf("Stop = %+v, want the transient withdrawal error settled by the fence cleanup", report)
-	}
-	successor := factory.successor(run)
-	factory.startRun(successor)
-	if err := flow.Withdraw(); err == nil {
+	batches := len(host.hub.batches)
+	successor := x.factory.successor(x.run)
+	x.factory.startRun(successor)
+	if err := x.flow.Withdraw(); err == nil {
 		t.Fatal("the predecessor's start withdrew through its successor")
 	}
+	if err := host.bind(x.flow, 0x31, 0, x.handle, lentFlowQualification(x.handle, "binding:first", 0x31)); err == nil {
+		t.Fatal("the predecessor's start bound through its successor")
+	}
+	if len(host.hub.batches) != batches || host.calls.Load() == 0 {
+		t.Fatalf("a stale operation reached the hub: %+v", host.hub.batches[batches:])
+	}
+}
+
+// A fence cleanup that withdraws the fact and retires the binding at any point of an overlapping Stop
+// whose own withdrawal the hub rejected leaves nothing to retry: the transient hub error must not become
+// a permanent cleanup error or a pending withdrawal that blocks the key. The Stop report, true when it
+// was given, stays as it was.
+func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T) {
+	const (
+		beforeTheStopAsksAgain = iota
+		betweenTheStopsReadsOfTheSlot
+		beforeTheStopRecords
+		afterTheStopRecorded
+	)
+	for _, mode := range []int{beforeTheStopAsksAgain, betweenTheStopsReadsOfTheSlot, beforeTheStopRecords, afterTheStopRecorded} {
+		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
+			x := newOwnedFlowStoppedFixture(t, "stop-fence-overlap")
+			built, host := x.run.built, x.host
+			hubDown := errors.New("hub rejected the withdrawal")
+			host.hub.beginErr = hubDown
+			cleaned := 0
+			clean := func() {
+				// The hub has recovered and the fence cleanup of the same admission completes.
+				host.hub.beginErr = nil
+				built.withdrawFenced(built.acquired, x.admission)
+				cleaned++
+			}
+			switch mode {
+			case beforeTheStopAsksAgain:
+				built.ownedFlow.afterStopWithdraw = clean
+			case betweenTheStopsReadsOfTheSlot:
+				built.ownedFlow.afterStopBound = clean
+			case beforeTheStopRecords:
+				built.ownedFlow.beforeStopRecord = clean
+			}
+			report := built.Stop(context.Background())
+			built.ownedFlow.afterStopWithdraw, built.ownedFlow.afterStopBound, built.ownedFlow.beforeStopRecord = nil, nil, nil
+			if mode == afterTheStopRecorded {
+				if report.Confirmed || !errors.Is(report.Err, hubDown) {
+					t.Fatalf("Stop = %+v, want the rejected withdrawal reported", report)
+				}
+				if _, err := x.factory.Construct(context.Background(), x.run.plan); !errors.Is(err, hubDown) {
+					t.Fatalf("same-key construction before the cleanup = %v, want the pending withdrawal", err)
+				}
+				if len(host.hub.state.Facts) != 1 || x.live.retired.Load() {
+					t.Fatal("the fact or its callbacks were lost before the cleanup")
+				}
+				clean()
+			}
+			if cleaned != 1 {
+				t.Fatalf("the overlapping fence cleanup ran %d times", cleaned)
+			}
+			switch {
+			case mode == beforeTheStopAsksAgain && (!report.Confirmed || report.Err != nil):
+				t.Fatalf("Stop = %+v, want the transient withdrawal error settled by the fence cleanup", report)
+			case mode == betweenTheStopsReadsOfTheSlot && (report.Confirmed || !errors.Is(report.Err, hubDown)):
+				t.Fatalf("Stop = %+v, want the report it gave", report)
+			case mode == beforeTheStopRecords && (report.Confirmed || !errors.Is(report.Err, hubDown)):
+				t.Fatalf("Stop = %+v, want the report it gave", report)
+			}
+			x.assertSettled(t)
+		})
+	}
+}
+
+// A fence cleanup the hub rejects settles nothing: the Stop's pending withdrawal stays, in either order,
+// until the start's Withdraw removes the fact.
+func TestOwnedBoilerFlowStopKeepsTheRetryWhenTheFenceCleanupIsRejected(t *testing.T) {
+	for _, beforeRecord := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cleanup before the stop records %v", beforeRecord), func(t *testing.T) {
+			x := newOwnedFlowStoppedFixture(t, "stop-fence-rejected")
+			built, host := x.run.built, x.host
+			hubDown := errors.New("hub rejected the withdrawal")
+			host.hub.beginErr = hubDown
+			if beforeRecord {
+				built.ownedFlow.beforeStopRecord = func() { built.withdrawFenced(built.acquired, x.admission) }
+			}
+			report := built.Stop(context.Background())
+			built.ownedFlow.beforeStopRecord = nil
+			if !beforeRecord {
+				built.withdrawFenced(built.acquired, x.admission)
+			}
+			if report.Confirmed || !errors.Is(report.Err, hubDown) {
+				t.Fatalf("Stop = %+v", report)
+			}
+			if x.live.retired.Load() || built.ownedFlow.hub.Load() != x.live || len(host.hub.state.Facts) != 1 {
+				t.Fatal("a rejected cleanup changed the binding")
+			}
+			if _, err := x.factory.Construct(context.Background(), x.run.plan); !errors.Is(err, hubDown) {
+				t.Fatalf("same-key construction with the fact still published = %v", err)
+			}
+			if err := x.flow.Withdraw(); !errors.Is(err, hubDown) {
+				t.Fatalf("retry while the hub is down = %v", err)
+			}
+			host.hub.beginErr = nil
+			if err := x.flow.Withdraw(); err != nil {
+				t.Fatalf("retry after the hub recovered = %v", err)
+			}
+			x.assertSettled(t)
+		})
+	}
+}
+
+// A fence cleanup of another admission, or one that applied to nothing, never settles a Stop's pending
+// withdrawal of the fact that is still published.
+func TestOwnedBoilerFlowStopIgnoresAFenceCleanupOfAnotherAdmission(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "stop-fence-other")
+	built, host := x.run.built, x.host
+	hubDown := errors.New("hub rejected the withdrawal")
+	host.hub.beginErr = hubDown
+	if report := built.Stop(context.Background()); report.Confirmed || !errors.Is(report.Err, hubDown) {
+		t.Fatalf("Stop = %+v", report)
+	}
+	host.hub.beginErr = nil
+	stale, cancel := context.WithCancel(context.Background())
+	cancel()
+	built.withdrawFenced(built.acquired, stale)
+	if x.live.retired.Load() || len(host.hub.state.Facts) != 1 {
+		t.Fatal("a cleanup of another admission withdrew the fact")
+	}
+	if _, err := x.factory.Construct(context.Background(), x.run.plan); !errors.Is(err, hubDown) {
+		t.Fatalf("same-key construction after a stale cleanup = %v, want the pending withdrawal", err)
+	}
+	if err := x.flow.Withdraw(); err != nil {
+		t.Fatal(err)
+	}
+	x.assertSettled(t)
+}
+
+// An explicit Withdraw that entered while the start was live and succeeds after a Stop recorded its own
+// rejected withdrawal removed the fact: the pending withdrawal is stale.
+func TestOwnedBoilerFlowStopSettlesAnExplicitWithdrawThatEnteredWhileLive(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "stop-withdraw-overlap")
+	built, host := x.run.built, x.host
+	hubDown := errors.New("hub rejected the withdrawal")
+	var report semdriver.CloseReport
+	built.ownedFlow.afterWithdrawLive = func() {
+		host.hub.beginErr = hubDown
+		report = built.Stop(context.Background())
+		host.hub.beginErr = nil
+	}
+	if err := x.flow.Withdraw(); err != nil {
+		t.Fatalf("Withdraw that entered while live = %v", err)
+	}
+	built.ownedFlow.afterWithdrawLive = nil
+	if report.Confirmed || !errors.Is(report.Err, hubDown) {
+		t.Fatalf("Stop = %+v, want the report it gave", report)
+	}
+	x.assertSettled(t)
+}
+
+// A fence during ordinary operation does not settle the start: a later admission whose fact a failing
+// stop cannot withdraw stays retryable, and a refused withdrawal keeps its binding.
+func TestOwnedBoilerFlowFenceBeforeStopDoesNotSettleALaterStop(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "fence-then-readmit")
+	built, host, wire, clock := x.run.built, x.host, x.factory.wire(0), x.factory.clock
+	cleanup := built.fenceWithdrawal()
+	if cleanup == nil {
+		t.Fatal("fence of an owning instance returned no cleanup")
+	}
+	cleanup()
+	assertLentFlowAbsent(t, built, host.hub)
+	if !x.live.retired.Load() {
+		t.Fatal("the fence cleanup left the binding live")
+	}
+
+	if err := built.factory.Admit(built.key, 0x33, 0x36); err != nil {
+		t.Fatal(err)
+	}
+	second := ownedFlowHandle("epoch:second", "2")
+	host.hub.current = second
+	if err := host.bind(x.flow, 0x33, 0x36, second, lentFlowQualification(second, "binding:second", 0x33)); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+	later := built.ownedFlow.hub.Load()
+
+	hubDown := errors.New("hub rejected the withdrawal")
+	host.hub.beginErr = hubDown
+	if err := x.flow.Withdraw(); !errors.Is(err, hubDown) {
+		t.Fatalf("withdrawal while the hub is down = %v", err)
+	}
+	if built.ownedFlow.hub.Load() != later || later.retired.Load() {
+		t.Fatal("a refused withdrawal ended the binding")
+	}
+	if report := built.Stop(context.Background()); report.Confirmed || !errors.Is(report.Err, hubDown) {
+		t.Fatalf("Stop = %+v, want the rejected withdrawal reported", report)
+	}
+	if _, err := x.factory.Construct(context.Background(), x.run.plan); !errors.Is(err, hubDown) {
+		t.Fatalf("same-key construction with the later fact published = %v, want the pending withdrawal", err)
+	}
+	host.hub.beginErr = nil
+	if err := x.flow.Withdraw(); err != nil {
+		t.Fatalf("retry after the hub recovered = %v", err)
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if !later.retired.Load() {
+		t.Fatal("the accepted retry left the binding live")
+	}
+	x.factory.startRun(x.factory.successor(x.run))
 }
 
 // A lent instance keeps its admission contract: a hub that rejects the withdrawal of the earlier fact

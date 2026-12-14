@@ -228,14 +228,21 @@ func (i *instance) drainOwnedWork() error {
 	if i.ownedFlow.afterStopWithdraw != nil {
 		i.ownedFlow.afterStopWithdraw()
 	}
-	if withdrawErr != nil && !substrate.Lent && !i.ownedFlow.bound() {
+	// One read of the slot decides both the re-ask and the retry: a second read could see a fence cleanup
+	// that retired the binding in between and report a transient rejection as the final one.
+	bound := i.ownedFlow.bound()
+	if i.ownedFlow.afterStopBound != nil {
+		i.ownedFlow.afterStopBound()
+	}
+	if withdrawErr != nil && !substrate.Lent && !bound {
 		// Only an owning instance has a slot that a fence cleanup can settle; a lent instance keeps its
-		// single withdrawal attempt and its error. An overlapping fence cleanup withdrew the fact through the hub and retired the binding after
-		// this withdrawal failed: the rejection was transient and nothing is left to retry. Asking the
-		// owner again reports the fact's real state, which is nil once it is gone.
+		// single withdrawal attempt and its error. An overlapping fence cleanup withdrew the fact through
+		// the hub and retired the binding after this withdrawal failed: the rejection was transient and
+		// nothing is left to retry. Asking the owner again reports the fact's real state, which is nil
+		// once it is gone.
 		withdrawErr = acquired.WithdrawBoilerThermal()
 	}
-	retry := withdrawErr != nil && i.ownedFlow.bound()
+	retry := withdrawErr != nil && bound
 	if !retry {
 		i.ownedFlow.retire()
 	}

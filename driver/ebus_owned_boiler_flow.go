@@ -37,8 +37,8 @@ import (
 // the hub accepts the withdrawal. A Stop whose withdrawal the hub rejects does the same: the callbacks
 // stay, the start's Withdraw (the only call a stopped start honours) retries the withdrawal, and the key
 // cannot be constructed again before the hub accepted it, through that Withdraw or through the cleanup
-// of a Bind that overlapped the Stop and removed the fact itself. A fence cleanup never reaches a binding
-// installed after the fence.
+// of a Bind, a fence cleanup or an explicit Withdraw that overlapped the Stop and removed the fact
+// itself. A fence cleanup never reaches a binding installed after the fence.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
 // back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
@@ -105,6 +105,11 @@ type ownedBoilerFlowSlot struct {
 	// afterStopWithdraw runs in the stop drain between its withdrawal and the check for a live binding;
 	// only tests set it.
 	afterStopWithdraw func()
+	// afterStopBound runs in the stop drain right after it read whether a binding exists; only tests set it.
+	afterStopBound func()
+	// afterWithdrawLive runs inside the start's Withdraw once it passed its liveness check, before it
+	// asks the owner; only tests set it.
+	afterWithdrawLive func()
 	// beforeStopRecord runs when the stop has finished its work and is about to record its pending
 	// withdrawal; only tests set it.
 	beforeStopRecord func()
@@ -219,10 +224,16 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 	if err := s.live(); err != nil {
 		return s.withdrawAfterStop(err)
 	}
+	if slot.afterWithdrawLive != nil {
+		slot.afterWithdrawLive()
+	}
 	err := s.acquired.WithdrawBoilerThermal()
 	if err == nil {
 		// A failed withdrawal keeps the callbacks, which a second Withdraw needs to remove the fact.
 		slot.retire()
+		// The call entered while the start was live; a Stop that began meanwhile and whose own
+		// withdrawal the hub rejected finds the fact gone.
+		s.instance.settleStoppingWithdrawal(s.run)
 	}
 	return err
 }
@@ -258,6 +269,27 @@ func (i *instance) withdrawFenced(acquired *owner.Acquisition, admission context
 	defer slot.bindMu.Unlock()
 	if applied, err := acquired.WithdrawBoundBoilerThermal(admission); applied && err == nil {
 		slot.retire()
+		i.settleStoppingWithdrawal(nil)
+	}
+}
+
+// settleStoppingWithdrawal records that the hub accepted the withdrawal of the fact of the instance's
+// run (run nil: its current one), after the binding was retired. It only concerns a run that is
+// stopping: a Stop that rejected its own withdrawal before this one finds the fact gone, so the pending
+// rejection it recorded is dropped and one it records later is not kept. A run that is not stopping is
+// left alone, so a later admission and a failing stop of the same run stay retryable.
+func (i *instance) settleStoppingWithdrawal(run *instanceRun) {
+	f := i.factory
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.instances[i.key] != i || i.run == nil || (run != nil && i.run != run) {
+		return
+	}
+	select {
+	case <-i.run.stopping:
+		i.run.flowSettled = true
+		i.run.withdrawPending = nil
+	default:
 	}
 }
 

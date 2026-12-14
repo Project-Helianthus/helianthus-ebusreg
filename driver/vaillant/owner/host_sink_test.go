@@ -420,7 +420,7 @@ func TestHostSinkPreservesWithdrawalOrderAndCacheSource(t *testing.T) {
 	p.dhw, p.dhwLastUpdateAt = &vaillantDhwSnapshot{}, now
 	p.publishDHW(semanticSnapshotSourceLive)
 	flow := 35.5
-	publication.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &flow}, semanticSnapshotSourceLive)
+	publication.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &flow}, semanticSnapshotSourceLive, nil)
 	first, second := vaillantZoneView{instance: 0, snapshot: &vaillantZoneSnapshot{}}, vaillantZoneView{instance: 1, snapshot: &vaillantZoneSnapshot{}}
 	publication.publishZoneViews([]vaillantZoneView{first, second}, semanticSnapshotSourceLive)
 	before, _ := sink.snapshot()
@@ -432,7 +432,7 @@ func TestHostSinkPreservesWithdrawalOrderAndCacheSource(t *testing.T) {
 	if boilerWithoutFlow == nil || boilerWithoutFlow.State.FlowTemperatureC != nil {
 		t.Fatal("flow was not withdrawn from the retained boiler")
 	}
-	publication.publishBoilerStatusView(nil, semanticSnapshotSourceLive)
+	publication.publishBoilerStatusView(nil, semanticSnapshotSourceLive, nil)
 	publication.publishZoneViews([]vaillantZoneView{second}, semanticSnapshotSourceLive)
 
 	after, observed := sink.snapshot()

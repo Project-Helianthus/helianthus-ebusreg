@@ -285,22 +285,24 @@ func (f *boundFlowFixture) bind(binding string, epoch semreg.SourceEpochID, gene
 }
 
 // stageFlow is the first half of a publication: the read is retained and the flow merged into the
-// snapshot, which stages the lifetime of the value the next store will hold.
-func (f *boundFlowFixture) stageFlow(sixteenths uint16) {
+// snapshot. It returns the lifetime of the merged value, which the second half carries into its store.
+func (f *boundFlowFixture) stageFlow(sixteenths uint16) func() bool {
 	f.t.Helper()
 	f.tick++
 	request := protocol.Frame{FrameType: protocol.FrameTypeInitiatorTarget, Source: f.source, Target: 0x08, Primary: 0xb5, Secondary: 9, Data: []byte{0x0d, 0x18, 0}}
 	f.poller.retainBoilerThermalRead(request, &protocol.Frame{Data: []byte{0x0d, 0x18, 0, byte(sixteenths), byte(sixteenths >> 8)}}, nil)
-	f.poller.mergePublishedBoilerFlow()
+	_, ended := f.poller.mergePublishedBoilerFlow()
+	return ended
 }
 
-// storeStaged is the second half: the store and notification of the snapshot the first half built.
-func (f *boundFlowFixture) storeStaged() {
+// storeStaged is the second half: the store and notification of the snapshot the first half built,
+// with the lifetime that same half produced.
+func (f *boundFlowFixture) storeStaged(ended func() bool) {
 	f.t.Helper()
 	f.poller.mu.Lock()
 	snapshot := cloneBoilerSnapshot(f.poller.boiler)
 	f.poller.mu.Unlock()
-	if !f.poller.publication.publishBoilerStatusView(snapshot, semanticSnapshotSourceLive) {
+	if !f.poller.publication.publishBoilerStatusView(snapshot, semanticSnapshotSourceLive, ended) {
 		f.t.Fatal("the boiler status was not published")
 	}
 }
@@ -332,15 +334,15 @@ func TestBoilerFlowStoreNeverPresentsAnEndedFlowToTheHost(t *testing.T) {
 	assertBoilerStatusFlow(t, "notification while live", f.events.last(), 50)
 	generation := f.acquired.BoilerThermalAdmission()
 
-	f.stageFlow(800)
-	if f.state.stagedFlowLife == nil {
-		t.Fatal("the read staged no lifetime")
+	staged := f.stageFlow(800)
+	if staged == nil {
+		t.Fatal("the read produced no lifetime")
 	}
 	if got := f.acquired.SuspendForFence(); got != generation {
 		t.Fatalf("the fence canceled %v", got)
 	}
 	sinks, events := f.sink.count(), f.events.count()
-	f.storeStaged()
+	f.storeStaged(staged)
 	if f.sink.count() != sinks+1 {
 		t.Fatalf("the store reached the sink %d times", f.sink.count()-sinks)
 	}
@@ -403,11 +405,11 @@ func TestBoilerFlowNotificationFollowsTheAdmissionUntilItIsEmitted(t *testing.T)
 			}
 			defer unblock.Do(func() { close(release) })
 			generation := f.acquired.BoilerThermalAdmission()
-			f.stageFlow(800)
+			staged := f.stageFlow(800)
 			stored := make(chan struct{})
 			go func() {
 				defer close(stored)
-				f.storeStaged()
+				f.storeStaged(staged)
 			}()
 			receiveOrFail(t, entered, "the store's phase logger")
 			assertBoilerStatusFlow(t, "sink at the store", f.sink.last(), 50)
@@ -424,9 +426,8 @@ func TestBoilerFlowNotificationFollowsTheAdmissionUntilItIsEmitted(t *testing.T)
 					t.Fatalf("cleanup = %v, %v", applied, err)
 				}
 				f.bind("binding:second", "epoch:second", "2", 0x33)
-				f.stageFlow(800)
-				if f.state.stagedFlowLife == nil {
-					t.Fatal("the successor staged no lifetime")
+				if f.stageFlow(800) == nil {
+					t.Fatal("the successor produced no lifetime")
 				}
 			}
 			sinks, events := f.sink.count(), f.events.count()
@@ -452,8 +453,7 @@ func TestBoilerFlowStoreKeepsTheCallersStatusAndLegacyUpdates(t *testing.T) {
 	f.bind("binding:first", "epoch:third", "3", 0x31)
 	status := &output.BoilerStatus{State: output.BoilerState{FlowTemperatureC: new(float64)}}
 	*status.State.FlowTemperatureC = 50
-	f.state.stageBoilerFlowLife(func() bool { return true })
-	f.state.SetBoilerStatus(status)
+	f.state.storeBoilerStatus(status, semanticDataSourceLive, "boiler_live_update", func() bool { return true })
 	if status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != 50 {
 		t.Fatalf("the store changed the caller's status: %+v", status.State)
 	}
@@ -477,8 +477,7 @@ func TestBoilerFlowStoreKeepsTheCallersStatusAndLegacyUpdates(t *testing.T) {
 
 // The catalogue overlay merges only its selectors and operations into the status that is stored when it
 // runs. It cannot put back a flow that its admission ended, whether the cleanup ran or not and whether
-// a successor with the same or another temperature exists, it keeps the lifetime of a live flow, and it
-// leaves the lifetime staged for the next store alone.
+// a successor with the same or another temperature exists, and it keeps the lifetime of a live flow.
 func TestBoilerCatalogueOverlayMergesOnlyItsOwnMetadata(t *testing.T) {
 	selectors := []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}
 	operations := []output.RawOperation{{Namespace: "ebusreg", Name: "special", Group: 2, Register: 7}}
@@ -559,13 +558,13 @@ func TestBoilerCatalogueOverlayMergesOnlyItsOwnMetadata(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a staged lifetime is left for the next store", func(t *testing.T) {
+	t.Run("the lifetime carried by a store is left alone", func(t *testing.T) {
 		f := newBoundFlowFixture(t)
 		f.stageFlow(800)
 		f.state.SetBoilerStatus(&output.BoilerStatus{})
-		f.stageFlow(800)
+		staged := f.stageFlow(800)
 		overlayBoilerCatalogue(f.poller, selectors, operations)
-		f.storeStaged()
+		f.storeStaged(staged)
 		f.assertFlow("binding:first", "32315", 50)
 		if f.acquired.SuspendForFence() == nil {
 			t.Fatal("no admission was fenced")
@@ -634,5 +633,131 @@ func receiveOrFail(t *testing.T, ch <-chan struct{}, what string) {
 	case <-ch:
 	case <-time.After(30 * time.Second):
 		t.Fatalf("%s did not happen", what)
+	}
+}
+
+// parkedBoilerPublication wraps a fixture's publication. One armed publishBoilerStatusView call parks
+// before it stores, which is the instant a configuration readback holds its detached snapshot, and the
+// attempts to take the boiler publication lock are counted.
+type parkedBoilerPublication struct {
+	vaillantSemanticPublisher
+	inner            *hookedPublication
+	armed            atomic.Bool
+	entered, release chan struct{}
+	lockAttempts     atomic.Int32
+}
+
+func (p *parkedBoilerPublication) retainedState() *retainedSemanticState {
+	return p.inner.retainedState()
+}
+
+func (p *parkedBoilerPublication) boilerPublishLock() sync.Locker {
+	return countingLocker{Locker: p.inner.boilerPublishLock(), attempts: &p.lockAttempts}
+}
+
+func (p *parkedBoilerPublication) publishBoilerStatusView(snapshot *vaillantBoilerSnapshot, source semanticSnapshotSource, flowEnded func() bool) bool {
+	if p.armed.CompareAndSwap(true, false) {
+		close(p.entered)
+		<-p.release
+	}
+	return p.inner.publishBoilerStatusView(snapshot, source, flowEnded)
+}
+
+type countingLocker struct {
+	sync.Locker
+	attempts *atomic.Int32
+}
+
+func (l countingLocker) Lock() {
+	l.attempts.Add(1)
+	l.Locker.Lock()
+}
+
+// A configuration readback that holds its detached snapshot of a qualified flow, with the end of that
+// flow's admission produced together with it, stores that flow with that lifetime whatever a competing
+// poll does meanwhile. The admission is fenced while the readback is held and a poll that finds nothing
+// new, or has no address at all, then attempts the withheld path: it is ordered behind the readback's
+// publication lock, the readback's store and notification never present the ended flow, nothing
+// deadlocks, the competing poll's own withheld result removes the stored value, and a fresh successor
+// publishes its own flow.
+func TestBoilerFlowReadbackKeepsItsLifetimeAgainstACompetingWithheldPoll(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		controller byte
+	}{{"poll without any address", 0}, {"poll that read nothing new", 0x15}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newBoundFlowFixture(t)
+			park := &parkedBoilerPublication{inner: f.poller.publication.(*hookedPublication), entered: make(chan struct{}), release: make(chan struct{})}
+			park.vaillantSemanticPublisher = park.inner
+			f.poller.publication = park
+			var unblock sync.Once
+			defer unblock.Do(func() { close(park.release) })
+			generation := f.acquired.BoilerThermalAdmission()
+
+			park.armed.Store(true)
+			readback := make(chan struct{})
+			go func() {
+				defer close(readback)
+				f.readback(800)
+			}()
+			receiveOrFail(t, park.entered, "the readback reaching its store")
+			if got := f.acquired.SuspendForFence(); got != generation {
+				t.Fatalf("the fence canceled %v", got)
+			}
+			sinks, events := f.sink.count(), f.events.count()
+			f.poller.mu.Lock()
+			f.poller.controller, f.poller.boilerAddress = c.controller, 0
+			f.poller.mu.Unlock()
+			poll := make(chan struct{})
+			go func() {
+				defer close(poll)
+				f.poller.refreshBoilerStatusTier(context.Background(), boilerStatusTierFast)
+			}()
+			// The poll is ordered behind the held readback: it reaches the publication lock.
+			for deadline := time.Now().Add(3 * time.Second); park.lockAttempts.Load() < 2 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			}
+			if park.lockAttempts.Load() < 2 {
+				t.Fatal("the competing poll merged its withheld result outside the publication lock")
+			}
+			unblock.Do(func() { close(park.release) })
+			receiveOrFail(t, readback, "the held readback finishing")
+			receiveOrFail(t, poll, "the competing poll finishing")
+
+			f.sink.mu.Lock()
+			for i, status := range f.sink.statuses[sinks:] {
+				if status != nil && status.State.FlowTemperatureC != nil {
+					t.Errorf("sink delivery %d after the fence presented the ended flow %g", i, *status.State.FlowTemperatureC)
+				}
+			}
+			f.sink.mu.Unlock()
+			f.events.mu.Lock()
+			for i, status := range f.events.updates[events:] {
+				if status != nil && status.State.FlowTemperatureC != nil {
+					t.Errorf("notification %d after the fence presented the ended flow %g", i, *status.State.FlowTemperatureC)
+				}
+			}
+			f.events.mu.Unlock()
+			if f.sink.count() == sinks {
+				t.Fatal("the held readback never stored")
+			}
+			assertBoilerStatusWithoutFlow(t, "retained read", f.state.BoilerStatus())
+			if retainedFlowPath(t, f.state) {
+				t.Fatal("the inventory presents the flow of an ended admission")
+			}
+
+			// The cleanup still ends the binding, and a fresh successor publishes its own flow.
+			if _, err := f.acquired.WithdrawBoundBoilerThermal(generation); err != nil {
+				t.Fatalf("cleanup: %v", err)
+			}
+			f.assertFlow("", "", 0)
+			f.poller.mu.Lock()
+			f.poller.controller, f.poller.boilerAddress = 0, 0x08
+			f.poller.mu.Unlock()
+			f.bind("binding:second", "epoch:second", "2", 0x33)
+			f.readback(816)
+			f.assertFlow("binding:second", "32415", 51)
+			assertBoilerStatusFlow(t, "sink of the successor", f.sink.last(), 51)
+			assertBoilerStatusFlow(t, "notification of the successor", f.events.last(), 51)
+		})
 	}
 }

@@ -69,9 +69,8 @@ type retainedSemanticState struct {
 	boiler                *output.BoilerStatus
 	// boilerFlowLife ties the stored boiler flow value to the admission lifetime that published it: once it
 	// reports an end, reads no longer present the flow. It is nil for a flow without such a lifetime.
-	// stagedFlowLife carries the lifetime of the next stored status; the store consumes it.
+	// Every store carries its own lifetime together with its status; nothing is staged between calls.
 	boilerFlowLife              func() bool
-	stagedFlowLife              func() bool
 	system                      *output.SystemStatus
 	schedules                   *output.ScheduleStatus
 	adapter                     *output.AdapterHardwareInfo

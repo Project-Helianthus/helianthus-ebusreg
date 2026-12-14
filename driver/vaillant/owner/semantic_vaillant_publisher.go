@@ -26,7 +26,9 @@ type vaillantSemanticPublisher interface {
 	publishZoneViews(views []vaillantZoneView, source semanticSnapshotSource) bool
 	publishDhwView(view vaillantDhwView, source semanticSnapshotSource) bool
 	publishCircuitsView(view vaillantCircuitsView, source semanticSnapshotSource) bool
-	publishBoilerStatusView(snapshot *vaillantBoilerSnapshot, source semanticSnapshotSource) bool
+	// publishBoilerStatusView stores and announces the detached snapshot. flowEnded is the end predicate
+	// of the admission lifetime of the snapshot's flow value, produced together with it, or nil.
+	publishBoilerStatusView(snapshot *vaillantBoilerSnapshot, source semanticSnapshotSource, flowEnded func() bool) bool
 	withdrawBoilerFlowTemperature()
 	publishRadioDeviceViews(views []*vaillantRadioDeviceSnapshot, source semanticSnapshotSource) bool
 	publishSystemView(view vaillantSystemView, source semanticSnapshotSource) bool
@@ -165,7 +167,22 @@ func (p *vaillantSemanticPoller) publishCircuits(source semanticSnapshotSource) 
 // persists the semantic cache after a publication. It holds the owner's
 // boiler publication lock across the merge, the copy and the publication.
 func (p *vaillantSemanticPoller) publishBoilerStatus(source semanticSnapshotSource) {
-	if !p.publishing() {
+	p.mergeAndPublishBoilerStatus(source, false)
+}
+
+// publishBoilerStatusOnFlowChange is publishBoilerStatus for a refresh that read nothing new: it
+// publishes only when the merged qualified flow changed the native field. Its merge runs under the same
+// boiler publication lock as every other producer's, so it is ordered against configuration readbacks.
+func (p *vaillantSemanticPoller) publishBoilerStatusOnFlowChange(source semanticSnapshotSource) {
+	p.mergeAndPublishBoilerStatus(source, true)
+}
+
+// mergeAndPublishBoilerStatus is the one locked merge-and-publish path of the boiler status. The flow
+// and the end predicate of its admission lifetime come out of the merge as one result and travel as
+// plain values through the detached snapshot, the store and the notification; no state outside this call
+// carries them, so a competing poll cannot change what this publication stores.
+func (p *vaillantSemanticPoller) mergeAndPublishBoilerStatus(source semanticSnapshotSource, onlyOnFlowChange bool) {
+	if !onlyOnFlowChange && !p.publishing() {
 		return
 	}
 
@@ -175,12 +192,15 @@ func (p *vaillantSemanticPoller) publishBoilerStatus(source semanticSnapshotSour
 		boilerPublish.Lock()
 		defer boilerPublish.Unlock()
 
-		p.mergePublishedBoilerFlow()
+		changed, flowEnded := p.mergePublishedBoilerFlow()
+		if onlyOnFlowChange && !changed || !p.publishing() {
+			return
+		}
 		p.mu.Lock()
 		snapshot := cloneBoilerSnapshot(p.boiler)
 		p.mu.Unlock()
 
-		if p.publication.publishBoilerStatusView(snapshot, source) {
+		if p.publication.publishBoilerStatusView(snapshot, source, flowEnded) {
 			p.persistSemanticCache(source)
 			published = true
 		}

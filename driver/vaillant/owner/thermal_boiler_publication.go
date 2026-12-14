@@ -57,10 +57,7 @@ type boilerThermalPublisher struct {
 	onControl     func() error
 	onFenced      func(semreg.Snapshot) error
 	onWithheld    func()
-	// stageFlow tells the retained projection which admission lifetime the Celsius value that
-	// scalar returns belongs to, so the projection can stop presenting it the moment that admission ends.
-	stageFlow func(ended func() bool)
-	suspended func() bool
+	suspended     func() bool
 	// ended reports that the source admission this publisher was installed on ended. It gates upserts
 	// only, at every point before the host commits, and is nil for a publisher without a bound admission.
 	ended          func() bool
@@ -88,11 +85,6 @@ func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handl
 			p.clearBoilerThermalScalar()
 		}
 		return nil
-	}
-	pub.stageFlow = func(ended func() bool) {
-		if holder, ok := p.publication.(retainedStateHolder); ok {
-			holder.retainedState().stageBoilerFlowLife(ended)
-		}
 	}
 	pub.now = func() (semreg.TimePoint, semreg.MonotonicPoint) {
 		now := p.now()
@@ -333,20 +325,22 @@ func boilerThermalEvidence(o *boilerThermalObservation) semreg.EvidenceRef {
 	return semreg.EvidenceRef{Owner: "helianthus.gateway.runtime", Kind: "boiler.native.observation", Digest: semreg.Digest(fmt.Sprintf("sha256:%x", h.Sum(nil))), Contract: semreg.ContractKernelV1, Access: semreg.EvidenceAccessAuthorized, Redaction: semreg.RedactionMetadataOnly}
 }
 
-func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
+// scalar returns the Celsius value of the qualified fact together with the end predicate of the
+// admission lifetime that value belongs to (nil for a lent publisher, which has none), as one result.
+// A withheld scalar returns neither.
+func (p *boilerThermalPublisher) scalar(target byte) (*float64, func() bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	defer func() {
-		if flow != nil {
-			// The value is tied to the admission lifetime of this publisher: none for a lent one.
-			p.stage(p.ended)
-			return
-		}
-		p.stage(nil)
-		if p.onWithheld != nil {
-			p.onWithheld()
-		}
-	}()
+	if flow := p.scalarLocked(target); flow != nil {
+		return flow, p.ended
+	}
+	if p.onWithheld != nil {
+		p.onWithheld()
+	}
+	return nil, nil
+}
+
+func (p *boilerThermalPublisher) scalarLocked(target byte) *float64 {
 	if p.suspended != nil && p.suspended() {
 		return nil
 	}
@@ -420,12 +414,6 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 		}
 	}
 	return nil
-}
-
-func (p *boilerThermalPublisher) stage(ended func() bool) {
-	if p.stageFlow != nil {
-		p.stageFlow(ended)
-	}
 }
 
 func (p *boilerThermalPublisher) admissionEnded() bool {

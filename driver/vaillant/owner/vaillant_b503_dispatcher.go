@@ -88,6 +88,9 @@ var (
 	// errRawFrameSourceNotAdmitted indicates startup admission has not yet
 	// made a usable source available for gateway-owned B503 traffic.
 	errRawFrameSourceNotAdmitted = errors.New("b503dispatcher: source not admitted")
+	// ErrB503SourcePending is the cancellation cause of a request refused
+	// because owned bootstrap has not admitted a source yet.
+	ErrB503SourcePending = fmt.Errorf("%w: %w", errRawFrameSourceNotAdmitted, b503session.ErrTransportDown)
 )
 
 // RawFrameDispatcher is the production B503 frame routing component.
@@ -450,6 +453,9 @@ func (d *RawFrameDispatcher) classifySendErr(callerCtx, bsCtx context.Context, t
 // must remain visible as TRANSPORT_DOWN while ordinary caller cancellation
 // preserves the upstream-timeout public mapping.
 func classifyB503ContextErr(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), ErrB503SourcePending) {
+		return ErrB503SourcePending
+	}
 	if errors.Is(context.Cause(ctx), b503session.ErrTransportDown) {
 		return b503session.ErrTransportDown
 	}

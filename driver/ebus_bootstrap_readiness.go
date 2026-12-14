@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -93,7 +92,7 @@ func (f *Factory) historyAcquisition(key string, ctx context.Context) (*owner.Ac
 			ctx = context.Background()
 		}
 		blocked, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-		cancel(b503session.ErrTransportDown)
+		cancel(owner.ErrB503SourcePending)
 		ctx = blocked
 	}
 	return built.acquired, ctx, nil

@@ -17,6 +17,8 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+const pendingHistoryListDetail = "b503dispatcher: source not admitted: b503session: transport currently disconnected"
+
 const bootstrapScanOptions = `{"broadcast_listen":true,"scan":true,"startup_source_override":49,"startup_probe_targets":[8]}`
 
 func TestOwnedBootstrapSeparatesDiscoveryAndB503HistoryFromStartupScan(t *testing.T) {
@@ -308,8 +310,15 @@ func assertBootstrapHistoryDown(t *testing.T, built *instance) {
 		}
 	}
 	list, err := factory.ErrorsHistoryList(key, ctx, 0x08)
-	if err != nil || len(list.Records) != 0 || list.Failure == nil || list.Failure.Index != 0 || list.Failure.Code != "TRANSPORT_DOWN" {
+	if err != nil || len(list.Records) != 0 || list.Failure == nil || list.Failure.Index != 0 ||
+		list.Failure.Code != "TRANSPORT_DOWN" || list.Failure.Message != pendingHistoryListDetail {
 		t.Fatalf("pending B503 history list = %+v, %v", list, err)
+	}
+	for _, limit := range []int{0, 17} {
+		_, invalid := factory.ErrorsHistoryListWithLimit(key, ctx, 0x08, &limit)
+		if invalid == nil || invalid.Code != "INVALID_ARGUMENT" || invalid.Message != "b503mcp: INVALID_ARGUMENT: limit must be between 1 and 16" {
+			t.Fatalf("pending B503 history limit %d = %+v", limit, invalid)
+		}
 	}
 }
 

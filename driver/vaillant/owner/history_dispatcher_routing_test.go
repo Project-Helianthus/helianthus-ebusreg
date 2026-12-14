@@ -273,3 +273,47 @@ func TestHistoryDispatcherLifecycleCanceledContextMapsTransportDown(t *testing.T
 		t.Fatalf("lifecycle-canceled outcome = %+v, sends=%d; want no emission", outcome, bus.callCount())
 	}
 }
+
+func TestHistoryDispatcherPendingBootstrapKeepsSourceAdmissionRefusal(t *testing.T) {
+	disp, bus, _ := newTestDispatcher(t)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(ErrB503SourcePending)
+	outcome := disp.InvokeB503Outcome(ctx, 0x15, []byte{0x00, 0x03})
+	if !errors.Is(outcome.Err, errRawFrameSourceNotAdmitted) || !errors.Is(outcome.Err, b503session.ErrTransportDown) {
+		t.Fatalf("pending outcome error = %v, want source not admitted and TRANSPORT_DOWN", outcome.Err)
+	}
+	const want = "b503dispatcher: source not admitted: b503session: transport currently disconnected"
+	if outcome.Err.Error() != want {
+		t.Fatalf("pending outcome message = %q, want %q", outcome.Err.Error(), want)
+	}
+	if outcome.Emitted || bus.callCount() != 0 {
+		t.Fatalf("pending outcome = %+v, sends=%d; want no emission", outcome, bus.callCount())
+	}
+}
+
+func TestHistoryDispatcherRealDisconnectIsNotAnAdmissionRefusal(t *testing.T) {
+	disp, bus, _ := newTestDispatcher(t)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(b503session.ErrTransportDown)
+	outcome := disp.InvokeB503Outcome(ctx, 0x15, []byte{0x00, 0x03})
+	if !errors.Is(outcome.Err, b503session.ErrTransportDown) || errors.Is(outcome.Err, errRawFrameSourceNotAdmitted) {
+		t.Fatalf("disconnect outcome error = %v, want bare TRANSPORT_DOWN", outcome.Err)
+	}
+	if outcome.Err.Error() != b503session.ErrTransportDown.Error() || bus.callCount() != 0 {
+		t.Fatalf("disconnect outcome = %v, sends=%d", outcome.Err, bus.callCount())
+	}
+}
+
+func TestHistoryDispatcherPlainCancellationIsNotAnAdmissionRefusal(t *testing.T) {
+	disp, bus, _ := newTestDispatcher(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	outcome := disp.InvokeB503Outcome(ctx, 0x15, []byte{0x00, 0x03})
+	if !errors.Is(outcome.Err, errRawFrameUpstreamTimeout) ||
+		errors.Is(outcome.Err, errRawFrameSourceNotAdmitted) || errors.Is(outcome.Err, b503session.ErrTransportDown) {
+		t.Fatalf("cancelled outcome error = %v, want upstream timeout only", outcome.Err)
+	}
+	if bus.callCount() != 0 {
+		t.Fatalf("cancelled outcome sends = %d, want 0", bus.callCount())
+	}
+}

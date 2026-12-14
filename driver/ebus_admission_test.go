@@ -426,6 +426,29 @@ func TestFactoryAdmissionRefusesAnOwnedENHConnectionAFenceClosed(t *testing.T) {
 		if state := admissionState(built); state == "active" {
 			t.Fatal("the instance reports an active admission on a closed connection")
 		}
+		if live, _ := built.acquired.AdmissionContext(context.Background()); live != nil {
+			t.Fatal("the rejected admission left a live source generation before Stop")
+		}
+		requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+	})
+	t.Run("a newer generation survives the rejected admission's cleanup", func(t *testing.T) {
+		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
+		built := fixture.built
+		var newer context.Context
+		built.beforeAdmitBind = built.FenceWithdrawal
+		built.afterAdmitBind = func() {
+			built.acquired.Admit(0x10, 0x19)
+			newer = built.acquired.BoilerThermalAdmission()
+		}
+		if err := built.factory.Admit(built.key, 0x31, 0x15); err == nil {
+			t.Fatal("Admit succeeded on an owned ENH connection that a fence closed")
+		}
+		if newer == nil {
+			t.Fatal("the newer admission did not bind a generation")
+		}
+		if live := built.acquired.BoilerThermalAdmission(); live != newer {
+			t.Fatal("the rejected admission withdrew a newer generation")
+		}
 		requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
 	})
 	t.Run("replacement exchanges normally", func(t *testing.T) {

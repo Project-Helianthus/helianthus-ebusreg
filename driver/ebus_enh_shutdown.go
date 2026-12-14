@@ -159,6 +159,10 @@ func (c *enhGatedConn) refuse(operation string) error {
 	return nil
 }
 
+// Write is the point of issue. The retirement load below linearizes a request against the fence: a request
+// whose load precedes the fence's store is issued and may complete, a later one is refused. No lock spans the
+// load and the call into the dialed connection, because the fence must never wait for connection I/O; a write
+// parked between the two is indistinguishable from one already in the call, and bytes issued are not recalled.
 func (c *enhGatedConn) Write(payload []byte) (int, error) {
 	if err := c.refuse("write"); err != nil {
 		return 0, err

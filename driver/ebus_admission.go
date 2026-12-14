@@ -73,8 +73,13 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 		return fmt.Errorf("instance %q is not running", built.key)
 	}
 	// A fence that retired the connection after the first check and before this publication leaves a
-	// generation that was bound on a transport that cannot carry an exchange.
+	// generation that was bound on a transport that cannot carry an exchange. The rejected call ends that
+	// generation itself, so it does not stay live until Stop; a generation another binder installed since
+	// is left alone.
 	if err := built.checkTransportLive(); err != nil {
+		if generation != nil && acquired.BoilerThermalAdmission() == generation {
+			acquired.Suspend()
+		}
 		return err
 	}
 	if generation != nil && generation.Err() != nil {

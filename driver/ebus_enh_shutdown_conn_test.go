@@ -217,7 +217,8 @@ func TestENHFenceRefusesAStartWaitingAtTheWriteDeadline(t *testing.T) {
 		t.Fatalf("effective closes = %d, want 1", conn.closes.Load())
 	}
 	releaseCloseOnce()
-	requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+	stopStarted := time.Now()
+	requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
 	select {
 	case <-peer.done:
 	case <-time.After(5 * time.Second):
@@ -293,7 +294,8 @@ func TestENHFenceRefusesAStartPausedBeforeTheWire(t *testing.T) {
 		t.Fatalf("arbitration requests that reached the peer after the fence = %d, want 0", got)
 	}
 	releaseCloseOnce()
-	requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+	stopStarted := time.Now()
+	requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
 	if got := peer.starts.Load(); got != 0 {
 		t.Fatalf("arbitration requests on the wire after stop = %d, want 0", got)
 	}
@@ -337,6 +339,72 @@ func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
 	}
 
 	releaseDeadlineOnce()
-	requireConfirmedWithin(t, fixture.built.Stop(context.Background()), time.Now())
+	stopStarted := time.Now()
+	requireConfirmedWithin(t, fixture.built.Stop(context.Background()), stopStarted)
 	fixture.requireRetired(t)
+}
+
+// heldLossObserver holds the first loss callback open until released and counts every event.
+type heldLossObserver struct {
+	entered, release chan struct{}
+	started, lost    atomic.Int32
+	order            chan string
+}
+
+func (o *heldLossObserver) Started(int)                         { o.started.Add(1); o.order <- "started" }
+func (o *heldLossObserver) Failed(string, string, string, bool) {}
+func (o *heldLossObserver) Lost(string, int) {
+	o.order <- "lost"
+	if o.lost.Add(1) == 1 {
+		close(o.entered)
+		<-o.release
+	}
+}
+
+// A synchronous loss callback that is still running must not hold the fence: the fence retires the wire,
+// suspends admission and returns, while the callback is held open, and the loss is reported exactly once,
+// after the start.
+func TestENHFenceNeverWaitsForTheLossCallback(t *testing.T) {
+	observer := &heldLossObserver{entered: make(chan struct{}), release: make(chan struct{}), order: make(chan string, 4)}
+	releaseLoss := sync.OnceFunc(func() { close(observer.release) })
+	defer releaseLoss()
+	fixture := startShutdownFixtureObserved(t, enhShutdownDocument, false, true, observer, nil)
+	built := fixture.built
+	reported := make(chan struct{})
+	go func() {
+		built.failure.Load().report(transport.LossTriggerTransportClosed, nil)
+		close(reported)
+	}()
+	waitStartupSignal(t, observer.entered, "loss callback")
+	fenced := make(chan struct{})
+	go func() {
+		built.FenceWithdrawal()
+		close(fenced)
+	}()
+	select {
+	case <-fenced:
+	case <-time.After(2 * time.Second):
+		releaseLoss()
+		t.Fatal("the fence waited for the synchronous loss callback")
+	}
+	if !built.enh.gate.retirement.retired.Load() {
+		t.Fatal("the fence returned without retiring the wire")
+	}
+	if err := built.factory.Admit(built.key, 0x31, 0x15); err == nil {
+		t.Fatal("admission was accepted after the fence closed the connection")
+	}
+	releaseLoss()
+	waitStartupSignal(t, reported, "loss report")
+	if got := []string{<-observer.order, <-observer.order}; got[0] != "started" || got[1] != "lost" {
+		t.Fatalf("observer order = %v, want start before loss", got)
+	}
+	built.failure.Load().report(transport.LossTriggerTransportClosed, nil)
+	if observer.started.Load() != 1 || observer.lost.Load() != 1 {
+		t.Fatalf("started=%d lost=%d, want one each", observer.started.Load(), observer.lost.Load())
+	}
+	stopStarted := time.Now()
+	report := built.Stop(context.Background())
+	if !report.Confirmed || report.Err != nil || time.Since(stopStarted) >= stopDrainTimeout {
+		t.Fatalf("Stop = %+v", report)
+	}
 }

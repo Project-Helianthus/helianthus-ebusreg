@@ -35,6 +35,12 @@ func startShutdownFixtureFor(t *testing.T, document string, respond bool, config
 // startShutdownFixtureWith optionally opts the instance into manual admission before it starts.
 func startShutdownFixtureWith(t *testing.T, document string, respond, admission bool, configure func(*countingENHConn)) *enhShutdownFixture {
 	t.Helper()
+	return startShutdownFixtureObserved(t, document, respond, admission, nil, configure)
+}
+
+// startShutdownFixtureObserved registers the attempt observer, when set, before the instance starts.
+func startShutdownFixtureObserved(t *testing.T, document string, respond, admission bool, observer AttemptObserver, configure func(*countingENHConn)) *enhShutdownFixture {
+	t.Helper()
 	factory := NewFactory()
 	plans, err := factory.Plan(semdriver.Config{
 		Instance: "enh-shutdown", Enabled: true, Transport: []byte(document),
@@ -43,6 +49,11 @@ func startShutdownFixtureWith(t *testing.T, document string, respond, admission 
 		t.Fatalf("Plan: %v, %v", plans, err)
 	}
 	built := constructHeld(t, factory, plans[0])
+	if observer != nil {
+		if err := factory.AttachAttemptObserver(built.key, observer); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if admission {
 		awaitFactoryAdmission(t, built)
 	}

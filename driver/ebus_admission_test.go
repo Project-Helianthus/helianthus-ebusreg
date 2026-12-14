@@ -414,7 +414,8 @@ func TestFactoryAdmissionRefusesAnOwnedENHConnectionAFenceClosed(t *testing.T) {
 		if err := built.factory.Withdraw(built.key); err != nil {
 			t.Fatalf("Withdraw after the fence = %v, want the withdrawal to stay available", err)
 		}
-		requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
 	})
 	t.Run("fence between the check and the publication", func(t *testing.T) {
 		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
@@ -429,7 +430,8 @@ func TestFactoryAdmissionRefusesAnOwnedENHConnectionAFenceClosed(t *testing.T) {
 		if live, _ := built.acquired.AdmissionContext(context.Background()); live != nil {
 			t.Fatal("the rejected admission left a live source generation before Stop")
 		}
-		requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
 	})
 	t.Run("a newer generation survives the rejected admission's cleanup", func(t *testing.T) {
 		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
@@ -449,12 +451,14 @@ func TestFactoryAdmissionRefusesAnOwnedENHConnectionAFenceClosed(t *testing.T) {
 		if live := built.acquired.BoilerThermalAdmission(); live != newer {
 			t.Fatal("the rejected admission withdrew a newer generation")
 		}
-		requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
 	})
 	t.Run("replacement exchanges normally", func(t *testing.T) {
 		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
 		fixture.built.FenceWithdrawal()
-		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), time.Now())
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), stopStarted)
 
 		next := constructHeld(t, fixture.built.factory, fixture.plan)
 		awaitFactoryAdmission(t, next)

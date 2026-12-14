@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -200,4 +201,51 @@ func TestAttemptObserverRequiresRegistrationBeforeStart(t *testing.T) {
 	if err := factory.AttachAttemptObserver(built.key, &events); err == nil {
 		t.Fatal("registered an observer after a Start attempt")
 	}
+}
+
+// A loss that was decided before the start was reported is delivered inside the start's own callback
+// sequence; stopping the failure reporting must not wait for it, and the loss follows the start once.
+func TestAttemptObserverRegistrationLossDoesNotHoldTheFailureState(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	observer := &blockingLossObserver{entered: entered, release: release}
+	registration := &attemptObserverRegistration{observer: observer}
+	failure := &terminalFailure{done: make(chan struct{})}
+	failure.report(transport.LossTriggerTransportClosed, nil)
+	// Not attached yet: the loss is decided and delayed until the start is reported.
+	startReported := make(chan struct{})
+	go func() {
+		failure.started(registration)
+		close(startReported)
+	}()
+	waitStartupSignal(t, entered, "loss callback during registration")
+	stopped := make(chan struct{})
+	go func() {
+		failure.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		once.Do(func() { close(release) })
+		t.Fatal("stopping the failure reporting waited for the loss callback")
+	}
+	once.Do(func() { close(release) })
+	waitStartupSignal(t, startReported, "start report")
+	if !slices.Equal(observer.events, []string{"started", "lost"}) {
+		t.Fatalf("events = %v, want start then one loss", observer.events)
+	}
+}
+
+type blockingLossObserver struct {
+	entered, release chan struct{}
+	events           []string
+}
+
+func (o *blockingLossObserver) Started(int)                         { o.events = append(o.events, "started") }
+func (o *blockingLossObserver) Failed(string, string, string, bool) {}
+func (o *blockingLossObserver) Lost(string, int) {
+	o.events = append(o.events, "lost")
+	close(o.entered)
+	<-o.release
 }

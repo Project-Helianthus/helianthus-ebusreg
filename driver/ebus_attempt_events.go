@@ -70,9 +70,11 @@ func (registration *attemptObserverRegistration) failed(err error) {
 	}
 }
 
+// started reports the start and then a loss that was already decided. The registration mutex orders every
+// observer call, so a loss decided after the failure is attached to the registration waits for the start to
+// be reported and follows it; the failure mutex is held only to read and write the failure state, never
+// across an observer call, so a fence that stops the failure reporting does not wait for a callback.
 func (failure *terminalFailure) started(registration *attemptObserverRegistration) {
-	failure.mu.Lock()
-	defer failure.mu.Unlock()
 	registration.mu.Lock()
 	defer registration.mu.Unlock()
 	registration.generation++
@@ -80,11 +82,15 @@ func (failure *terminalFailure) started(registration *attemptObserverRegistratio
 	if observer == nil {
 		return
 	}
+	generation := registration.generation
+	observer.Started(generation)
+	failure.mu.Lock()
 	failure.attempts = registration
-	failure.generation = registration.generation
-	observer.Started(failure.generation)
-	if failure.trigger != "" {
-		observer.Lost(string(failure.trigger), failure.generation)
+	failure.generation = generation
+	earlier := failure.trigger
+	failure.mu.Unlock()
+	if earlier != "" {
+		observer.Lost(string(earlier), generation)
 	}
 }
 

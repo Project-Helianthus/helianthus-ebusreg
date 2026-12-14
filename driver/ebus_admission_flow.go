@@ -40,7 +40,8 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	if err != nil {
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, err), err
 	}
-	// The context is read before the observer runs, so a slow callback cannot expire it for admission.
+	// The context is read before the observer runs, so a callback cannot change the completed selection
+	// result. Start checks its own context again at the handoff to startup, after the observer returned.
 	ctxErr := ctx.Err()
 	finishStartupSelection(rec, decision)
 	if ctxErr != nil {
@@ -50,6 +51,20 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate")), nil
 	}
 	return decision, nil, nil
+}
+
+// selectStartupSourceForHandoff runs the startup selection and then checks the caller's start context
+// once more, after the observer was delivered and before startup registers or admits anything. A
+// caller that stopped, by cancellation or by deadline, gets its context error; the delivered selection
+// result is not revised and a later cancellation does not affect a start that returned.
+func (i *instance) selectStartupSourceForHandoff(ctx context.Context, cfg owner.Config, passive engine.Config, lane *passiveLane, hooks startupSourceHooks, scan discoveryScanOptions) (StartupSourceSelection, func(), error) {
+	decision, report, err := i.selectInstanceStartupSource(ctx, cfg, passive, lane, hooks, scan)
+	if err == nil {
+		if err = ctx.Err(); err != nil {
+			report = nil
+		}
+	}
+	return decision, report, err
 }
 
 func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) (<-chan struct{}, func()) {

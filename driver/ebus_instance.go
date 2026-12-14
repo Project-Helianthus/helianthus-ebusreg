@@ -175,7 +175,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	}
 	var decision StartupSourceSelection
 	if err == nil && !manualAdmission {
-		decision, reportUnitFailure, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
+		decision, reportUnitFailure, err = i.selectStartupSourceForHandoff(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)

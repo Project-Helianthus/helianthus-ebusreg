@@ -11,7 +11,10 @@
   effective probe target count. Arguments are standard-library values only.
   Selections that Start skips for a host-admitted instance, and
   SelectStartupSource, report nothing. Source selection, admission, probe
-  targets and the existing source hooks are unchanged. Closes #754.
+  targets and the existing source hooks are unchanged. A start context that
+  ends before the selection hands over to startup, including while the
+  observer runs, makes Start return its error without admission or discovery;
+  the delivered observation stays as reported. Closes #754.
 
 - Expose the four bus rollout totals through per-instance adapter diagnostics
   for owned transports. The totals remain available while stopped and carry

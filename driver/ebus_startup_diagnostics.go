@@ -74,6 +74,11 @@ const (
 // Calls are serialized per key and made from Start while the instance is locked. An implementation
 // must return promptly and must not call the factory or the instance, including SelectStartupSource,
 // Stop and Attach methods, and must not block teardown. Nothing is delivered after Start returns.
+//
+// A delivered observation is final. If the caller's start context ends while SelectionFinished runs,
+// Start returns that context's error before registering or admitting anything, and the observation
+// already delivered is neither repeated nor revised. A cancellation after Start returned does not
+// affect the started instance.
 type StartupSelectionObserver interface {
 	WarmupStarted(attempt int, startedAt time.Time)
 	SelectionFinished(attempt int, provenance, outcome, conflict string, probeTargets int, elapsed time.Duration, finishedAt time.Time)

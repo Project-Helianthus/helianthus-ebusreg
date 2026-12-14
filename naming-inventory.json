@@ -729,6 +729,7 @@
     "driver/ebus_rollout_diagnostics_test.go",
     "driver/ebus_startup_diagnostics.go",
     "driver/ebus_startup_diagnostics_test.go",
+    "driver/ebus_startup_lifecycle_test.go",
     "driver/ebus_start_units.go",
     "driver/ebus_start_units_test.go",
     "driver/ebus_bus_view_records.go",
@@ -225068,6 +225069,25 @@
       ]
     },
     {
+      "owning_file": "driver/ebus_admission_flow.go",
+      "identity": {
+        "lexical_location": 60,
+        "declaration": "(*instance).selectStartupSourceForHandoff"
+      },
+      "current_name": "selectStartupSourceForHandoff",
+      "target": "selectStartupSourceForHandoff",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_admission_flow.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
       "owning_file": "driver/vaillant/owner/acquisition_admission.go",
       "identity": {
         "lexical_location": 20,
@@ -227537,9 +227557,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 276,
+        "lexical_location": 18,
         "declaration": "TestStartupSelectionObserverCancellationReportsTheStartedWarmupOnce"
       },
       "current_name": "TestStartupSelectionObserverCancellationReportsTheStartedWarmupOnce",
@@ -227547,7 +227567,7 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,
@@ -227575,9 +227595,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 343,
+        "lexical_location": 51,
         "declaration": "TestStartupSelectionObserverRegistrationIsKeyedOptionalAndBeforeStart"
       },
       "current_name": "TestStartupSelectionObserverRegistrationIsKeyedOptionalAndBeforeStart",
@@ -227585,7 +227605,7 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,
@@ -227594,9 +227614,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 402,
+        "lexical_location": 110,
         "declaration": "startSelectionFixtureWithoutAdmissionOptIn"
       },
       "current_name": "startSelectionFixtureWithoutAdmissionOptIn",
@@ -227604,7 +227624,7 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,
@@ -227613,9 +227633,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 408,
+        "lexical_location": 116,
         "declaration": "TestStartupSelectionObserverRecoveryAndReplacementKeepOneGenerationEach"
       },
       "current_name": "TestStartupSelectionObserverRecoveryAndReplacementKeepOneGenerationEach",
@@ -227623,7 +227643,7 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,
@@ -227632,9 +227652,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 453,
+        "lexical_location": 161,
         "declaration": "startSteppedPassFixtureWithoutCleanup"
       },
       "current_name": "startSteppedPassFixtureWithoutCleanup",
@@ -227642,7 +227662,7 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,
@@ -227708,9 +227728,9 @@
       "consumer_files": []
     },
     {
-      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 597,
+        "lexical_location": 168,
         "declaration": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport"
       },
       "current_name": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport",
@@ -227718,7 +227738,254 @@
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
-        "driver/ebus_startup_diagnostics_test.go"
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 382,
+        "declaration": "expiringContext"
+      },
+      "current_name": "expiringContext",
+      "target": "expiringContext",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 389,
+        "declaration": "newExpiringContext"
+      },
+      "current_name": "newExpiringContext",
+      "target": "newExpiringContext",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 393,
+        "declaration": "(*expiringContext).Deadline"
+      },
+      "current_name": "Deadline",
+      "target": "Deadline",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 394,
+        "declaration": "(*expiringContext).Done"
+      },
+      "current_name": "Done",
+      "target": "Done",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 396,
+        "declaration": "(*expiringContext).Err"
+      },
+      "current_name": "Err",
+      "target": "Err",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 395,
+        "declaration": "(*expiringContext).expire"
+      },
+      "current_name": "expire",
+      "target": "expire",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 406,
+        "declaration": "handoffFixture"
+      },
+      "current_name": "handoffFixture",
+      "target": "handoffFixture",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 413,
+        "declaration": "newHandoffFixture"
+      },
+      "current_name": "newHandoffFixture",
+      "target": "newHandoffFixture",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 440,
+        "declaration": "(*handoffFixture).frames"
+      },
+      "current_name": "frames",
+      "target": "frames",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 446,
+        "declaration": "registeredMembers"
+      },
+      "current_name": "registeredMembers",
+      "target": "registeredMembers",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 524,
+        "declaration": "attachHandoffObserver"
+      },
+      "current_name": "attachHandoffObserver",
+      "target": "attachHandoffObserver",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 452,
+        "declaration": "TestStartupSelectionHandoffStopsStartForACallerThatStopped"
+      },
+      "current_name": "TestStartupSelectionHandoffStopsStartForACallerThatStopped",
+      "target": "TestStartupSelectionHandoffStopsStartForACallerThatStopped",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 531,
+        "declaration": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation"
+      },
+      "current_name": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation",
+      "target": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
       ],
       "value_class": null,
       "unit": null,

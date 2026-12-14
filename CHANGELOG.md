@@ -50,7 +50,11 @@
   gone, and no ended Celsius value is presented: the retained boiler status and
   the inventory stop presenting the flow value in the instant the fence cancels
   its admission, before the cleanup runs, while the stored value, the removal
-  notification and the other boiler fields are unchanged. The lent entry point, its guard
+  notification and the other boiler fields are unchanged. Stop ends the start's
+  publisher the moment it begins, even while a concurrent admission still holds
+  the drain back: a reading waiting in the host's Begin or Apply then commits
+  nothing and no Celsius value is presented, and a Stop that times out leaves no
+  publication to commit later. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

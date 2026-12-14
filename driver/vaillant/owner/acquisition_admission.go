@@ -261,6 +261,15 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 // lock. No hub call is made under admissionMu; the only
 // callback it reaches is the poller's clock, read once when the first publisher is created.
 func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string) error {
+	return a.BindBoilerThermalUntil(source, companion, hub, handle, qualification, nil)
+}
+
+// BindBoilerThermalUntil is BindBoilerThermal for a publisher that also ends with a terminal signal of
+// the caller's own start. startEnded must be a nonblocking read of signals captured by the caller, it
+// takes no lock and calls nothing of the host; once it reports true the publisher refuses every upsert
+// exactly as it does after its admission ended, and withdrawals stay allowed. A nil startEnded adds
+// no end beyond the admission's.
+func (a *Acquisition) BindBoilerThermalUntil(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string, startEnded func() bool) error {
 	if a == nil || a.poller == nil {
 		return errors.New("boiler flow binding needs an acquisition")
 	}
@@ -309,8 +318,8 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 		_, suspended := (&semanticPollSchedule{pollMu: &poller.pollMu}).suspension()
 		return suspended
 	}
-	// Every upsert is refused once this exact admission ended; a withdrawal never is.
-	pub.ended = func() bool { return generation.Err() != nil }
+	// Every upsert is refused once this exact admission or the caller's start ended; a withdrawal never is.
+	pub.ended = func() bool { return generation.Err() != nil || startEnded != nil && startEnded() }
 	install := &boundBoilerThermal{generation: generation}
 	pub.onFenced = poller.boundFenceHandler(pub, a, install)
 	a.boundThermal.Store(install)

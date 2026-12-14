@@ -172,6 +172,22 @@ func (s *ownedBoilerFlowStart) live() error {
 	return nil
 }
 
+// endedSignal is the nonblocking terminal check of this start for the owned publisher: the synchronous
+// close of the start's stopping channel, which Stop performs before anything drains, and the
+// cancellation of the start's own run context. It captures those two values only, never the instance,
+// and takes no lock, so it holds while a drain still waits for an admission that waits for the host.
+func (s *ownedBoilerFlowStart) endedSignal() func() bool {
+	stopping, runCtx := s.run.stopping, s.runCtx
+	return func() bool {
+		select {
+		case <-stopping:
+			return true
+		default:
+		}
+		return runCtx.Err() != nil
+	}
+}
+
 func (s *ownedBoilerFlowStart) bind(
 	source, companion byte, handle any, qualification string,
 	declare func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error,
@@ -196,7 +212,7 @@ func (s *ownedBoilerFlowStart) bind(
 		hub.retire()
 		return err
 	}
-	if err := s.acquired.BindBoilerThermal(source, companion, hub, authority, qualification); err != nil {
+	if err := s.acquired.BindBoilerThermalUntil(source, companion, hub, authority, qualification, s.endedSignal()); err != nil {
 		hub.retire()
 		return err
 	}

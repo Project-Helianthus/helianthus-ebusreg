@@ -53,13 +53,16 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 				if got := acquired.dispatcher.requestTimeout; got != tc.timeout {
 					t.Errorf("dispatcher request timeout = %v, want configured %v", got, tc.timeout)
 				}
-				// The harness context carries its own deadline, which is the caller deadline when none is given.
-				caller, cancel := ctx, context.CancelFunc(func() {})
+				// A caller without a deadline is cancellable only, so a fallback bound
+				// for zero or negative configured values would show on the bus context.
+				base, stop := context.WithCancel(context.Background())
+				defer stop()
+				caller, cancel := base, context.CancelFunc(func() {})
 				if tc.caller != 0 {
-					caller, cancel = context.WithTimeout(ctx, tc.caller)
+					caller, cancel = context.WithTimeout(base, tc.caller)
 				}
 				defer cancel()
-				callerDeadline, _ := caller.Deadline()
+				callerDeadline, hasCaller := caller.Deadline()
 				var deadlines []time.Time
 				var present []bool
 				acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
@@ -78,7 +81,11 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 				}
 				got, ok := deadlines[0], present[0]
 				switch {
-				case tc.want == 0 || callerDeadline.Before(before.Add(tc.want)):
+				case tc.want == 0 && !hasCaller:
+					if ok {
+						t.Errorf("bus deadline = %v, want none (no configured bound, no caller deadline)", got)
+					}
+				case hasCaller && (tc.want == 0 || callerDeadline.Before(before.Add(tc.want))):
 					if !ok || !got.Equal(callerDeadline) {
 						t.Errorf("bus deadline = %v, %v, want caller deadline %v", got, ok, callerDeadline)
 					}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -363,7 +364,14 @@ func TestStartupSelectionRecorderKeepsNoAvailableSourceUnavailableWhenTheContext
 		{"no source, context ended", &protocol.ErrNoAvailableSourceAddress{}, true, StartupSelectorUnavailable},
 		{"no source, context live", &protocol.ErrNoAvailableSourceAddress{}, false, StartupSelectorUnavailable},
 		{"wrapped no source, context ended", errors.Join(errors.New("wrap"), &protocol.ErrNoAvailableSourceAddress{}), true, StartupSelectorUnavailable},
-		{"other failure, context ended", context.Canceled, true, StartupSelectorCancelled},
+		{"cancellation, context ended", context.Canceled, true, StartupSelectorCancelled},
+		{"wrapped cancellation, context ended", fmt.Errorf("select: %w", context.Canceled), true, StartupSelectorCancelled},
+		{"deadline, context ended", context.DeadlineExceeded, true, StartupSelectorCancelled},
+		{"wrapped deadline, context ended", fmt.Errorf("select: %w", context.DeadlineExceeded), true, StartupSelectorCancelled},
+		{"selector-local deadline, context live", fmt.Errorf("select: %w", context.DeadlineExceeded), false, StartupSelectorUnavailable},
+		{"independent failure, context ended", errors.New("subscription failed"), true, StartupSelectorUnavailable},
+		{"wrapped independent failure, context ended", fmt.Errorf("select: %w", errors.New("transport failed")), true, StartupSelectorUnavailable},
+		{"joined independent failure, context ended", errors.Join(errors.New("a"), errors.New("b")), true, StartupSelectorUnavailable},
 		{"other failure, context live", errors.New("failed"), false, StartupSelectorUnavailable},
 		{"selected, context ended", nil, true, StartupSelectorSelected},
 	}
@@ -518,6 +526,64 @@ func TestStartupSelectionHandoffStopsStartForACallerThatStopped(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// firstFinishCancelObserver cancels the start context on the first delivered selection only.
+type firstFinishCancelObserver struct {
+	*recordingStartupObserver
+	cancel context.CancelFunc
+	calls  *atomic.Int32
+}
+
+func (o firstFinishCancelObserver) SelectionFinished(attempt int, provenance, outcome, conflict string, probeTargets int, elapsed time.Duration, finishedAt time.Time) {
+	o.recordingStartupObserver.SelectionFinished(attempt, provenance, outcome, conflict, probeTargets, elapsed, finishedAt)
+	if o.calls.Add(1) == 1 {
+		o.cancel()
+	}
+}
+
+// A no-candidate selection whose handoff was cancelled books no failure: no report, no stored
+// condition, no admission and no registration. The retry on the same instance then reports the
+// genuine no-candidate failure exactly once.
+func TestStartupSelectionHandoffCancelledNoCandidateBooksNoFailureUntilTheRetry(t *testing.T) {
+	built := constructAdmissionFlow(t, `{"protocol":"tcp-plain"}`,
+		`{"scan":true,"startup_probe_targets":[8]}`, nil, func(protocol.Frame) []byte {
+			return []byte{1, 'D', 'E', 'V', '0', '8', 1, 0, 1, 0}
+		})
+	failures := observeStartupFailures(t, built)
+	transitions, notices := observeAdmissionFlow(t, built)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	observer := newRecordingStartupObserver()
+	if err := built.factory.AttachStartupSelectionObserver(built.key, firstFinishCancelObserver{
+		recordingStartupObserver: observer, cancel: cancel, calls: new(atomic.Int32),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := newIndexedSession(built.key)
+	if err := built.Start(ctx, cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Start = %v, want context.Canceled", err)
+	}
+	expectNoStartupFailure(t, failures)
+	if got := built.factory.Condition(built.key); got != "" {
+		t.Fatalf("condition after the cancelled attempt = %q, want none", got)
+	}
+	if len(transitions) != 0 || len(notices) != 0 || built.started || built.acquired != nil || registeredMembers(cancelled) != 0 {
+		t.Fatalf("cancelled attempt admitted or discovered: %d transitions, %d notices, %d members",
+			len(transitions), len(notices), registeredMembers(cancelled))
+	}
+	retry := newIndexedSession(built.key)
+	if err := built.Start(context.Background(), retry); err != nil {
+		t.Fatalf("retry Start: %v", err)
+	}
+	const unit = "ebus.source-admission"
+	if got := expectStartupFailure(t, failures, unit, unit); got.err.Error() != "startup source selection produced no candidate" {
+		t.Fatalf("retry failure error = %v", got.err)
+	}
+	expectNoStartupFailure(t, failures)
+	if events := observer.snapshot(); len(events) != 2 || events[1].attempt != 2 {
+		t.Fatalf("selection events = %+v, want attempts 1 and 2 once", events)
 	}
 }
 

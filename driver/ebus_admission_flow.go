@@ -47,9 +47,6 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	if ctxErr != nil {
 		return decision, nil, ctxErr
 	}
-	if !admissionReleasesBarrier(passive, decision) {
-		return decision, i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate")), nil
-	}
 	return decision, nil, nil
 }
 
@@ -59,12 +56,18 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 // result is not revised and a later cancellation does not affect a start that returned.
 func (i *instance) selectStartupSourceForHandoff(ctx context.Context, cfg owner.Config, passive engine.Config, lane *passiveLane, hooks startupSourceHooks, scan discoveryScanOptions) (StartupSourceSelection, func(), error) {
 	decision, report, err := i.selectInstanceStartupSource(ctx, cfg, passive, lane, hooks, scan)
-	if err == nil {
-		if err = ctx.Err(); err != nil {
-			report = nil
-		}
+	if err != nil {
+		return decision, report, err
 	}
-	return decision, report, err
+	if err = ctx.Err(); err != nil {
+		return decision, nil, err
+	}
+	// The no-candidate failure is booked only here, once the handoff is final, so a cancelled
+	// handoff neither reports nor stores a failure that Start would discard.
+	if !admissionReleasesBarrier(passive, decision) {
+		report = i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate"))
+	}
+	return decision, report, nil
 }
 
 func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) (<-chan struct{}, func()) {

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -180,8 +181,9 @@ func (recorder *startupSelectionRecorder) defaultPolicyStarted() {
 }
 
 // selectorReturned records the selector's own end time and outcome. cancelled is true when the
-// start context had ended; it matters only when the selector failed with an error other than the
-// selector's own "no available source address" result, which is complete and stays unavailable.
+// start context had ended. It makes the outcome cancelled only when the selector itself failed with a
+// cancellation or deadline error (also when wrapped); the selector's own "no available source address"
+// result, a subscription or transport failure, and success are complete and keep their result.
 func (recorder *startupSelectionRecorder) selectorReturned(selectorErr error, cancelled bool) {
 	if recorder == nil {
 		return
@@ -191,7 +193,8 @@ func (recorder *startupSelectionRecorder) selectorReturned(selectorErr error, ca
 	switch {
 	case selectorErr == nil:
 		recorder.outcome = StartupSelectorSelected
-	case cancelled && !errors.As(selectorErr, &noSource):
+	case cancelled && !errors.As(selectorErr, &noSource) &&
+		(errors.Is(selectorErr, context.Canceled) || errors.Is(selectorErr, context.DeadlineExceeded)):
 		recorder.outcome = StartupSelectorCancelled
 	default:
 		recorder.outcome = StartupSelectorUnavailable

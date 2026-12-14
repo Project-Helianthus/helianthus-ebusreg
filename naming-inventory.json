@@ -225071,7 +225071,7 @@
     {
       "owning_file": "driver/ebus_admission_flow.go",
       "identity": {
-        "lexical_location": 60,
+        "lexical_location": 57,
         "declaration": "(*instance).selectStartupSourceForHandoff"
       },
       "current_name": "selectStartupSourceForHandoff",
@@ -226089,7 +226089,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 15,
+        "lexical_location": 16,
         "declaration": "StartupSelectionAutomaticWarmup"
       },
       "current_name": "StartupSelectionAutomaticWarmup",
@@ -226111,7 +226111,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 15,
+        "lexical_location": 16,
         "occurrence": 0
       },
       "current_name": "automatic_warmup",
@@ -226130,7 +226130,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 17,
+        "lexical_location": 18,
         "declaration": "StartupSelectionDegraded"
       },
       "current_name": "StartupSelectionDegraded",
@@ -226152,7 +226152,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 17,
+        "lexical_location": 18,
         "occurrence": 0
       },
       "current_name": "degraded_selection",
@@ -226171,7 +226171,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 19,
+        "lexical_location": 20,
         "declaration": "StartupSelectionDefaultPolicy"
       },
       "current_name": "StartupSelectionDefaultPolicy",
@@ -226193,7 +226193,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 19,
+        "lexical_location": 20,
         "occurrence": 0
       },
       "current_name": "default_policy",
@@ -226212,7 +226212,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 21,
+        "lexical_location": 22,
         "declaration": "StartupSelectionConfiguredSource"
       },
       "current_name": "StartupSelectionConfiguredSource",
@@ -226234,7 +226234,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 21,
+        "lexical_location": 22,
         "occurrence": 0
       },
       "current_name": "configured_source",
@@ -226253,7 +226253,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 23,
+        "lexical_location": 24,
         "declaration": "StartupSelectionExplicitValidation"
       },
       "current_name": "StartupSelectionExplicitValidation",
@@ -226275,7 +226275,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 23,
+        "lexical_location": 24,
         "occurrence": 0
       },
       "current_name": "explicit_validation",
@@ -226294,7 +226294,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 25,
+        "lexical_location": 26,
         "declaration": "StartupSelectionExplicitSource"
       },
       "current_name": "StartupSelectionExplicitSource",
@@ -226316,7 +226316,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 25,
+        "lexical_location": 26,
         "occurrence": 0
       },
       "current_name": "explicit_source",
@@ -226335,7 +226335,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 27,
+        "lexical_location": 28,
         "declaration": "StartupSelectionStaticFallback"
       },
       "current_name": "StartupSelectionStaticFallback",
@@ -226357,7 +226357,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 27,
+        "lexical_location": 28,
         "occurrence": 0
       },
       "current_name": "static_fallback",
@@ -226376,7 +226376,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 29,
+        "lexical_location": 30,
         "declaration": "StartupSelectionNoCandidate"
       },
       "current_name": "StartupSelectionNoCandidate",
@@ -226398,7 +226398,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 29,
+        "lexical_location": 30,
         "occurrence": 0
       },
       "current_name": "no_candidate",
@@ -226417,7 +226417,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 35,
+        "lexical_location": 36,
         "declaration": "StartupSelectorSelected"
       },
       "current_name": "StartupSelectorSelected",
@@ -226438,7 +226438,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 35,
+        "lexical_location": 36,
         "occurrence": 0
       },
       "current_name": "selected",
@@ -226457,7 +226457,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 37,
+        "lexical_location": 38,
         "declaration": "StartupSelectorUnavailable"
       },
       "current_name": "StartupSelectorUnavailable",
@@ -226478,7 +226478,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 37,
+        "lexical_location": 38,
         "occurrence": 0
       },
       "current_name": "unavailable",
@@ -226497,7 +226497,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 39,
+        "lexical_location": 40,
         "declaration": "StartupSelectorCancelled"
       },
       "current_name": "StartupSelectorCancelled",
@@ -226518,7 +226518,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 39,
+        "lexical_location": 40,
         "occurrence": 0
       },
       "current_name": "cancelled",
@@ -226537,7 +226537,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 41,
+        "lexical_location": 42,
         "declaration": "StartupSelectorNotRun"
       },
       "current_name": "StartupSelectorNotRun",
@@ -226558,7 +226558,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 41,
+        "lexical_location": 42,
         "occurrence": 0
       },
       "current_name": "not_run",
@@ -226577,7 +226577,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 47,
+        "lexical_location": 48,
         "declaration": "StartupConflictNotRequested"
       },
       "current_name": "StartupConflictNotRequested",
@@ -226598,7 +226598,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 47,
+        "lexical_location": 48,
         "occurrence": 0
       },
       "current_name": "not_requested",
@@ -226617,7 +226617,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 49,
+        "lexical_location": 50,
         "declaration": "StartupConflictAgreement"
       },
       "current_name": "StartupConflictAgreement",
@@ -226639,7 +226639,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 49,
+        "lexical_location": 50,
         "occurrence": 0
       },
       "current_name": "agreement",
@@ -226658,7 +226658,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 51,
+        "lexical_location": 52,
         "declaration": "StartupConflictDiffers"
       },
       "current_name": "StartupConflictDiffers",
@@ -226680,7 +226680,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 51,
+        "lexical_location": 52,
         "occurrence": 0
       },
       "current_name": "differs",
@@ -226699,7 +226699,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 53,
+        "lexical_location": 54,
         "declaration": "StartupConflictUnavailable"
       },
       "current_name": "StartupConflictUnavailable",
@@ -226721,7 +226721,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 53,
+        "lexical_location": 54,
         "occurrence": 0
       },
       "current_name": "unavailable",
@@ -226740,7 +226740,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 74,
+        "lexical_location": 75,
         "declaration": "StartupSelectionObserver"
       },
       "current_name": "StartupSelectionObserver",
@@ -226759,7 +226759,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 80,
+        "lexical_location": 81,
         "declaration": "(*Factory).AttachStartupSelectionObserver"
       },
       "current_name": "AttachStartupSelectionObserver",
@@ -226780,7 +226780,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 87,
+        "lexical_location": 88,
         "declaration": "nilStartupSelectionObserver"
       },
       "current_name": "nilStartupSelectionObserver",
@@ -226799,7 +226799,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 100,
+        "lexical_location": 101,
         "declaration": "startupSelectionRegistration"
       },
       "current_name": "startupSelectionRegistration",
@@ -226821,7 +226821,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 108,
+        "lexical_location": 109,
         "declaration": "startupSelectionRecorder"
       },
       "current_name": "startupSelectionRecorder",
@@ -226842,7 +226842,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 120,
+        "lexical_location": 121,
         "declaration": "(*startupSelectionRegistration).begin"
       },
       "current_name": "begin",
@@ -226861,7 +226861,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 141,
+        "lexical_location": 142,
         "declaration": "(*startupSelectionRecorder).close"
       },
       "current_name": "close",
@@ -226880,7 +226880,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 150,
+        "lexical_location": 151,
         "declaration": "(*startupSelectionRecorder).warmupStarted"
       },
       "current_name": "warmupStarted",
@@ -226902,7 +226902,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 164,
+        "lexical_location": 165,
         "declaration": "(*startupSelectionRecorder).defaultPolicyStarted"
       },
       "current_name": "defaultPolicyStarted",
@@ -226923,7 +226923,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 174,
+        "lexical_location": 175,
         "declaration": "(*startupSelectionRecorder).selectorReturned"
       },
       "current_name": "selectorReturned",
@@ -226944,7 +226944,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 189,
+        "lexical_location": 191,
         "declaration": "(*startupSelectionRecorder).classify"
       },
       "current_name": "classify",
@@ -226966,7 +226966,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 195,
+        "lexical_location": 198,
         "declaration": "(*startupSelectionRecorder).classifyUnset"
       },
       "current_name": "classifyUnset",
@@ -226987,7 +226987,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 201,
+        "lexical_location": 204,
         "declaration": "(*startupSelectionRecorder).setConflict"
       },
       "current_name": "setConflict",
@@ -227008,7 +227008,7 @@
     {
       "owning_file": "driver/ebus_startup_diagnostics.go",
       "identity": {
-        "lexical_location": 207,
+        "lexical_location": 210,
         "declaration": "(*startupSelectionRecorder).finish"
       },
       "current_name": "finish",
@@ -227559,7 +227559,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 18,
+        "lexical_location": 19,
         "declaration": "TestStartupSelectionObserverCancellationReportsTheStartedWarmupOnce"
       },
       "current_name": "TestStartupSelectionObserverCancellationReportsTheStartedWarmupOnce",
@@ -227597,7 +227597,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 51,
+        "lexical_location": 52,
         "declaration": "TestStartupSelectionObserverRegistrationIsKeyedOptionalAndBeforeStart"
       },
       "current_name": "TestStartupSelectionObserverRegistrationIsKeyedOptionalAndBeforeStart",
@@ -227616,7 +227616,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 110,
+        "lexical_location": 111,
         "declaration": "startSelectionFixtureWithoutAdmissionOptIn"
       },
       "current_name": "startSelectionFixtureWithoutAdmissionOptIn",
@@ -227635,7 +227635,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 116,
+        "lexical_location": 117,
         "declaration": "TestStartupSelectionObserverRecoveryAndReplacementKeepOneGenerationEach"
       },
       "current_name": "TestStartupSelectionObserverRecoveryAndReplacementKeepOneGenerationEach",
@@ -227654,7 +227654,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 161,
+        "lexical_location": 162,
         "declaration": "startSteppedPassFixtureWithoutCleanup"
       },
       "current_name": "startSteppedPassFixtureWithoutCleanup",
@@ -227730,7 +227730,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 168,
+        "lexical_location": 169,
         "declaration": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport"
       },
       "current_name": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport",
@@ -227749,7 +227749,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 382,
+        "lexical_location": 390,
         "declaration": "expiringContext"
       },
       "current_name": "expiringContext",
@@ -227768,7 +227768,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 389,
+        "lexical_location": 397,
         "declaration": "newExpiringContext"
       },
       "current_name": "newExpiringContext",
@@ -227787,7 +227787,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 393,
+        "lexical_location": 401,
         "declaration": "(*expiringContext).Deadline"
       },
       "current_name": "Deadline",
@@ -227806,7 +227806,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 394,
+        "lexical_location": 402,
         "declaration": "(*expiringContext).Done"
       },
       "current_name": "Done",
@@ -227825,7 +227825,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 396,
+        "lexical_location": 404,
         "declaration": "(*expiringContext).Err"
       },
       "current_name": "Err",
@@ -227844,7 +227844,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 395,
+        "lexical_location": 403,
         "declaration": "(*expiringContext).expire"
       },
       "current_name": "expire",
@@ -227863,7 +227863,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 406,
+        "lexical_location": 414,
         "declaration": "handoffFixture"
       },
       "current_name": "handoffFixture",
@@ -227882,7 +227882,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 413,
+        "lexical_location": 421,
         "declaration": "newHandoffFixture"
       },
       "current_name": "newHandoffFixture",
@@ -227901,7 +227901,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 440,
+        "lexical_location": 448,
         "declaration": "(*handoffFixture).frames"
       },
       "current_name": "frames",
@@ -227920,7 +227920,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 446,
+        "lexical_location": 454,
         "declaration": "registeredMembers"
       },
       "current_name": "registeredMembers",
@@ -227939,7 +227939,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 524,
+        "lexical_location": 590,
         "declaration": "attachHandoffObserver"
       },
       "current_name": "attachHandoffObserver",
@@ -227958,7 +227958,7 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 452,
+        "lexical_location": 460,
         "declaration": "TestStartupSelectionHandoffStopsStartForACallerThatStopped"
       },
       "current_name": "TestStartupSelectionHandoffStopsStartForACallerThatStopped",
@@ -227977,11 +227977,30 @@
     {
       "owning_file": "driver/ebus_startup_lifecycle_test.go",
       "identity": {
-        "lexical_location": 531,
+        "lexical_location": 597,
         "declaration": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation"
       },
       "current_name": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation",
       "target": "TestStartupSelectionHandoffKeepsASuccessfulStartAfterLaterCancellation",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_lifecycle_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_startup_lifecycle_test.go",
+      "identity": {
+        "lexical_location": 549,
+        "declaration": "TestStartupSelectionHandoffCancelledNoCandidateBooksNoFailureUntilTheRetry"
+      },
+      "current_name": "TestStartupSelectionHandoffCancelledNoCandidateBooksNoFailureUntilTheRetry",
+      "target": "TestStartupSelectionHandoffCancelledNoCandidateBooksNoFailureUntilTheRetry",
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [

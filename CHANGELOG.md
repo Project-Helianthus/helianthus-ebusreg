@@ -35,7 +35,13 @@
   shutdown, the other transports (including ENS, whether configured by protocol or by an ens endpoint, which
   keeps its previous shutdown), timeout settings and live requests are
   unchanged. Remaining failure mode: a `Close` that itself never returns leaves
-  the stop unconfirmed after both bounds, as before.
+  the stop unconfirmed after both bounds, as before. A start that fails before
+  the instance is installed, such as a native registration refusal after the
+  connection initialized, rolls an owned ENH connection back without launching a
+  write deadline call for work that was never admitted: it still joins the one
+  `Close`, returns the original start error and frees the key even when the
+  connection stalls in a write deadline. The outstanding expiry is reported by
+  the completion of its own deadline call.
 - Let a host bind boiler flow publication to an owning eBUS instance after
   the driver admitted its native source. `Factory.OwnedBoilerFlow(key)` returns,
   for one running start, `Bind` and `Withdraw` functions that take only

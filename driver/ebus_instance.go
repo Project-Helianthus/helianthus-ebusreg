@@ -208,13 +208,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
-		acquired.StopHostSink()
-		_ = passive.close(acquired)
-		cancel()
-		if closeLentPassive != nil {
-			_ = closeLentPassive()
-		}
-		_ = closeSubstrate(substrate)
+		rollbackStart(acquired, passive, cancel, closeLentPassive, substrate, adapter)
 		return err
 	}
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
@@ -264,6 +258,22 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	failure.started(i.attempts)
 	i.failure.Store(failure)
 	return nil
+}
+
+// rollbackStart undoes a start that failed before the substrate was installed. Nothing was admitted to the
+// bus, so an owned ENH connection is rolled back without launching a write deadline call for work that never
+// existed; its Close is still joined. Other substrates close as before.
+func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel context.CancelFunc, closeLentPassive func() error, substrate owner.Substrate, adapter *adapterOpen) {
+	acquired.StopHostSink()
+	_ = passive.close(acquired)
+	cancel()
+	if closeLentPassive != nil {
+		_ = closeLentPassive()
+	}
+	if adapter.enh != nil {
+		substrate.CloseTransport = adapter.enh.rollback
+	}
+	_ = closeSubstrate(substrate)
 }
 
 func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, provider lentBusViewProvider, manualAdmission bool) []output.QueryViewRoot {

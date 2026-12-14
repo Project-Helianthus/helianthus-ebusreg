@@ -46,13 +46,29 @@ type enhShutdown struct {
 	// done is closed once the Close has returned and the write deadline expiry launched by the fence ended.
 	done chan struct{}
 	err  error
+	// expiry is closed by the write deadline call itself once that call has returned; it is nil when the
+	// shutdown launched none. It is published before the Close goroutine starts, so it is read only after closed.
+	expiry <-chan struct{}
 }
 
 func newEnhShutdown(closeTransport func() error, beforeClose func(), gate *enhWireGate) *enhShutdown {
 	return &enhShutdown{closeTransport: closeTransport, beforeClose: beforeClose, gate: gate, closed: make(chan struct{}), done: make(chan struct{})}
 }
 
-func (s *enhShutdown) begin() {
+func (s *enhShutdown) begin() { s.start(true) }
+
+// rollback closes the connection of an instance whose start failed before its active substrate was installed.
+// Nothing was admitted to the bus at that point, so the retirement is set synchronously without launching a
+// write deadline call for work that never existed; the failure reporting stop, the single Close and the join of
+// its result are those of begin. When a shutdown already began, rollback only joins it: that work is never
+// abandoned and the Close never runs twice.
+func (s *enhShutdown) rollback() error {
+	s.start(false)
+	<-s.done
+	return s.err
+}
+
+func (s *enhShutdown) start(expireWrites bool) {
 	s.once.Do(func() {
 		s.begun.Store(true)
 		if s.beforeClose != nil {
@@ -60,8 +76,13 @@ func (s *enhShutdown) begin() {
 		}
 		var expiry <-chan struct{}
 		if s.gate != nil {
-			expiry = s.gate.retirement.retire()
+			if expireWrites {
+				expiry = s.gate.retirement.retire()
+			} else {
+				s.gate.retirement.retireWithoutExpiry()
+			}
 		}
+		s.expiry = expiry
 		go func() {
 			defer close(s.done)
 			s.err = s.closeTransport()
@@ -86,7 +107,8 @@ func (s *enhShutdown) fence() {
 
 // outcome reports without waiting whether the transport's Close has returned, the exact error it returned, and
 // whether the expiry of the write deadline launched by the fence is still running. The two are separate work:
-// a Close that returned is never reported as outstanding because the expiry has not.
+// a Close that returned is never reported as outstanding because the expiry has not, and the expiry is reported
+// by the completion of its own deadline call, not by the later combined completion of the shutdown.
 func (s *enhShutdown) outcome() (returned bool, closeErr error, expiryRunning bool) {
 	if s == nil {
 		return false, nil, false
@@ -96,8 +118,11 @@ func (s *enhShutdown) outcome() (returned bool, closeErr error, expiryRunning bo
 	default:
 		return false, nil, false
 	}
+	if s.expiry == nil {
+		return true, s.err, false
+	}
 	select {
-	case <-s.done:
+	case <-s.expiry:
 		return true, s.err, false
 	default:
 		return true, s.err, true
@@ -168,6 +193,14 @@ func (r *enhRetirement) retire() <-chan struct{} {
 		_ = conn.SetWriteDeadline(time.Unix(1, 0))
 	}()
 	return expired
+}
+
+// retireWithoutExpiry sets the retirement and launches no write deadline call: the rollback of a start that
+// failed before any work was admitted has no write to interrupt.
+func (r *enhRetirement) retireWithoutExpiry() {
+	r.mu.Lock()
+	r.retired.Store(true)
+	r.mu.Unlock()
 }
 
 // track remembers the connection delivered by the latest dial; a connection dialed after the retirement

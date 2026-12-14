@@ -737,3 +737,69 @@ func TestStartupSelectionObserverIsRefusedWhileStartReportsAFailedAttempt(t *tes
 		t.Fatalf("a returned failed start must leave the key open to registration: %v", err)
 	}
 }
+
+// finishCancelObserver ends the start context from inside SelectionFinished, as a deadline that
+// expires during a slow host callback would.
+type finishCancelObserver struct {
+	*recordingStartupObserver
+	cancel context.CancelFunc
+}
+
+func (o finishCancelObserver) SelectionFinished(attempt int, provenance, outcome, conflict string, probeTargets int, elapsed time.Duration, finishedAt time.Time) {
+	o.recordingStartupObserver.SelectionFinished(attempt, provenance, outcome, conflict, probeTargets, elapsed, finishedAt)
+	o.cancel()
+}
+
+// A start context that ends during the SelectionFinished callback must not reject a source that was
+// already selected; the unobserved path admits it.
+func TestStartupSelectionObserverCallbackExpiringTheContextDoesNotRejectTheSelection(t *testing.T) {
+	built := constructAdmissionFlow(t, `{"protocol":"tcp-plain","scan_source":49}`, startupDirectOptions, nil, startupProbeReply)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	observer := finishCancelObserver{recordingStartupObserver: newRecordingStartupObserver(), cancel: cancel}
+	if err := built.factory.AttachStartupSelectionObserver(built.key, observer); err != nil {
+		t.Fatal(err)
+	}
+	cfg := built.cfg
+	hooks := built.factory.startupSourceHooksFor(built.key)
+	decision, _, err := built.selectInstanceStartupSource(ctx, cfg, built.sourceSelectionEngineConfig(cfg, owner.Substrate{}), nil, hooks, discoveryScanOptions{})
+	if err != nil {
+		t.Fatalf("selection after a callback that ended the context: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the callback did not end the context")
+	}
+	if decision.Source != 49 || decision.Method == "" {
+		t.Fatalf("decision = %+v, want the configured source admitted", decision)
+	}
+	if events := observer.snapshot(); len(events) != 1 || !events[0].finished || events[0].outcome != StartupSelectorNotRun {
+		t.Fatalf("events = %+v, want one finish without a selector run", events)
+	}
+}
+
+// The selector's own "no available source address" result is complete: a context that ended
+// afterwards does not turn it into a cancellation.
+func TestStartupSelectionRecorderKeepsNoAvailableSourceUnavailableWhenTheContextEnded(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		cancelled bool
+		want      string
+	}{
+		{"no source, context ended", &protocol.ErrNoAvailableSourceAddress{}, true, StartupSelectorUnavailable},
+		{"no source, context live", &protocol.ErrNoAvailableSourceAddress{}, false, StartupSelectorUnavailable},
+		{"wrapped no source, context ended", errors.Join(errors.New("wrap"), &protocol.ErrNoAvailableSourceAddress{}), true, StartupSelectorUnavailable},
+		{"other failure, context ended", context.Canceled, true, StartupSelectorCancelled},
+		{"other failure, context live", errors.New("failed"), false, StartupSelectorUnavailable},
+		{"selected, context ended", nil, true, StartupSelectorSelected},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := (&startupSelectionRegistration{observer: newRecordingStartupObserver()}).begin(nil)
+			recorder.selectorReturned(tc.err, tc.cancelled)
+			if recorder.outcome != tc.want {
+				t.Fatalf("outcome = %q, want %q", recorder.outcome, tc.want)
+			}
+		})
+	}
+}

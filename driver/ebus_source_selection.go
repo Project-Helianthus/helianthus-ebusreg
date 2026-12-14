@@ -166,14 +166,16 @@ func startStartupSourceLane(ctx context.Context, cfg owner.Config, substrate own
 	return &passiveLane{cancel: cancel, reconstructor: reconstructor}, nil
 }
 
-// selectStartupSource decides the startup addresses. A non-nil recorder observes the decision.
+// selectStartupSource decides the startup addresses. A non-nil recorder observes the selector run;
+// the caller reports the finished decision with finishStartupSelection.
 func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
-	decision, err := chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
-	if err == nil {
-		// The startup scan sanitizes and deduplicates the decision's targets; report that count.
-		rec.finish(len(sanitizeStartupProbeTargets(decision.ProbeTargets, decision.ScanSource, decision.Companion)))
-	}
-	return decision, err
+	return chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
+}
+
+// finishStartupSelection reports the decision to the recorder. The startup scan sanitizes and
+// deduplicates the decision's targets, so that count is reported.
+func finishStartupSelection(rec *startupSelectionRecorder, decision StartupSourceSelection) {
+	rec.finish(len(sanitizeStartupProbeTargets(decision.ProbeTargets, decision.ScanSource, decision.Companion)))
 }
 
 func chooseStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
@@ -234,7 +236,7 @@ func chooseStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 	} else if opts.auto {
 		rec.defaultPolicyStarted()
 		result, err := engine.SelectDefaultStartupSourceAddress(ctx)
-		rec.selectorReturned(err != nil, ctx.Err() != nil)
+		rec.selectorReturned(err, ctx.Err() != nil)
 		if err == nil {
 			rec.classify(StartupSelectionDefaultPolicy)
 			log.Printf("startup source selection candidate source=0x%02X companion_target=0x%02X provenance=source_selection_default_policy", result.Source, result.Companion)
@@ -304,7 +306,7 @@ func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (by
 	warmupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	result, err := selector.Select(warmupCtx)
-	rec.selectorReturned(err != nil, ctx.Err() != nil)
+	rec.selectorReturned(err, ctx.Err() != nil)
 	if err != nil {
 		log.Printf("startup source selection degraded reason=source_selection_failed err=%v", err)
 		return protocol.SourceAddressSelection{}, false, nil

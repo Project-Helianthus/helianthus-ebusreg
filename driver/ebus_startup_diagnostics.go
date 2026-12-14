@@ -1,11 +1,13 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -173,16 +175,18 @@ func (recorder *startupSelectionRecorder) defaultPolicyStarted() {
 }
 
 // selectorReturned records the selector's own end time and outcome. cancelled is true when the
-// start context had ended; it matters only when the selector failed.
-func (recorder *startupSelectionRecorder) selectorReturned(failed, cancelled bool) {
+// start context had ended; it matters only when the selector failed with an error other than the
+// selector's own "no available source address" result, which is complete and stays unavailable.
+func (recorder *startupSelectionRecorder) selectorReturned(selectorErr error, cancelled bool) {
 	if recorder == nil {
 		return
 	}
 	recorder.selectorEnd = recorder.now()
+	var noSource *protocol.ErrNoAvailableSourceAddress
 	switch {
-	case !failed:
+	case selectorErr == nil:
 		recorder.outcome = StartupSelectorSelected
-	case cancelled:
+	case cancelled && !errors.As(selectorErr, &noSource):
 		recorder.outcome = StartupSelectorCancelled
 	default:
 		recorder.outcome = StartupSelectorUnavailable

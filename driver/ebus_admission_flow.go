@@ -40,8 +40,11 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	if err != nil {
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, err), err
 	}
-	if err := ctx.Err(); err != nil {
-		return decision, nil, err
+	// The context is read before the observer runs, so a slow callback cannot expire it for admission.
+	ctxErr := ctx.Err()
+	finishStartupSelection(rec, decision)
+	if ctxErr != nil {
+		return decision, nil, ctxErr
 	}
 	if !admissionReleasesBarrier(passive, decision) {
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate")), nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -304,20 +305,22 @@ func TestENHFenceRefusesAStartPausedBeforeTheWire(t *testing.T) {
 	}
 }
 
-// A connection that stalls in SetWriteDeadline must delay neither the fence, the suspension of admission nor
-// the interrupting close: the expiry of the deadline runs beside them.
-func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
+// holdENHFenceDeadline starts the fixture, arms the hold on the next write deadline, starts the withdrawal
+// and returns once the fence returned while the expiry is held inside the connection's SetWriteDeadline and
+// the interrupting close reached the connection. Fence, suspension of admission and close proceed beside the
+// held call; the caller releases it.
+func holdENHFenceDeadline(t *testing.T) (*enhShutdownFixture, func()) {
+	t.Helper()
 	releaseDeadline := make(chan struct{})
 	releaseDeadlineOnce := sync.OnceFunc(func() { close(releaseDeadline) })
 	fixture := startENHShutdownFixture(t, false, func(c *countingENHConn) {
 		c.entered = make(chan struct{})
 		c.deadlineEntered, c.deadlineRelease = make(chan struct{}), releaseDeadline
 	})
-	defer releaseDeadlineOnce()
+	t.Cleanup(releaseDeadlineOnce)
 	fixture.conn.holdDeadline.Store(true)
 
 	fenced := make(chan struct{})
-	started := time.Now()
 	go func() {
 		fixture.built.FenceWithdrawal()
 		close(fenced)
@@ -325,9 +328,6 @@ func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
 	waitStartupSignal(t, fixture.conn.deadlineEntered, "fence expiry held in the write deadline of the connection")
 	waitStartupSignal(t, fenced, "fence return while the write deadline is held")
 	waitStartupSignal(t, fixture.conn.entered, "close of the connection while the write deadline is held")
-	if elapsed := time.Since(started); elapsed >= 50*time.Millisecond {
-		t.Fatalf("withdrawal took %s while the write deadline was held", elapsed)
-	}
 	if !fixture.conn.heldDeadline.Before(time.Now()) {
 		t.Fatalf("the held call was not the expiry of the fence: %s", fixture.conn.heldDeadline)
 	}
@@ -337,10 +337,51 @@ func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
 	if state != "" {
 		t.Fatalf("admission state after the fence = %q", state)
 	}
+	return fixture, releaseDeadlineOnce
+}
 
-	releaseDeadlineOnce()
+// A connection that stalls in SetWriteDeadline must delay neither the fence, the suspension of admission nor
+// the interrupting close, but the expiry is work of the shutdown: while it is held Stop does not confirm and
+// no successor starts, and the predecessor joins and a successor starts once it returned.
+func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+
+	stop := stopInBackground(fixture.built)
+	report := receiveStopReport(t, stop)
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with the write deadline held = %+v", report)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	replacement, err := fixture.built.factory.Construct(ctx, fixture.plan)
+	cancel()
+	if replacement != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Construct while the write deadline was held = %v, %v", replacement, err)
+	}
+	if scanSignalClosed(fixture.built.run.joined) {
+		t.Fatal("the generation joined while its write deadline expiry was held")
+	}
+
+	releaseDeadline()
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	next, err := fixture.built.factory.Construct(ctx, fixture.plan)
+	if err != nil || next == nil || next == semdriver.Instance(fixture.built) {
+		t.Fatalf("Construct after the write deadline returned = %v, %v", next, err)
+	}
+	fixture.requireRetired(t)
+}
+
+// A write deadline expiry that returns within the close proof budget leaves Stop confirmed.
+func TestENHStopConfirmsWhenTheWriteDeadlineReturnsInTheBudget(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+
 	stopStarted := time.Now()
-	requireConfirmedWithin(t, fixture.built.Stop(context.Background()), stopStarted)
+	stop := stopInBackground(fixture.built)
+	releaseDeadline()
+	requireConfirmedWithin(t, receiveStopReport(t, stop), stopStarted)
 	fixture.requireRetired(t)
 }
 

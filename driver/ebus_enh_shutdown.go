@@ -56,12 +56,16 @@ func (s *enhShutdown) begin() {
 		if s.beforeClose != nil {
 			s.beforeClose()
 		}
+		var expiry <-chan struct{}
 		if s.gate != nil {
-			s.gate.retirement.retire()
+			expiry = s.gate.retirement.retire()
 		}
 		go func() {
 			defer close(s.done)
 			s.err = s.closeTransport()
+			if expiry != nil {
+				<-expiry
+			}
 		}()
 	})
 }
@@ -77,7 +81,8 @@ func (s *enhShutdown) fence() {
 	s.begin()
 }
 
-// close starts the close when no fence did and returns the result of the one Close.
+// close starts the close when no fence did and returns the result of the one Close once that Close and the
+// expiry of the write deadline launched by the fence have both returned.
 func (s *enhShutdown) close() error {
 	s.begin()
 	<-s.done
@@ -121,14 +126,25 @@ type enhRetirement struct {
 // and the fence never waits for the connection, so a connection that stalls in SetWriteDeadline delays
 // that expiry only, never the fence, the suspension of admission or the close. Later deadline changes are
 // refused by the gated connection.
-func (r *enhRetirement) retire() {
+//
+// The expiry is asynchronous work owned by the shutdown: retire returns a channel that is closed once the
+// launched deadline call has returned (already closed when none was launched), so that the shutdown publishes
+// its completion only after that call ended.
+func (r *enhRetirement) retire() <-chan struct{} {
 	r.mu.Lock()
 	r.retired.Store(true)
 	conn := r.conn
 	r.mu.Unlock()
-	if conn != nil {
-		go func() { _ = conn.SetWriteDeadline(time.Unix(1, 0)) }()
+	expired := make(chan struct{})
+	if conn == nil {
+		close(expired)
+		return expired
 	}
+	go func() {
+		defer close(expired)
+		_ = conn.SetWriteDeadline(time.Unix(1, 0))
+	}()
+	return expired
 }
 
 // track remembers the connection delivered by the latest dial; a connection dialed after the retirement

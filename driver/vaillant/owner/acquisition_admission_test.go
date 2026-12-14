@@ -2,13 +2,16 @@ package owner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
 func TestAcquisitionDispatchChecksAdmissionAndAddressesBeforeSend(t *testing.T) {
@@ -383,5 +386,227 @@ func TestAcquisitionBindBoilerThermalRefusesAnAdmissionThatChangedWhileWaiting(t
 	poller.mu.Unlock()
 	if publisher != nil || !cached {
 		t.Fatalf("a refused bind touched the newer admission: publisher %v, flow cached %v", publisher, cached)
+	}
+}
+
+// replaceThermalHub is a synthetic hub that counts the withdrawal and upsert batches it commits. It
+// can refuse every transaction, or reject every withdrawal after the first one it committed.
+type replaceThermalHub struct {
+	recordingThermalHub
+	refuse           bool
+	rejectSecond     bool
+	withdrawals, ups int
+}
+
+func (h *replaceThermalHub) Begin(handle BoilerThermalHandle, asset semreg.AssetID) (BoilerThermalTransaction, error) {
+	if h.refuse {
+		return nil, errors.New("hub refused the transaction")
+	}
+	tx, err := h.recordingThermalHub.Begin(handle, asset)
+	return &replaceThermalTx{BoilerThermalTransaction: tx, hub: h}, err
+}
+
+type replaceThermalTx struct {
+	BoilerThermalTransaction
+	hub *replaceThermalHub
+}
+
+func (tx *replaceThermalTx) Apply(batch semreg.PublicationBatch, mono semreg.MonotonicPoint) error {
+	withdrawing := len(batch.FactWithdrawals) > 0
+	if withdrawing && tx.hub.rejectSecond && tx.hub.withdrawals >= 1 {
+		return errors.New("hub rejected the withdrawal")
+	}
+	if err := tx.BoilerThermalTransaction.Apply(batch, mono); err != nil {
+		return err
+	}
+	// A real hub reports a valid semantic revision for a snapshot that holds facts.
+	tx.hub.pending.Revisions.Semantic = "1"
+	if withdrawing {
+		tx.hub.withdrawals++
+	}
+	tx.hub.ups += len(batch.FactUpserts)
+	return nil
+}
+
+// unlockHookLocker runs one hook right after the next release of the boiler publication lock, on the
+// releasing goroutine: the exact point where a readback that was waiting for the lock can run.
+type unlockHookLocker struct {
+	sync.Locker
+	after func()
+}
+
+func (l *unlockHookLocker) Unlock() {
+	l.Locker.Unlock()
+	if after := l.after; after != nil {
+		l.after = nil
+		after()
+	}
+}
+
+type hookedPublication struct {
+	*vaillantSemanticPublication
+	lock *unlockHookLocker
+}
+
+func (p *hookedPublication) boilerPublishLock() sync.Locker { return p.lock }
+
+type replaceThermalFixture struct {
+	t        *testing.T
+	acquired *Acquisition
+	poller   *vaillantSemanticPoller
+	state    *retainedSemanticState
+	hub      *replaceThermalHub
+	lock     *unlockHookLocker
+	source   byte
+	tick     int64
+}
+
+func newReplaceThermalFixture(t *testing.T) *replaceThermalFixture {
+	t.Helper()
+	acquired := NewAcquisition(Config{}, Substrate{})
+	poller := acquired.poller
+	publication := publicationOwner(poller)
+	f := &replaceThermalFixture{t: t, acquired: acquired, poller: poller, state: publication.state, hub: &replaceThermalHub{}, source: 0x31}
+	f.lock = &unlockHookLocker{Locker: publication.boilerPublishLock()}
+	poller.publication = &hookedPublication{vaillantSemanticPublication: publication, lock: f.lock}
+	base := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
+	poller.nowFn = func() time.Time { return base.Add(time.Duration(f.tick) * time.Second) }
+	poller.mu.Lock()
+	poller.boilerAddress = 0x08
+	poller.mu.Unlock()
+	return f
+}
+
+func replaceThermalQualification(t *testing.T, handle recordingThermalHandle, binding semreg.NativeBindingID, source byte) string {
+	t.Helper()
+	id := boilerThermalIdentity{
+		Asset: "asset:synthetic-boiler", Source: handle.source, Epoch: handle.epoch, Generation: handle.generation,
+		Binding: binding, Service: "service:synthetic-boiler", Product: "synthetic-boiler-family", Profile: "boiler.synthetic",
+		Revision: "1", Codec: "DATA2c", ResponseForm: "operation_selector",
+		Initiator: source, Target: 0x08, PB: 0xb5, SB: 9, Operation: 0x0d, Selector: [2]byte{0x18, 0},
+	}
+	basis := boilerThermalEvidence(&boilerThermalObservation{Identity: id, Request: []byte{0x0d, 0x18, 0}})
+	encoded, err := json.Marshal(&boilerThermalBinding{Identity: id, Qualified: true, Basis: []semreg.EvidenceRef{basis}, Policy: semreg.FreshnessPolicy{
+		PolicyID: "policy:synthetic-boiler", Version: "1.0.0", FreshForNS: "10000000000", RetainForNS: "20000000000", MaxWallUncertaintyNS: "0",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// readback is a completed boiler flow read of the given raw value, followed by the publication that a
+// bound readback triggers once its read lock is released.
+func (f *replaceThermalFixture) readback(sixteenths uint16) {
+	f.t.Helper()
+	f.tick++
+	request := protocol.Frame{FrameType: protocol.FrameTypeInitiatorTarget, Source: f.source, Target: 0x08, Primary: 0xb5, Secondary: 9, Data: []byte{0x0d, 0x18, 0}}
+	f.poller.retainBoilerThermalRead(request, &protocol.Frame{Data: []byte{0x0d, 0x18, 0, byte(sixteenths), byte(sixteenths >> 8)}}, nil)
+	f.poller.publishBoilerStatus(semanticSnapshotSourceLive)
+}
+
+// assertFlow checks that the hub holds exactly the one fact of binding, at the kelvin coefficient, and
+// that the retained Celsius projection agrees with it. An empty binding means no fact and no projection.
+func (f *replaceThermalFixture) assertFlow(binding, kelvin string, celsius float64) {
+	f.t.Helper()
+	snapshot, _ := f.hub.Snapshot("asset:synthetic-boiler")
+	var got []string
+	for _, envelope := range snapshot.Facts {
+		for _, fact := range envelope.Candidates {
+			got = append(got, string(fact.CandidateID)+"="+fact.Value.Quantity.Number.Coefficient)
+		}
+	}
+	status := f.state.BoilerStatus()
+	projected := status != nil && status.State.FlowTemperatureC != nil
+	if binding == "" {
+		if len(got) != 0 || projected {
+			f.t.Fatalf("hub facts %v or projection %+v outlived the fact", got, status)
+		}
+		return
+	}
+	want := "candidate:boiler-flow:" + binding + "=" + kelvin
+	if len(got) != 1 || got[0] != want || !projected || *status.State.FlowTemperatureC != celsius {
+		f.t.Fatalf("hub facts = %v, projection = %+v, want [%s] and %g C", got, status, want, celsius)
+	}
+}
+
+// A replacement of the boiler flow publisher is one locked operation: a competing readback that runs
+// the moment the publication lock is released cannot republish the predecessor's fact, the hub sees
+// exactly one withdrawal, and a hub that rejects a second withdrawal changes nothing. A refusal keeps
+// the usable predecessor. Both entry points, a replacing bind and an admission, are exercised.
+func TestAcquisitionReplacesTheBoilerFlowPublisherInOneOperation(t *testing.T) {
+	first := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:first", generation: "1"}
+	second := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:second", generation: "2"}
+	for _, entry := range []struct {
+		name    string
+		source  byte
+		replace func(*replaceThermalFixture) error
+	}{
+		{"replacing bind", 0x31, func(f *replaceThermalFixture) error {
+			return f.acquired.BindBoilerThermal(0x31, 0x36, f.hub, second, replaceThermalQualification(f.t, second, "binding:second", 0x31))
+		}},
+		{"admission", 0x33, func(f *replaceThermalFixture) error { return f.acquired.AdmitChecked(0x33, 0x36, true) }},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			f := newReplaceThermalFixture(t)
+			if err := f.acquired.AdmitChecked(0x31, 0x36, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.acquired.BindBoilerThermal(0x31, 0x36, f.hub, first, replaceThermalQualification(t, first, "binding:first", 0x31)); err != nil {
+				t.Fatal(err)
+			}
+			f.readback(800)
+			f.assertFlow("binding:first", "32315", 50)
+			publisher, admission := f.poller.boilerThermal, f.acquired.admission
+
+			// A hub that refuses the withdrawal leaves the usable predecessor exactly as it was.
+			f.hub.refuse = true
+			if err := entry.replace(f); err == nil {
+				t.Fatal("replacement succeeded although the hub refused the withdrawal")
+			}
+			if f.poller.boilerThermal != publisher || f.acquired.admission != admission || admission.Err() != nil ||
+				publisher.binding == nil || publisher.good == nil || publisher.published == nil || publisher.hub != f.hub {
+				t.Fatalf("a refused replacement changed the predecessor: %+v", publisher)
+			}
+			if current, err := publisher.handle(); err != nil || current != first {
+				t.Fatalf("a refused replacement changed the callbacks: %v, %v", current, err)
+			}
+			assertAcquisitionAddresses(t, f.poller, 0x31, 0x36)
+			f.assertFlow("binding:first", "32315", 50)
+			f.hub.refuse = false
+			f.readback(832)
+			f.assertFlow("binding:first", "32515", 52)
+
+			// The retry succeeds while a readback runs at the first release of the publication lock,
+			// and the hub rejects any second withdrawal: the single locked withdrawal is all it sees.
+			f.hub.rejectSecond, f.hub.withdrawals, f.hub.ups = true, 0, 0
+			fired := false
+			f.lock.after = func() { fired = true; f.readback(848) }
+			if err := entry.replace(f); err != nil {
+				t.Fatalf("retried replacement = %v", err)
+			}
+			if !fired {
+				t.Fatal("the competing readback never ran")
+			}
+			if f.hub.withdrawals != 1 || f.hub.ups != 0 {
+				t.Fatalf("hub saw %d withdrawals and %d upserts, want exactly one withdrawal and no republication", f.hub.withdrawals, f.hub.ups)
+			}
+			f.assertFlow("", "", 0)
+			f.source = entry.source
+			if successor := f.poller.boilerThermal; successor != nil && (successor.good != nil || successor.attempt != nil || successor.published != nil ||
+				successor.binding != nil && successor.binding.Identity.Binding != "binding:second") {
+				t.Fatalf("the successor inherited predecessor data: %+v", successor)
+			}
+
+			// The successor publishes its own fact only, and the predecessor's never reappears.
+			if entry.source != 0x31 {
+				assertAcquisitionAddresses(t, f.poller, 0x33, 0x36)
+				if err := f.acquired.BindBoilerThermal(0x33, 0x36, f.hub, second, replaceThermalQualification(t, second, "binding:second", 0x33)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.readback(864)
+			f.assertFlow("binding:second", "32715", 54)
+		})
 	}
 }

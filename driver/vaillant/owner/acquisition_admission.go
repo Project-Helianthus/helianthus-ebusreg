@@ -165,10 +165,7 @@ func (a *Acquisition) AdmitChecked(source, companion byte, unbound bool) error {
 		return nil
 	}
 	// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
-	if err := a.withdrawPublishedBoilerThermal(); err != nil {
-		return err
-	}
-	if err := a.WithdrawBoilerThermal(); err != nil {
+	if err := a.retireBoilerThermal(); err != nil {
 		return err
 	}
 	poller.mu.Lock()
@@ -236,23 +233,17 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 
 	// A hub that rejects the withdrawal of the earlier fact leaves the earlier publisher, its
 	// qualification, observation and projection exactly as they were.
-	if err := a.withdrawPublishedBoilerThermal(); err != nil {
+	if err := a.retireBoilerThermal(); err != nil {
 		return err
 	}
-	withdrawErr := a.WithdrawBoilerThermal()
 	current := func() (BoilerThermalHandle, error) { return handle, nil }
 	pub := poller.attachBoilerThermal(hub, current)
 	lock := poller.boilerPublishLock()
 	lock.Lock()
 	pub.mu.Lock()
-	if withdrawErr != nil && pub.published != nil {
-		// The earlier fact is still in the hub: keep the earlier callbacks and the fact so that
-		// the host can retry, and report the failure instead of replacing the publisher.
-		pub.mu.Unlock()
-		lock.Unlock()
-		return withdrawErr
-	}
-	pub.published = nil
+	// A reading retained while the predecessor was being retired is the predecessor's, never the
+	// successor's.
+	pub.published, pub.attempt, pub.good = nil, nil, nil
 	pub.hub, pub.handle, pub.binding = hub, current, binding
 	pub.onWithheld = poller.clearBoilerThermalScalar
 	pub.suspended = func() bool {
@@ -347,42 +338,28 @@ func (a *Acquisition) BoilerThermalAdmission() context.Context {
 func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (bool, error) {
 	return a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
 		return bound != nil && (bound.generation == admission || admission == nil && bound.generation.Err() != nil)
-	})
+	}, false)
 }
 
-// withdrawPublishedBoilerThermal withdraws only the published fact. A hub that rejects the
-// withdrawal leaves the publisher, its qualification and its retained observation untouched.
-func (a *Acquisition) withdrawPublishedBoilerThermal() error {
-	poller := a.poller
-	poller.mu.Lock()
-	pub := poller.boilerThermal
-	poller.mu.Unlock()
-	if pub == nil {
-		return nil
-	}
-	lock := poller.boilerPublishLock()
-	lock.Lock()
-	defer lock.Unlock()
-	pub.mu.Lock()
-	defer pub.mu.Unlock()
-	if pub.published == nil {
-		return nil
-	}
-	wall, mono := pub.now()
-	pub.withdrawPublished(pub.currentHandle(), wall, mono)
-	if pub.published != nil {
-		return pub.lastError
-	}
-	return nil
+// retireBoilerThermal retires the earlier publisher's state in one operation under the boiler
+// publication lock and the publisher's lock: it withdraws the published fact and, only once the hub
+// accepted that, clears the qualification, the retained observation and the Celsius projection. No
+// readback can publish the earlier fact between the withdrawal and the clear. A hub that rejects the
+// withdrawal leaves everything exactly as it was and the rejection is returned.
+func (a *Acquisition) retireBoilerThermal() error {
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, true)
+	return err
 }
 
 // WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
 func (a *Acquisition) WithdrawBoilerThermal() error {
-	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true })
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, false)
 	return err
 }
 
-func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bool) (bool, error) {
+// withdrawBoilerThermal withdraws the published fact of the publisher when applies accepts its
+// install, and clears its state. With keepOnRefusal a rejected withdrawal clears nothing.
+func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bool, keepOnRefusal bool) (bool, error) {
 	poller := a.poller
 	poller.mu.Lock()
 	pub := poller.boilerThermal
@@ -401,6 +378,9 @@ func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bo
 	if pub.published != nil {
 		wall, mono := pub.now()
 		pub.withdrawPublished(pub.currentHandle(), wall, mono)
+		if keepOnRefusal && pub.published != nil && pub.lastError != nil {
+			return true, pub.lastError
+		}
 	}
 	pub.clearAdmission()
 	poller.clearBoilerThermalScalar()

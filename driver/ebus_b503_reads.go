@@ -31,7 +31,7 @@ func (f *Factory) ErrorHistory(key string, ctx context.Context, target byte) (B5
 
 // ErrorHistoryAt reads the error history at index. A nil index lets the device select the record.
 func (f *Factory) ErrorHistoryAt(key string, ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
-	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
+	acquired, ctx, err := f.historyAcquisition(key, ctx)
 	if err != nil {
 		return B503HistoryRecord{}, &B503ReadError{Message: err.Error()}
 	}
@@ -45,7 +45,7 @@ func (f *Factory) ServiceHistory(key string, ctx context.Context, target byte) (
 
 // ServiceHistoryAt reads the service history at index. A nil index lets the device select the record.
 func (f *Factory) ServiceHistoryAt(key string, ctx context.Context, target byte, index *byte) (B503HistoryRecord, *B503ReadError) {
-	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
+	acquired, ctx, err := f.historyAcquisition(key, ctx)
 	if err != nil {
 		return B503HistoryRecord{}, &B503ReadError{Message: err.Error()}
 	}
@@ -59,7 +59,7 @@ func (f *Factory) ErrorsHistoryList(key string, ctx context.Context, target byte
 
 // ErrorsHistoryListWithLimit reads indexes in order, stopping at the first failure. A nil limit uses the default.
 func (f *Factory) ErrorsHistoryListWithLimit(key string, ctx context.Context, target byte, limit *int) (B503HistoryList, *B503ReadError) {
-	acquired, err := f.runningAcquisition(semdriver.InstanceKey(key))
+	acquired, ctx, err := f.historyAcquisition(key, ctx)
 	if err != nil {
 		return B503HistoryList{}, &B503ReadError{Message: err.Error()}
 	}

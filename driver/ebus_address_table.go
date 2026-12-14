@@ -486,8 +486,9 @@ func (i *instance) startAddressTableLocked(source, companion byte) {
 	if inserter.runtimeStateObserver == nil && i.runtimeState != nil {
 		inserter.runtimeStateObserver = i.runtimeState.RefreshKnownBusMemberPresence
 	}
-	inserter.enrichmentRefreshFn = func() { acquired.EnqueueAdmittedDiscoveryRefresh(admission) }
-	ctx, bootstrap, done := i.runCtx, i.scanSignals.SemanticBootstrapReady, make(chan struct{})
+	bootstrap := i.ownedBootstrapFor(i.runCtx)
+	initialDiscovery := !i.stepped.enabled && !i.holdPolling && i.busAdmission.state != "degraded"
+	done := make(chan struct{})
 	previous := i.addressTableDone
 	i.addressTableDone = done
 	go func() {
@@ -496,30 +497,55 @@ func (i *instance) startAddressTableLocked(source, companion byte) {
 		if previous != nil {
 			<-previous
 		}
-		inserter.run(ctx, admission, sub.Events(), bootstrap, func(addr byte) {
+		inserter.run(admission, sub.Events(), bootstrap, initialDiscovery, func() {
+			acquired.EnqueueAdmittedDiscoveryRefresh(admission)
+		}, func(addr byte) {
 			acquired.EnqueueAdmittedAddressIdentityProbe(admission, addr)
 		})
 	}()
 }
 
-func (i *AddressTableInserter) run(ctx, admission context.Context, events <-chan engine.PassiveClassifiedEvent, bootstrap <-chan struct{}, probe func(byte)) {
-	for ctx.Err() == nil && admission.Err() == nil {
+func (i *AddressTableInserter) run(admission context.Context, events <-chan engine.PassiveClassifiedEvent, bootstrap ownedBootstrap, initialDiscovery bool, refresh func(), probe func(byte)) {
+	ready := bootstrap.ready
+	pendingRefresh := false
+	i.enrichmentRefreshFn = func() {
+		if bootstrap.available() && admission.Err() == nil {
+			pendingRefresh = false
+			refresh()
+		} else {
+			pendingRefresh = true
+		}
+	}
+	for bootstrap.ctx.Err() == nil && admission.Err() == nil {
 		select {
-		case <-ctx.Done():
+		case <-bootstrap.ctx.Done():
+			return
+		case <-bootstrap.stopping:
+			return
+		case <-bootstrap.lost:
+			return
+		case <-bootstrap.busDone:
 			return
 		case <-admission.Done():
 			return
-		case <-bootstrap:
-			bootstrap = nil
-			if ctx.Err() == nil && admission.Err() == nil {
-				i.enrichmentIdentityProbeFn = probe
+		case <-ready:
+			ready = nil
+			if bootstrap.available() && admission.Err() == nil {
+				if pendingRefresh && !initialDiscovery {
+					refresh()
+				}
+				i.enrichmentIdentityProbeFn = func(addr byte) {
+					if bootstrap.available() && admission.Err() == nil {
+						probe(addr)
+					}
+				}
 				i.BackfillUnidentifiedAddresses()
 			}
 		case event, open := <-events:
 			if !open {
 				return
 			}
-			if ctx.Err() == nil && admission.Err() == nil {
+			if bootstrap.ctx.Err() == nil && admission.Err() == nil {
 				i.OnPassiveClassifiedEvent(event)
 			}
 		}

@@ -202,12 +202,11 @@ func (a *Acquisition) AdmitGeneration(source, companion byte, unbound bool) (con
 		return a.bindAdmission(source, companion), nil
 	}
 	// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
-	if err := a.retireBoilerThermal(); err != nil {
+	// The retirement also detaches the publisher, in the same publication critical section, so an
+	// operation that selects the publisher afterwards sees none.
+	if err := a.retireAndDetachBoilerThermal(); err != nil {
 		return nil, err
 	}
-	poller.mu.Lock()
-	poller.boilerThermal = nil
-	poller.mu.Unlock()
 	return a.bindAdmission(source, companion), nil
 }
 
@@ -400,7 +399,7 @@ func (a *Acquisition) BoilerThermalAdmission() context.Context {
 func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (bool, error) {
 	return a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
 		return bound != nil && admission != nil && bound.generation == admission
-	}, false)
+	}, false, false)
 }
 
 // retireBoilerThermal retires the earlier publisher's state in one operation under the boiler
@@ -409,29 +408,41 @@ func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (boo
 // readback can publish the earlier fact between the withdrawal and the clear. A hub that rejects the
 // withdrawal leaves everything exactly as it was and the rejection is returned.
 func (a *Acquisition) retireBoilerThermal() error {
-	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, true)
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, true, false)
+	return err
+}
+
+// retireAndDetachBoilerThermal is retireBoilerThermal that, once the hub accepted the withdrawal,
+// also detaches the publisher from the poller before the publication lock is released. A rejected
+// withdrawal detaches nothing.
+func (a *Acquisition) retireAndDetachBoilerThermal() error {
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, true, true)
 	return err
 }
 
 // WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
 func (a *Acquisition) WithdrawBoilerThermal() error {
-	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, false)
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, false, false)
 	return err
 }
 
 // withdrawBoilerThermal withdraws the published fact of the publisher when applies accepts its
-// install, and clears its state. With keepOnRefusal a rejected withdrawal clears nothing.
-func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bool, keepOnRefusal bool) (bool, error) {
+// install, and clears its state. With keepOnRefusal a rejected withdrawal clears nothing. With
+// detach the publisher is also removed from the poller once the withdrawal completed. The publisher
+// is selected only after the boiler publication lock is held, so an operation that waited for the
+// lock never acts on a publisher a readmission detached meanwhile; the poller lock is released
+// before any other lock is taken.
+func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bool, keepOnRefusal, detach bool) (bool, error) {
 	poller := a.poller
+	lock := poller.boilerPublishLock()
+	lock.Lock()
+	defer lock.Unlock()
 	poller.mu.Lock()
 	pub := poller.boilerThermal
 	poller.mu.Unlock()
 	if pub == nil {
 		return false, nil
 	}
-	lock := poller.boilerPublishLock()
-	lock.Lock()
-	defer lock.Unlock()
 	pub.mu.Lock()
 	defer pub.mu.Unlock()
 	if !applies(a.boundThermal.Load()) {
@@ -450,6 +461,13 @@ func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bo
 		return true, pub.lastError
 	}
 	a.boundThermal.Store(nil)
+	if detach {
+		poller.mu.Lock()
+		if poller.boilerThermal == pub {
+			poller.boilerThermal = nil
+		}
+		poller.mu.Unlock()
+	}
 	return true, nil
 }
 

@@ -761,3 +761,76 @@ func TestBoilerFlowReadbackKeepsItsLifetimeAgainstACompetingWithheldPoll(t *test
 		})
 	}
 }
+
+// An explicit withdrawal that is waiting for the boiler publication lock selects its publisher only
+// once it holds the lock. A readmission that retires and detaches the earlier publisher meanwhile, and
+// then lets a fresh legacy Celsius value be refreshed, is never undone by the stale withdrawal: the
+// retained status and the native value stay, the earlier fact is really gone from the hub, and a
+// repeated withdrawal changes nothing. It holds for new and for the same addresses.
+func TestAcquisitionExplicitWithdrawalNeverClearsASuccessorThroughAStalePublisher(t *testing.T) {
+	for _, entry := range []struct {
+		name   string
+		source byte
+	}{{"new address", 0x33}, {"same address", 0x31}} {
+		t.Run(entry.name, func(t *testing.T) {
+			f := newBoundFlowFixture(t)
+			f.readback(800)
+			f.assertFlow("binding:first", "32315", 50)
+
+			hooked := &lockHookedPublication{vaillantSemanticPublication: f.poller.publication.(*hookedPublication).vaillantSemanticPublication}
+			hooked.lock = &lockHookLocker{Locker: hooked.vaillantSemanticPublication.boilerPublishLock()}
+			f.poller.publication = hooked
+
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			hooked.lock.before = func() {
+				close(entered)
+				<-release
+			}
+			go func() { done <- f.acquired.WithdrawBoilerThermal() }()
+			<-entered
+
+			// The readmission retires the earlier fact and detaches its publisher.
+			if err := f.acquired.AdmitChecked(entry.source, 0x36, true); err != nil {
+				t.Fatal(err)
+			}
+			f.assertFlow("", "", 0)
+			f.poller.mu.Lock()
+			detached := f.poller.boilerThermal == nil
+			f.poller.mu.Unlock()
+			if !detached {
+				t.Fatal("the readmission left the earlier publisher attached")
+			}
+			// A fresh legacy Celsius value is refreshed on the successor.
+			legacy := 41.5
+			pump := true
+			f.poller.mu.Lock()
+			f.poller.boiler = &vaillantBoilerSnapshot{FlowTemperatureC: &legacy, CentralHeatingPumpActive: &pump}
+			f.poller.boilerFlowCached = true
+			f.poller.boilerFlowObservedAt = f.poller.now()
+			f.poller.mu.Unlock()
+			f.poller.publishBoilerStatus(semanticSnapshotSourceLive)
+			assertBoilerStatusFlow(t, "legacy refresh", f.state.BoilerStatus(), 41.5)
+
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatalf("the stale withdrawal = %v", err)
+			}
+			assertBoilerStatusFlow(t, "status after the stale withdrawal", f.state.BoilerStatus(), 41.5)
+			f.poller.mu.Lock()
+			native := f.poller.boiler != nil && f.poller.boiler.FlowTemperatureC != nil && *f.poller.boiler.FlowTemperatureC == 41.5
+			f.poller.mu.Unlock()
+			if !native {
+				t.Fatal("the stale withdrawal cleared the successor's native flow value")
+			}
+			if f.hub.withdrawals != 1 {
+				t.Fatalf("hub saw %d withdrawals, want the one of the readmission", f.hub.withdrawals)
+			}
+			// A repeated explicit withdrawal is idempotent.
+			if err := f.acquired.WithdrawBoilerThermal(); err != nil {
+				t.Fatal(err)
+			}
+			assertBoilerStatusFlow(t, "status after the repeated withdrawal", f.state.BoilerStatus(), 41.5)
+			assertAcquisitionAddresses(t, f.poller, entry.source, 0x36)
+		})
+	}
+}

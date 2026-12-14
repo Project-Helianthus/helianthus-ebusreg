@@ -105,6 +105,8 @@ type ownedBoilerFlowSlot struct {
 	// afterStopWithdraw runs in the stop drain between its withdrawal and the check for a live binding;
 	// only tests set it.
 	afterStopWithdraw func()
+	// afterBoundFirstRead runs in bound between its first look at the slot and its second; only tests set it.
+	afterBoundFirstRead func()
 	// afterStopBound runs in the stop drain right after it read whether a binding exists; only tests set it.
 	afterStopBound func()
 	// afterWithdrawLive runs inside the start's Withdraw once it passed its liveness check, before it
@@ -119,9 +121,16 @@ func (s *ownedBoilerFlowSlot) retire() {
 	s.hub.Swap(nil).retire()
 }
 
-// bound reports whether a binding, or a Bind that may already publish through its hub, exists.
+// bound reports whether a binding, or a Bind that may already publish through its hub, exists. A Bind
+// stores installing before it publishes and transfers it to hub before it clears installing, so the
+// reader looks in the opposite order: installing first, hub second. A Bind that finishes between the two
+// looks is then seen in hub, and one that has not started cannot have published.
 func (s *ownedBoilerFlowSlot) bound() bool {
-	return s.hub.Load() != nil || s.installing.Load() != nil
+	installing := s.installing.Load() != nil
+	if s.afterBoundFirstRead != nil {
+		s.afterBoundFirstRead()
+	}
+	return installing || s.hub.Load() != nil
 }
 
 func (s *ownedBoilerFlowStart) live() error {

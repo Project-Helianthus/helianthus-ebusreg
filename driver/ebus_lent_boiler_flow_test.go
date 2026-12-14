@@ -357,3 +357,97 @@ func (tx *lentFlowTx) Commit() error {
 }
 
 func (*lentFlowTx) Abort() {}
+
+// A lent instance keeps its admission contract: a hub that rejects the withdrawal of the earlier fact
+// does not stop the replacement addresses from being admitted.
+func TestLentAdmitBindsReplacementWhileTheHubRejectsTheWithdrawal(t *testing.T) {
+	built, wire, clock := newLentBoilerFlowFixture(t)
+	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: first}
+	wire.replyMode.Store(1)
+	admitLentFlow(t, built, hub, 0x31, lentFlowQualification(first, "binding:first", 0x31))
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(2)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+	earlier := built.acquired.BoilerThermalAdmission()
+
+	hub.beginErr = errors.New("hub unavailable")
+	if err := built.factory.Admit(built.key, 0x33, 0x36); err != nil {
+		t.Fatalf("lent admit with a rejected withdrawal = %v, want the replacement admitted", err)
+	}
+	if now := built.acquired.BoilerThermalAdmission(); now == nil || now == earlier || now.Err() != nil || earlier.Err() == nil {
+		t.Fatal("the replacement admission was not installed in place of the earlier one")
+	}
+	if built.admissionState != "active" {
+		t.Fatalf("admission state = %q", built.admissionState)
+	}
+	hub.beginErr = nil
+}
+
+// A lent instance has no owned-flow slot, so the stop keeps the single withdrawal attempt it always made:
+// a hub that refuses only the first one leaves the close unconfirmed with that error, and is not asked
+// again to settle it.
+func TestLentStopKeepsItsSingleWithdrawalAttempt(t *testing.T) {
+	// The lent fixture of the lent tests, except that its cleanup does not judge the stop the test makes.
+	wire := &lentFlowWire{steppedPassWire: steppedPassWire{requested: make(chan struct{})}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
+	bus.Run(ctx)
+	devices := registry.NewDeviceRegistry(nil)
+	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
+	lent := NewLentFactory(func(context.Context) (any, any, any, any, func() int, func() string, error) {
+		return devices, bus, wire, nil, nil, nil, nil
+	})
+	built := constructHeld(t, lent, planInstance(t, lent, "lent-flow", 0x31, time.Second))
+	built.HoldPolling()
+	clock := new(atomic.Int64)
+	start := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
+	built.SetPollTiming(func() time.Time { return start.Add(time.Duration(clock.Load())) }, func(context.Context, time.Duration) bool { return true })
+	awaitFactoryAdmission(t, built)
+	if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { built.Stop(context.Background()) })
+	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: first}
+	wire.replyMode.Store(1)
+	// The hub counts its transactions from the moment it is armed and refuses only the first one.
+	refused := errors.New("hub refused the first withdrawal")
+	var armed atomic.Bool
+	var attempts atomic.Int32
+	begin := func(handle any, asset semreg.AssetID) (any, error) {
+		if armed.Load() && attempts.Add(1) == 1 {
+			return nil, refused
+		}
+		return hub.begin(handle, asset)
+	}
+	if err := built.factory.AdmitLentBoilerFlow(built.key, 0x31, 0x15, first, lentFlowQualification(first, "binding:first", 0x31),
+		hub.declare, begin, hub.readAdmitted, hub.snapshot); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(2)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+	if built.ownedFlow.bound() {
+		t.Fatal("a lent instance has an owned-flow binding")
+	}
+
+	armed.Store(true)
+	report := built.Stop(context.Background())
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("the stop asked the lent hub %d times to withdraw, want its single attempt", got)
+	}
+	if report.Confirmed || !errors.Is(report.Err, refused) {
+		t.Fatalf("Stop = %+v, want the unconfirmed close with the refused withdrawal", report)
+	}
+	if len(hub.state.Facts) != 1 {
+		t.Fatalf("the refused withdrawal removed the fact: %+v", hub.state.Facts)
+	}
+}

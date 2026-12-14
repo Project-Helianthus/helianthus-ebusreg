@@ -381,6 +381,46 @@ func TestStopKeepsTheMissedCloseDeadlineWhenTheOutcomeIsAlreadyComplete(t *testi
 	fixture.requireRetired(t)
 }
 
+// The close step times out and the failing Close returns between the timeout snapshot and the stop's second
+// observation. The barrier releases the stalled Close and waits for the close step to end, so the second
+// observation sees the ended step. Both Stop reports, the one of the stop and a repeat after the join, keep
+// the timeout and carry the concrete Close error; neither is a confirmation.
+func TestStopKeepsTheCloseErrorWhenTheCloseStepEndsAfterTheTimeoutSnapshot(t *testing.T) {
+	closeEntered, closeRelease := make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeRelease) })
+	closeErr := errors.New("stalled close failed")
+	built, _ := startStopBoundsFixture(t, func() error {
+		close(closeEntered)
+		<-closeRelease
+		return closeErr
+	})
+	t.Cleanup(releaseClose)
+	observedEnd := make(chan bool, 1)
+	built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseClose()
+		select {
+		case <-closed:
+			observedEnd <- true
+		case <-time.After(5 * time.Second):
+			observedEnd <- false
+		}
+	}
+	stop := stopInBackground(built)
+	waitStartupSignal(t, closeEntered, "stalled transport close")
+	report := receiveStopReport(t, stop)
+	if !<-observedEnd {
+		t.Fatal("the close step did not end between the snapshot and its second observation")
+	}
+	waitStartupSignal(t, built.run.joined, "predecessor join")
+	repeat := built.Stop(context.Background())
+	for name, got := range map[string]semdriver.CloseReport{"first": report, "repeat": repeat} {
+		if got.Confirmed || !errors.Is(got.Err, closeErr) || !errors.Is(got.Err, context.DeadlineExceeded) ||
+			!strings.Contains(got.Err.Error(), "transport close was not proven") {
+			t.Fatalf("%s Stop with a failing close that ended after the snapshot = %+v", name, got)
+		}
+	}
+}
+
 // closeTimeoutOutcome never drops the deadline cause and carries the concrete Close error when one returned.
 func TestCloseTimeoutOutcomeKeepsTheDeadline(t *testing.T) {
 	deadline := context.DeadlineExceeded

@@ -226,7 +226,12 @@ func closeTimeoutOutcome(deadline error, returned bool, closeErr error, expiryRu
 func closeStepError(closeWaitErr, publishedCloseErr, expiryErr error, closeStepEnded bool, closeErr error) error {
 	switch {
 	case closeWaitErr != nil:
-		return fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr)
+		// A close step that ended after the timeout snapshot contributes its concrete error beside the timeout.
+		notProven := fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr)
+		if closeStepEnded {
+			return errors.Join(notProven, closeErr)
+		}
+		return notProven
 	case expiryErr != nil:
 		return errors.Join(publishedCloseErr, expiryErr)
 	case closeStepEnded:

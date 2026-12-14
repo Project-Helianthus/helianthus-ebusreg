@@ -47,6 +47,8 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 		started := time.Now()
 		fixture.built.FenceWithdrawal()
 		waitSubstrate(t, "interrupted arbitration", func() bool { return fixture.conn.closes.Load() == 1 })
+		// The withdrawal's own close is not a connection loss: the failure signal stays open before Stop.
+		assertNoTerminalFailure(t, fixture.built)
 		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
 		fixture.requireRetired(t)
 		if report := fixture.built.Stop(context.Background()); !report.Confirmed || report.Err != nil {

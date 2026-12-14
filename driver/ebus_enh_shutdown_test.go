@@ -355,3 +355,28 @@ func TestENHShutdownJoinsFenceAndCloseIntoOneClose(t *testing.T) {
 		t.Fatalf("calls=%d order=%v", calls.Load(), order)
 	}
 }
+
+func TestENHFenceReturnsOnlyAfterTheCloseRan(t *testing.T) {
+	var closed atomic.Bool
+	var stopped atomic.Bool
+	shutdown := newEnhShutdown(func() error {
+		time.Sleep(20 * time.Millisecond)
+		closed.Store(true)
+		return nil
+	}, func() { stopped.Store(true) })
+	shutdown.fence()
+	if !stopped.Load() || !closed.Load() {
+		t.Fatalf("fence returned with failure stopped=%v, transport closed=%v", stopped.Load(), closed.Load())
+	}
+}
+
+func TestENHFenceSettleIsBounded(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	shutdown := newEnhShutdown(func() error { <-release; return nil }, nil)
+	started := time.Now()
+	shutdown.fence()
+	if elapsed := time.Since(started); elapsed > 10*enhFenceSettle {
+		t.Fatalf("fence waited %s for a stalled close", elapsed)
+	}
+}

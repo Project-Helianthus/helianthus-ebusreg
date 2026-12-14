@@ -355,6 +355,9 @@ func TestStopKeepsTheExpiryOfTheTimeoutSnapshotWhenTheCloseStepEndsLater(t *test
 // neither operation is still running.
 func TestStopKeepsTheMissedCloseDeadlineWhenTheOutcomeIsAlreadyComplete(t *testing.T) {
 	fixture, releaseDeadline := holdENHFenceDeadline(t)
+	// The Close already returned before the stop began; only the expiry runs past the deadline. The diagnostic
+	// attributes the missed deadline to the combined proof and does not say that both finished late.
+	waitStartupSignal(t, fixture.built.enh.closed, "close of the connection before the stop")
 	bothDone := make(chan bool, 1)
 	fixture.built.beforeCloseOutcome = func() {
 		releaseDeadline()
@@ -373,6 +376,8 @@ func TestStopKeepsTheMissedCloseDeadlineWhenTheOutcomeIsAlreadyComplete(t *testi
 	if report.Confirmed || report.Err == nil ||
 		!errors.Is(report.Err, context.DeadlineExceeded) ||
 		!strings.Contains(report.Err.Error(), "close proof missed its deadline") ||
+		!strings.Contains(report.Err.Error(), "had both finished when it was observed") ||
+		strings.Contains(report.Err.Error(), "finished after it") ||
 		strings.Contains(report.Err.Error(), "did not finish") ||
 		strings.Contains(report.Err.Error(), "transport close was not proven") {
 		t.Fatalf("Stop with both operations done before the sample = %+v", report)
@@ -421,6 +426,61 @@ func TestStopKeepsTheCloseErrorWhenTheCloseStepEndsAfterTheTimeoutSnapshot(t *te
 	}
 }
 
+// The close step times out while the transport's Close is held and the write deadline expiry is held too. The
+// failing Close returns after the timeout snapshot, but the combined completion stays open because the expiry
+// is still held, so only the Close outcome the shutdown published can carry its error. The barrier releases the
+// Close and waits for the shutdown's own Close completion, and keeps the expiry held until the first report
+// exists. The first Stop and a repeat after the join both carry the concrete Close error and the deadline.
+func TestStopKeepsTheCloseErrorWhenOnlyTheExpiryKeepsTheCloseStepOpen(t *testing.T) {
+	closeErr := errors.New("close failed after the snapshot")
+	release := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(release) })
+	fixture, releaseDeadline := holdENHFenceDeadlineWith(t, func(c *countingENHConn) {
+		c.closeErr, c.gate = closeErr, release
+	})
+	t.Cleanup(releaseClose)
+	observed := make(chan bool, 1)
+	fixture.built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseClose()
+		select {
+		case <-fixture.built.enh.closed:
+			select {
+			case <-closed:
+				observed <- false
+			default:
+				observed <- true
+			}
+		case <-time.After(5 * time.Second):
+			observed <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-observed {
+		t.Fatal("the Close did not return, with the expiry held, between the snapshot and the final observation")
+	}
+	releaseDeadline()
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	repeat := fixture.built.Stop(context.Background())
+	for name, got := range map[string]semdriver.CloseReport{"first": report, "repeat": repeat} {
+		if got.Confirmed || !errors.Is(got.Err, closeErr) || !errors.Is(got.Err, context.DeadlineExceeded) {
+			t.Fatalf("%s Stop with a Close that failed after the snapshot, expiry held = %+v", name, got)
+		}
+	}
+}
+
+// closeStepError carries a Close that returned after the snapshot beside the timeout, once.
+func TestCloseStepErrorCarriesALateCloseOutcome(t *testing.T) {
+	late := errors.New("late close failed")
+	got := closeStepError(context.DeadlineExceeded, nil, nil, false, nil, late)
+	if !errors.Is(got, context.DeadlineExceeded) || !errors.Is(got, late) {
+		t.Fatalf("late close outcome = %v", got)
+	}
+	if got := closeStepError(context.DeadlineExceeded, nil, nil, false, nil, nil); !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("no late outcome = %v", got)
+	}
+}
+
 // closeTimeoutOutcome never drops the deadline cause and carries the concrete Close error when one returned.
 func TestCloseTimeoutOutcomeKeepsTheDeadline(t *testing.T) {
 	deadline := context.DeadlineExceeded
@@ -436,7 +496,7 @@ func TestCloseTimeoutOutcomeKeepsTheDeadline(t *testing.T) {
 	if wait != nil || !errors.Is(pub, closeErr) || !errors.Is(expiry, deadline) || strings.Contains(expiry.Error(), "did not finish") {
 		t.Fatalf("both done = %v, %v, %v", wait, pub, expiry)
 	}
-	report := closeStepError(wait, pub, expiry, true, closeErr)
+	report := closeStepError(wait, pub, expiry, true, closeErr, nil)
 	if !errors.Is(report, deadline) || !errors.Is(report, closeErr) {
 		t.Fatalf("report with both done = %v", report)
 	}
@@ -499,7 +559,7 @@ func TestCloseStepErrorOutcomes(t *testing.T) {
 		{name: "close returned, step not yet ended", pub: closeErr, want: []error{closeErr}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := closeStepError(tc.wait, tc.pub, tc.expiry, tc.ended, tc.closeErr)
+			got := closeStepError(tc.wait, tc.pub, tc.expiry, tc.ended, tc.closeErr, nil)
 			if len(tc.want) == 0 {
 				if got != nil {
 					t.Fatalf("got %v, want nil", got)

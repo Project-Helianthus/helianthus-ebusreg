@@ -25,7 +25,10 @@ type instanceRun struct {
 	// withdrawPending is the rejected withdrawal of the owned boiler flow fact at stop. The fact is
 	// still in the hub, so the start's Withdraw retries it and the key is not reusable before that.
 	withdrawPending error
-	rolloutBus      *protocol.Bus
+	// flowSettled is set once the hub accepted the withdrawal of the fact of this start, after which a
+	// rejection the stop saw earlier is stale and is not recorded.
+	flowSettled bool
+	rolloutBus  *protocol.Bus
 }
 
 func (i *instance) startGeneration(ctx context.Context, session semdriver.Session) error {
@@ -150,8 +153,11 @@ func (run *instanceRun) stop(i *instance) {
 	if pending != nil {
 		run.cleanupErr = errors.Join(i.stopRestErr, closeErr)
 	}
+	if i.ownedFlow.beforeStopRecord != nil {
+		i.ownedFlow.beforeStopRecord()
+	}
 	i.factory.mu.Lock()
-	if pending != nil {
+	if pending != nil && !run.flowSettled {
 		run.withdrawPending = pending
 	}
 	i.retireRolloutLocked(run)
@@ -222,8 +228,9 @@ func (i *instance) drainOwnedWork() error {
 	if i.ownedFlow.afterStopWithdraw != nil {
 		i.ownedFlow.afterStopWithdraw()
 	}
-	if withdrawErr != nil && !i.ownedFlow.bound() {
-		// An overlapping fence cleanup withdrew the fact through the hub and retired the binding after
+	if withdrawErr != nil && !substrate.Lent && !i.ownedFlow.bound() {
+		// Only an owning instance has a slot that a fence cleanup can settle; a lent instance keeps its
+		// single withdrawal attempt and its error. An overlapping fence cleanup withdrew the fact through the hub and retired the binding after
 		// this withdrawal failed: the rejection was transient and nothing is left to retry. Asking the
 		// owner again reports the fact's real state, which is nil once it is gone.
 		withdrawErr = acquired.WithdrawBoilerThermal()

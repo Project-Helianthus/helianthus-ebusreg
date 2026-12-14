@@ -26,12 +26,18 @@ import (
 // degraded, withdrawn or has other addresses. Every admission begins without a binding, so after a new
 // active admission bind again; until then the instance reads and publishes the flow as one without a
 // hub does. A withdrawal, a failed active probe, a fence, a stop or a newer admission
-// end the binding; nothing is published through it afterwards. A fence, Withdraw or replacing Bind whose
+// end the binding; nothing is published through it afterwards. The functions belong to the start, not to
+// an admission: when the same addresses are admitted again, the host calls Bind again on the same
+// OwnedBoilerFlow with the handle its hub still honours. No new handle or admission token is needed, the
+// bind reads and republishes nothing of the earlier admission, and the next fresh reading publishes. A
+// handle the hub revoked is not checked by Bind, which does not call the hub; it never publishes, and a
+// valid handle replaces it by a later Bind. A fence, Withdraw or replacing Bind whose
 // hub rejects the withdrawal of the published fact keeps the callbacks and the fact, so the host can
 // retry Withdraw or Bind; Factory.Admit then fails too and leaves the earlier admission in place until
 // the hub accepts the withdrawal. A Stop whose withdrawal the hub rejects does the same: the callbacks
 // stay, the start's Withdraw (the only call a stopped start honours) retries the withdrawal, and the key
-// cannot be constructed again before the hub accepted it. A fence cleanup never reaches a binding
+// cannot be constructed again before the hub accepted it, through that Withdraw or through the cleanup
+// of a Bind that overlapped the Stop and removed the fact itself. A fence cleanup never reaches a binding
 // installed after the fence.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
@@ -99,6 +105,9 @@ type ownedBoilerFlowSlot struct {
 	// afterStopWithdraw runs in the stop drain between its withdrawal and the check for a live binding;
 	// only tests set it.
 	afterStopWithdraw func()
+	// beforeStopRecord runs when the stop has finished its work and is about to record its pending
+	// withdrawal; only tests set it.
+	beforeStopRecord func()
 }
 
 func (s *ownedBoilerFlowSlot) retire() {
@@ -169,6 +178,9 @@ func (s *ownedBoilerFlowStart) bind(
 		}
 		slot.hub.CompareAndSwap(hub, nil)
 		hub.retire()
+		// The fact is gone: a Stop that overlapped this Bind and could not withdraw it, in either order
+		// of the two, must not leave the key waiting for a Withdraw that has nothing to remove.
+		s.settleWithdrawal()
 		return err
 	}
 	return nil
@@ -183,6 +195,20 @@ func (s *ownedBoilerFlowStart) keepWithdrawal(err error) {
 	defer f.mu.Unlock()
 	if f.instances[i.key] == i && i.run == s.run && s.run.withdrawPending == nil {
 		s.run.withdrawPending = err
+	}
+}
+
+// settleWithdrawal records that the hub accepted the withdrawal of the fact of this exact start, so the
+// pending rejection of an overlapping Stop is stale: the one recorded already is dropped and one the
+// stop records later is not kept. Another start or a replaced instance is left alone.
+func (s *ownedBoilerFlowStart) settleWithdrawal() {
+	i := s.instance
+	f := i.factory
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.instances[i.key] == i && i.run == s.run {
+		s.run.flowSettled = true
+		s.run.withdrawPending = nil
 	}
 }
 
@@ -218,9 +244,7 @@ func (s *ownedBoilerFlowStart) withdrawAfterStop(notLive error) error {
 		return err
 	}
 	i.ownedFlow.retire()
-	f.mu.Lock()
-	s.run.withdrawPending = nil
-	f.mu.Unlock()
+	s.settleWithdrawal()
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -510,60 +512,272 @@ func TestOwnedBoilerFlowStopKeepsTheWithdrawalRetryForTheStart(t *testing.T) {
 // A Bind whose publisher is installed, and which published, before a Stop completes while the hub
 // rejects the withdrawal must not lose the withdrawal: the stop sees the Bind's hub, the Bind keeps
 // the callbacks instead of discarding the error, the key stays unusable, and the original Withdraw
-// removes the fact once the hub accepts it.
+// removes the fact once the hub accepts it. When the hub recovers before the Bind's own cleanup the
+// cleanup removes the fact, and the Stop's rejection is stale whether the stop recorded it before or
+// after that cleanup: the key is constructible again without a Withdraw, while the Stop report, which
+// was true when it was given, stays as it was.
 func TestOwnedBoilerFlowStopDuringBindKeepsTheWithdrawalRetry(t *testing.T) {
-	factory := newOwnedFlowFactory(t)
-	run := factory.construct("stop-during-bind")
-	if err := run.built.Start(context.Background(), newIndexedSession(run.built.key)); err != nil {
+	const (
+		hubStaysDown = iota
+		recoversAfterStopReturned
+		recoversBeforeStopRecords
+	)
+	for _, mode := range []int{hubStaysDown, recoversAfterStopReturned, recoversBeforeStopRecords} {
+		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
+			factory := newOwnedFlowFactory(t)
+			run := factory.construct("stop-during-bind")
+			if err := run.built.Start(context.Background(), newIndexedSession(run.built.key)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { run.built.Stop(context.Background()) })
+			receiveAdmissionEvent(t, run.notices, admissionNotice{0x31, 0, "explicit_validate_only"})
+			receiveAdmissionEvent(t, run.transitions, admissionTransition{"active", 0x31, 0, "explicit_validate_only"})
+			built, wire := run.built, factory.wire(0)
+			handle := ownedFlowHandle("epoch:first", "1")
+			host := newOwnedFlowHost(handle)
+			assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+			wire.drainRequests()
+			flow := openOwnedFlow(t, run)
+			wire.replyMode.Store(2)
+
+			hubDown := errors.New("hub rejected the withdrawal")
+			var stopReport semdriver.CloseReport
+			var installed *ownedBoilerFlowHub
+			var settle func()
+			batches := 0
+			built.ownedFlow.afterInstall = func() {
+				installed = built.ownedFlow.installing.Load()
+				assertLentFlowRead(t, built, wire)
+				assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+				batches = len(host.hub.batches)
+				host.hub.beginErr = hubDown
+				if mode != recoversBeforeStopRecords {
+					stopReport = built.Stop(context.Background())
+					if mode == recoversAfterStopReturned {
+						host.hub.beginErr = nil
+					}
+					return
+				}
+				// The stop has decided to keep the withdrawal; the Bind's cleanup runs before it records that.
+				reached, release := make(chan struct{}), make(chan struct{})
+				stopped := make(chan semdriver.CloseReport, 1)
+				built.ownedFlow.beforeStopRecord = func() {
+					close(reached)
+					<-release
+				}
+				go func() { stopped <- built.Stop(context.Background()) }()
+				<-reached
+				host.hub.beginErr = nil
+				settle = func() {
+					close(release)
+					stopReport = <-stopped
+				}
+			}
+			err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31))
+			built.ownedFlow.afterInstall = nil
+			if settle != nil {
+				settle()
+			}
+			built.ownedFlow.beforeStopRecord = nil
+			if err == nil || (mode == hubStaysDown) != errors.Is(err, hubDown) {
+				t.Fatalf("Bind after the stop = %v, want the rejected withdrawal reported only while the hub is down", err)
+			}
+			if stopReport.Confirmed || !errors.Is(stopReport.Err, hubDown) {
+				t.Fatalf("Stop = %+v, want the rejected withdrawal reported", stopReport)
+			}
+
+			if mode != hubStaysDown {
+				assertLentFlowAbsent(t, built, host.hub)
+				if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+					t.Fatalf("the Bind's cleanup did not withdraw the fact exactly once: %+v", host.hub.batches[batches:])
+				}
+				if !installed.retired.Load() || built.ownedFlow.hub.Load() != nil {
+					t.Fatal("the cleanup left the binding live")
+				}
+				successor := factory.successor(run)
+				factory.startRun(successor)
+				if err := flow.Withdraw(); err == nil || len(host.hub.batches) != batches+1 {
+					t.Fatalf("the predecessor's start withdrew again or through its successor: %v", err)
+				}
+				return
+			}
+
+			if installed == nil || built.ownedFlow.hub.Load() != installed || installed.retired.Load() {
+				t.Fatal("the callbacks needed to retry were retired")
+			}
+			if len(host.hub.state.Facts) != 1 {
+				t.Fatalf("the fact left the hub although its withdrawal failed: %+v", host.hub.state.Facts)
+			}
+			if _, err := factory.Construct(context.Background(), run.plan); !errors.Is(err, hubDown) {
+				t.Fatalf("same-key construction before the withdrawal = %v, want the pending withdrawal", err)
+			}
+
+			host.hub.beginErr = nil
+			if err := flow.Withdraw(); err != nil {
+				t.Fatalf("retry after the hub recovered = %v", err)
+			}
+			assertLentFlowAbsent(t, built, host.hub)
+			if !installed.retired.Load() || built.ownedFlow.hub.Load() != nil {
+				t.Fatal("the accepted retry left the binding live")
+			}
+			successor := factory.successor(run)
+			factory.startRun(successor)
+		})
+	}
+}
+
+// A lent instance has no owned-flow slot, so the stop keeps the single withdrawal attempt it always made:
+// a hub that refuses only the first one leaves the close unconfirmed with that error, and is not asked
+// again to settle it.
+func TestLentStopKeepsItsSingleWithdrawalAttempt(t *testing.T) {
+	// The lent fixture of the lent tests, except that its cleanup does not judge the stop the test makes.
+	wire := &lentFlowWire{steppedPassWire: steppedPassWire{requested: make(chan struct{})}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
+	bus.Run(ctx)
+	devices := registry.NewDeviceRegistry(nil)
+	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
+	lent := NewLentFactory(func(context.Context) (any, any, any, any, func() int, func() string, error) {
+		return devices, bus, wire, nil, nil, nil, nil
+	})
+	built := constructHeld(t, lent, planInstance(t, lent, "lent-flow", 0x31, time.Second))
+	built.HoldPolling()
+	clock := new(atomic.Int64)
+	start := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
+	built.SetPollTiming(func() time.Time { return start.Add(time.Duration(clock.Load())) }, func(context.Context, time.Duration) bool { return true })
+	awaitFactoryAdmission(t, built)
+	if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { run.built.Stop(context.Background()) })
-	receiveAdmissionEvent(t, run.notices, admissionNotice{0x31, 0, "explicit_validate_only"})
-	receiveAdmissionEvent(t, run.transitions, admissionTransition{"active", 0x31, 0, "explicit_validate_only"})
-	built, wire := run.built, factory.wire(0)
-	handle := ownedFlowHandle("epoch:first", "1")
-	host := newOwnedFlowHost(handle)
+	t.Cleanup(func() { built.Stop(context.Background()) })
+	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: first}
+	wire.replyMode.Store(1)
+	// The hub counts its transactions from the moment it is armed and refuses only the first one.
+	refused := errors.New("hub refused the first withdrawal")
+	var armed atomic.Bool
+	var attempts atomic.Int32
+	begin := func(handle any, asset semreg.AssetID) (any, error) {
+		if armed.Load() && attempts.Add(1) == 1 {
+			return nil, refused
+		}
+		return hub.begin(handle, asset)
+	}
+	if err := built.factory.AdmitLentBoilerFlow(built.key, 0x31, 0x15, first, lentFlowQualification(first, "binding:first", 0x31),
+		hub.declare, begin, hub.readAdmitted, hub.snapshot); err != nil {
+		t.Fatal(err)
+	}
 	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
 	wire.drainRequests()
-	flow := openOwnedFlow(t, run)
+	clock.Add(int64(time.Hour))
 	wire.replyMode.Store(2)
-
-	hubDown := errors.New("hub rejected the withdrawal")
-	var stopReport semdriver.CloseReport
-	var installed *ownedBoilerFlowHub
-	built.ownedFlow.afterInstall = func() {
-		installed = built.ownedFlow.installing.Load()
-		assertLentFlowRead(t, built, wire)
-		assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
-		host.hub.beginErr = hubDown
-		stopReport = built.Stop(context.Background())
-	}
-	err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31))
-	built.ownedFlow.afterInstall = nil
-	if err == nil || !errors.Is(err, hubDown) {
-		t.Fatalf("Bind after the stop = %v, want the rejected withdrawal reported", err)
-	}
-	if stopReport.Confirmed || !errors.Is(stopReport.Err, hubDown) {
-		t.Fatalf("Stop = %+v, want the rejected withdrawal reported", stopReport)
-	}
-	if installed == nil || built.ownedFlow.hub.Load() != installed || installed.retired.Load() {
-		t.Fatal("the callbacks needed to retry were retired")
-	}
-	if len(host.hub.state.Facts) != 1 {
-		t.Fatalf("the fact left the hub although its withdrawal failed: %+v", host.hub.state.Facts)
-	}
-	if _, err := factory.Construct(context.Background(), run.plan); !errors.Is(err, hubDown) {
-		t.Fatalf("same-key construction before the withdrawal = %v, want the pending withdrawal", err)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+	if built.ownedFlow.bound() {
+		t.Fatal("a lent instance has an owned-flow binding")
 	}
 
-	host.hub.beginErr = nil
-	if err := flow.Withdraw(); err != nil {
-		t.Fatalf("retry after the hub recovered = %v", err)
+	armed.Store(true)
+	report := built.Stop(context.Background())
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("the stop asked the lent hub %d times to withdraw, want its single attempt", got)
+	}
+	if report.Confirmed || !errors.Is(report.Err, refused) {
+		t.Fatalf("Stop = %+v, want the unconfirmed close with the refused withdrawal", report)
+	}
+	if len(hub.state.Facts) != 1 {
+		t.Fatalf("the refused withdrawal removed the fact: %+v", hub.state.Facts)
+	}
+}
+
+// OwnedBoilerFlow is start-bound, so an admission of the same addresses within the same start needs no
+// new flow, handle or token: the host binds again, with the handle its hub still honours, and a fresh
+// reading publishes. Nothing of the earlier admission's observation is reused, a handle the hub has
+// revoked cannot publish, and the revoked binding does not stop a valid handle from binding afterwards.
+func TestOwnedBoilerFlowReadmissionOfTheSameAddresses(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("readmit-same")
+	built, wire, clock := run.built, factory.wire(0), factory.clock
+	first := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(first)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	wire.replyMode.Store(2)
+	flow := openOwnedFlow(t, run)
+	firstDoc := lentFlowQualification(first, "binding:first", 0x31)
+	if err := host.bind(flow, 0x31, 0, first, firstDoc); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+
+	// The same addresses are admitted again: the earlier admission's fact goes, and nothing publishes
+	// until the host binds the new admission.
+	batches := len(host.hub.batches)
+	if err := built.factory.Admit(built.key, 0x31, 0); err != nil {
+		t.Fatal(err)
 	}
 	assertLentFlowAbsent(t, built, host.hub)
-	if !installed.retired.Load() || built.ownedFlow.hub.Load() != nil {
-		t.Fatal("the accepted retry left the binding live")
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("readmission did not withdraw the earlier fact once: %+v", host.hub.batches[batches:])
 	}
-	successor := factory.successor(run)
-	factory.startRun(successor)
+	batches++
+
+	// The still-current handle binds the readmitted source through the same flow; the bind reads nothing
+	// and republishes nothing of the earlier admission.
+	calls := host.calls.Load()
+	if err := host.bind(flow, 0x31, 0, first, firstDoc); err != nil {
+		t.Fatalf("rebind of the readmitted addresses with the current handle = %v", err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	assertSteppedRefresh(t, built.RunRefreshStep, "boiler_fast")
+	if got := lentFlowReadCount(wire.drainRequests()); got != 0 {
+		t.Fatalf("the rebind caused %d reads", got)
+	}
+	if host.calls.Load() != calls || len(host.hub.batches) != batches {
+		t.Fatalf("a predecessor observation reached the hub: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+	if len(host.hub.batches) != batches+1 {
+		t.Fatalf("the fresh reading published %d batches", len(host.hub.batches)-batches)
+	}
+	batches++
+
+	// The hub revokes the handle: readmission withdraws the fact while the hub still honours it, then
+	// the revoked handle binds the new admission but can never publish through it.
+	if err := built.factory.Admit(built.key, 0x31, 0); err != nil {
+		t.Fatal(err)
+	}
+	batches++
+	assertLentFlowAbsent(t, built, host.hub)
+	second := ownedFlowHandle("epoch:second", "2")
+	host.hub.current = second
+	if err := host.bind(flow, 0x31, 0, first, firstDoc); err != nil {
+		t.Fatalf("binding the revoked handle = %v; the owner cannot know the hub revoked it", err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	if len(host.hub.batches) != batches {
+		t.Fatalf("a revoked handle published: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+
+	// The valid handle replaces the revoked binding on the same admission and publishes a fresh reading
+	// only: the revoked binding's observation is not carried over.
+	if err := host.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err != nil {
+		t.Fatalf("binding the valid handle after the revoked one = %v", err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "boiler_fast")
+	if got := lentFlowReadCount(wire.drainRequests()); got != 0 || len(host.hub.batches) != batches {
+		t.Fatalf("the replacing bind read %d times or published %d batches", got, len(host.hub.batches)-batches)
+	}
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
 }

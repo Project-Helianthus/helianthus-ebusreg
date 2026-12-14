@@ -22,7 +22,12 @@
   active admission. A replacing bind whose withdrawal the hub rejects leaves the
   earlier binding and its projection as they were. A Stop whose withdrawal the hub
   rejects keeps the callbacks; the start's Withdraw retries it, and the key can
-  be constructed again once the hub accepted it. The lent entry point, its guard
+  be constructed again once the hub accepted it; when a Bind that overlapped the
+  Stop removed the fact itself, the Stop's rejection is stale and the key is
+  constructible without a Withdraw. When the same addresses are admitted again the
+  host binds again through the same start's functions with the handle its hub
+  still honours; no new handle is needed, nothing of the earlier admission is
+  republished, and a handle the hub revoked never publishes. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

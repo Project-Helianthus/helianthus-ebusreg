@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -21,6 +22,7 @@ type instanceRun struct {
 	joined     chan struct{}
 	report     semdriver.CloseReport
 	cleanupErr error
+	rolloutBus *protocol.Bus
 }
 
 func (i *instance) startGeneration(ctx context.Context, session semdriver.Session) error {
@@ -44,9 +46,10 @@ func (i *instance) startGeneration(ctx context.Context, session semdriver.Sessio
 	i.run = run
 	f.mu.Unlock()
 
-	err := i.start(ctx, session)
+	err := i.start(ctx, session, run)
 	f.mu.Lock()
 	if err != nil {
+		i.retireRolloutLocked(run)
 		select {
 		case <-run.stopping:
 		default:
@@ -140,7 +143,10 @@ func (run *instanceRun) stop(i *instance) {
 	<-drained
 	<-closed
 	run.cleanupErr = errors.Join(drainErr, closeErr)
+	i.factory.mu.Lock()
+	i.retireRolloutLocked(run)
 	close(run.joined)
+	i.factory.mu.Unlock()
 	if !timedOut {
 		close(run.reported)
 	}

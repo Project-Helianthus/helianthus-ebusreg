@@ -9,7 +9,8 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-// AdapterDiagnostics reads live diagnostics and retained totals for a planned instance key.
+// AdapterDiagnostics reads live diagnostics and retained totals for a planned instance key,
+// including rollout counters on owned buses and adapter-specific diagnostics on adapter-direct.
 type AdapterDiagnostics struct {
 	factory *Factory
 	key     semdriver.InstanceKey

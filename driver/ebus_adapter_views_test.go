@@ -27,6 +27,7 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	startSteppedPassFixture(t, first, newIndexedSession(first.key))
 	assertAdapterViewState(t, factory, "primary", true, false)
 	endAdapterViewTransaction(t, first, peer(), 0x31, 0x08)
+	assertRolloutTotals(t, views, BusRolloutCounters{})
 	firstEvents, firstDropped := recordAdapterShadowFaults(t, first, time.Unix(1, 0), 300)
 	if firstDropped == 0 {
 		t.Fatal("synthetic events did not overflow the classifier buffer")

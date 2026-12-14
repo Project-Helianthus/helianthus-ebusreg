@@ -350,3 +350,38 @@ func TestAcquisitionBindBoilerThermalNeverBindsAnAdmission(t *testing.T) {
 		t.Fatal("a newer admission kept the earlier binding")
 	}
 }
+
+// A bind that is waiting for the task boundary meets the admission that was current when it ran, not
+// the one it was called under: when another source was admitted meanwhile it is refused before it
+// installs a publisher or clears the legacy flow scalar of the newer admission.
+func TestAcquisitionBindBoilerThermalRefusesAnAdmissionThatChangedWhileWaiting(t *testing.T) {
+	handle := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:synthetic-boiler", generation: "1"}
+	hub := &recordingThermalHub{}
+	acquired := NewAcquisition(Config{}, Substrate{})
+	acquired.Admit(0x31, 0x36)
+	poller := acquired.poller
+	poller.mu.Lock()
+	poller.boilerFlowCached = true
+	poller.mu.Unlock()
+
+	poller.pollMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- acquired.BindBoilerThermal(0x31, 0x36, hub, handle, "") }()
+	select {
+	case err := <-done:
+		poller.pollMu.Unlock()
+		t.Fatalf("bind did not wait for the task boundary: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	acquired.bindAdmission(0x33, 0x38)
+	poller.pollMu.Unlock()
+	if err := <-done; err == nil {
+		t.Fatal("bind accepted an admission that another source replaced")
+	}
+	poller.mu.Lock()
+	cached, publisher := poller.boilerFlowCached, poller.boilerThermal
+	poller.mu.Unlock()
+	if publisher != nil || !cached {
+		t.Fatalf("a refused bind touched the newer admission: publisher %v, flow cached %v", publisher, cached)
+	}
+}

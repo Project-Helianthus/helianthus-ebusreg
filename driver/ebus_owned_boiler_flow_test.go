@@ -353,6 +353,134 @@ func TestOwnedBoilerFlowReplacementKeepsPredecessorOut(t *testing.T) {
 	assertLentFlowAbsent(t, built, host.hub)
 }
 
+// A hub that rejects the withdrawal of the predecessor's fact must not lose the means to retry: the
+// replacing bind fails, the predecessor keeps its callbacks and fact, and the next bind succeeds.
+func TestOwnedBoilerFlowReplacementRetriesAFailedPredecessorWithdrawal(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("replacement-retry")
+	built, wire := run.built, factory.wire(0)
+	first, second := ownedFlowHandle("epoch:first", "1"), ownedFlowHandle("epoch:second", "2")
+	host := newOwnedFlowHost(first)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+	if err := host.bind(flow, 0x31, 0, first, lentFlowQualification(first, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+	predecessor := built.ownedFlow.hub.Load()
+
+	hubDown := errors.New("hub rejected the withdrawal")
+	host.hub.beginErr = hubDown
+	batches := len(host.hub.batches)
+	if err := host.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err == nil {
+		t.Fatal("replacing bind succeeded although the predecessor's fact could not be withdrawn")
+	}
+	if built.ownedFlow.hub.Load() != predecessor || predecessor.retired.Load() || len(host.hub.batches) != batches {
+		t.Fatal("a failed replacement discarded the predecessor's callbacks")
+	}
+
+	host.hub.beginErr = nil
+	if err := host.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err != nil {
+		t.Fatalf("retried bind = %v", err)
+	}
+	host.hub.current = second
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("retry did not withdraw the predecessor's fact: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if !predecessor.retired.Load() || built.ownedFlow.hub.Load() == predecessor {
+		t.Fatal("retried bind left the predecessor binding live")
+	}
+}
+
+// A transient hub error on Withdraw keeps the callbacks, so a second Withdraw removes the fact.
+func TestOwnedBoilerFlowWithdrawRetriesAfterAHubError(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("withdraw-retry")
+	built, wire := run.built, factory.wire(0)
+	handle := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(handle)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+	if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+	live := built.ownedFlow.hub.Load()
+
+	host.hub.beginErr = errors.New("hub unavailable")
+	if err := flow.Withdraw(); err == nil {
+		t.Fatal("withdraw reported success while the hub rejected it")
+	}
+	if built.ownedFlow.hub.Load() != live || live.retired.Load() {
+		t.Fatal("a failed withdraw retired the callbacks needed to retry")
+	}
+	if len(host.hub.state.Facts) != 1 {
+		t.Fatalf("the fact left the hub although its withdrawal failed: %+v", host.hub.state.Facts)
+	}
+
+	host.hub.beginErr = nil
+	if err := flow.Withdraw(); err != nil {
+		t.Fatalf("second withdraw = %v", err)
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if !live.retired.Load() || built.ownedFlow.hub.Load() != nil {
+		t.Fatal("a successful withdraw left the binding live")
+	}
+}
+
+// A fence of the running owner ends its admission, so it withdraws the published fact too; a hub that
+// rejects the withdrawal keeps the callbacks for Withdraw to retry.
+func TestOwnedBoilerFlowFenceWithdrawsThePublishedFact(t *testing.T) {
+	for _, hubDown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hub down %v", hubDown), func(t *testing.T) {
+			factory := newOwnedFlowFactory(t)
+			run := factory.start("fence")
+			built, wire := run.built, factory.wire(0)
+			handle := ownedFlowHandle("epoch:first", "1")
+			host := newOwnedFlowHost(handle)
+			assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+			wire.drainRequests()
+			flow := openOwnedFlow(t, run)
+			wire.replyMode.Store(2)
+			if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+				t.Fatal(err)
+			}
+			assertLentFlowRead(t, built, wire)
+			assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+			live := built.ownedFlow.hub.Load()
+			batches := len(host.hub.batches)
+
+			if hubDown {
+				host.hub.beginErr = errors.New("hub unavailable")
+			}
+			built.FenceWithdrawal()
+			if hubDown {
+				if built.ownedFlow.hub.Load() != live || live.retired.Load() {
+					t.Fatal("a rejected fence withdrawal retired the callbacks needed to retry")
+				}
+				host.hub.beginErr = nil
+				if err := flow.Withdraw(); err != nil {
+					t.Fatalf("withdraw after the fence = %v", err)
+				}
+			}
+			if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+				t.Fatalf("fence did not withdraw the published fact: %+v", host.hub.batches[batches:])
+			}
+			assertLentFlowAbsent(t, built, host.hub)
+			if !live.retired.Load() || built.ownedFlow.hub.Load() != nil {
+				t.Fatal("the withdrawn binding stayed live")
+			}
+		})
+	}
+}
+
 func equalCandidates(got []semreg.CandidateID, want ...semreg.CandidateID) bool {
 	if len(got) != len(want) {
 		return false

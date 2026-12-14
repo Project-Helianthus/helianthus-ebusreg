@@ -259,12 +259,20 @@ func (i *instance) FenceWithdrawal() {
 		return
 	}
 	i.mu.Lock()
-	defer i.mu.Unlock()
+	var withdraw *owner.Acquisition
 	if i.cancel != nil {
 		i.fenceTransport()
 		i.acquired.Suspend()
 		i.acquired.History().ResetForRestart()
 		i.admissionState = ""
+		if !i.substrate.Lent {
+			withdraw = i.acquired
+		}
+	}
+	i.mu.Unlock()
+	if withdraw != nil {
+		// Host callbacks run outside the instance lock.
+		i.withdrawFenced(withdraw)
 	}
 }
 

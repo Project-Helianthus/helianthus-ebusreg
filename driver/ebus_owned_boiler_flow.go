@@ -23,8 +23,10 @@ import (
 // and the host holds publication authority for exactly this start; pass the reported source and
 // companion back as the observed addresses. Bind fails without effect while the admission is pending,
 // degraded, withdrawn or has other addresses. Every admission begins without a binding, so after a new
-// active admission bind again. A withdrawal, a failed active probe, a stop or a newer admission end the
-// binding; nothing is published through it afterwards.
+// active admission bind again. A withdrawal, a failed active probe, a fence, a stop or a newer admission
+// end the binding; nothing is published through it afterwards. A fence, Withdraw or replacing Bind whose
+// hub rejects the withdrawal of the published fact keeps the callbacks and the fact, so the host can
+// retry Withdraw or Bind.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
 // back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
@@ -150,8 +152,22 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 		return err
 	}
 	err := s.acquired.WithdrawBoilerThermal()
-	slot.retire()
+	if err == nil {
+		// A failed withdrawal keeps the callbacks, which a second Withdraw needs to remove the fact.
+		slot.retire()
+	}
 	return err
+}
+
+// withdrawFenced withdraws the published fact of an owned binding after the owner was fenced and
+// retires the callbacks once the hub accepted the withdrawal. A rejected withdrawal keeps them.
+func (i *instance) withdrawFenced(acquired *owner.Acquisition) {
+	slot := &i.ownedFlow
+	slot.bindMu.Lock()
+	defer slot.bindMu.Unlock()
+	if acquired.WithdrawBoilerThermal() == nil {
+		slot.retire()
+	}
 }
 
 type ownedBoilerFlowHub struct {

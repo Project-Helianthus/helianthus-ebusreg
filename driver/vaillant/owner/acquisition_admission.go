@@ -199,19 +199,25 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 	if err != nil {
 		return err
 	}
+	// Source admissions and publisher installs are ordered by the task boundary lock, as Admit does,
+	// so a newer admission cannot land between the generation check and the install.
+	poller := a.poller
+	poller.pollMu.Lock()
+	defer poller.pollMu.Unlock()
 	generation, err := a.admittedGeneration(source, companion)
 	if err != nil {
 		return err
 	}
 
-	poller := a.poller
 	withdrawErr := a.WithdrawBoilerThermal()
 	current := func() (BoilerThermalHandle, error) { return handle, nil }
 	pub := poller.attachBoilerThermal(hub, current)
 	lock := poller.boilerPublishLock()
 	lock.Lock()
 	pub.mu.Lock()
-	if withdrawErr != nil && pub.published != nil && pub.published.matches(handle) {
+	if withdrawErr != nil && pub.published != nil {
+		// The earlier fact is still in the hub: keep the earlier callbacks and the fact so that
+		// the host can retry, and report the failure instead of replacing the publisher.
 		pub.mu.Unlock()
 		lock.Unlock()
 		return withdrawErr

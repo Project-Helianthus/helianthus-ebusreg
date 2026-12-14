@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -389,4 +390,97 @@ func assertAdmissionRequests(t *testing.T, frames []admissionRequest, source, fi
 			t.Fatalf("B524 poll targeted the admitted companion %02x", companion)
 		}
 	}
+}
+
+// A fence closes an owned ENH connection for good. The instance must not report an admission as active
+// afterwards, whether the fence came before the admission or between its first check and its publication;
+// withdrawal stays available, and a replacement built after the predecessor joined exchanges normally.
+func TestFactoryAdmissionRefusesAnOwnedENHConnectionAFenceClosed(t *testing.T) {
+	admissionState := func(built *instance) string {
+		built.mu.Lock()
+		defer built.mu.Unlock()
+		return built.admissionState
+	}
+	t.Run("fence before the admission", func(t *testing.T) {
+		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
+		built := fixture.built
+		built.FenceWithdrawal()
+		if err := built.factory.Admit(built.key, 0x31, 0x15); err == nil {
+			t.Fatal("Admit succeeded on an owned ENH connection that a fence closed")
+		}
+		if state := admissionState(built); state != "" {
+			t.Fatalf("admission state after the refused admission = %q", state)
+		}
+		if err := built.factory.Withdraw(built.key); err != nil {
+			t.Fatalf("Withdraw after the fence = %v, want the withdrawal to stay available", err)
+		}
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
+	})
+	t.Run("fence between the check and the publication", func(t *testing.T) {
+		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
+		built := fixture.built
+		built.beforeAdmitBind = built.FenceWithdrawal
+		if err := built.factory.Admit(built.key, 0x31, 0x15); err == nil {
+			t.Fatal("Admit published an active admission bound after the fence closed the connection")
+		}
+		if state := admissionState(built); state == "active" {
+			t.Fatal("the instance reports an active admission on a closed connection")
+		}
+		if live, _ := built.acquired.AdmissionContext(context.Background()); live != nil {
+			t.Fatal("the rejected admission left a live source generation before Stop")
+		}
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
+	})
+	t.Run("a newer generation survives the rejected admission's cleanup", func(t *testing.T) {
+		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
+		built := fixture.built
+		var newer context.Context
+		built.beforeAdmitBind = built.FenceWithdrawal
+		built.afterAdmitBind = func() {
+			built.acquired.Admit(0x10, 0x19)
+			newer = built.acquired.BoilerThermalAdmission()
+		}
+		if err := built.factory.Admit(built.key, 0x31, 0x15); err == nil {
+			t.Fatal("Admit succeeded on an owned ENH connection that a fence closed")
+		}
+		if newer == nil {
+			t.Fatal("the newer admission did not bind a generation")
+		}
+		if live := built.acquired.BoilerThermalAdmission(); live != newer {
+			t.Fatal("the rejected admission withdrew a newer generation")
+		}
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, built.Stop(context.Background()), stopStarted)
+	})
+	t.Run("replacement exchanges normally", func(t *testing.T) {
+		fixture := startShutdownFixtureWith(t, enhShutdownDocument, true, true, nil)
+		fixture.built.FenceWithdrawal()
+		stopStarted := time.Now()
+		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), stopStarted)
+
+		next := constructHeld(t, fixture.built.factory, fixture.plan)
+		awaitFactoryAdmission(t, next)
+		peer, host := newEnhShutdownPeer(t, true)
+		next.cfg.TransportConfig.Dial = func(context.Context, string, string, time.Duration) (net.Conn, error) {
+			return host, nil
+		}
+		if err := next.Start(context.Background(), newIndexedSession(next.key)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { next.Stop(context.Background()) })
+		admitFactoryInstance(t, next, 0x31, 0x15)
+		if state := admissionState(next); state != "active" {
+			t.Fatalf("replacement admission state = %q, want active", state)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			_, _ = next.substrate.Bus.Send(ctx, protocol.Frame{
+				Source: 0x31, Target: 0x08, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0x02, 0x00},
+			})
+		}()
+		waitStartupSignal(t, peer.firstSeen, "arbitration request of the replacement on its wire")
+	})
 }

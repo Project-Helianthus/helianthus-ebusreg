@@ -316,3 +316,264 @@ func receiveStopReport(t *testing.T, stopped <-chan semdriver.CloseReport) semdr
 		return semdriver.CloseReport{}
 	}
 }
+
+// The expiry of the write deadline is outstanding at the close step's timeout snapshot and finishes before the
+// stop observes the close step again. The barrier releases the expiry between the two observations and waits
+// for the close step to end, so the interleaving is exact. The report stays the one the snapshot decided: it
+// names the expiry, is never a confirmation, and no confirmed report precedes the join.
+func TestStopKeepsTheExpiryOfTheTimeoutSnapshotWhenTheCloseStepEndsLater(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+	observedEnd := make(chan bool, 1)
+	fixture.built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseDeadline()
+		select {
+		case <-closed:
+			observedEnd <- true
+		case <-time.After(5 * time.Second):
+			observedEnd <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-observedEnd {
+		t.Fatal("the close step did not end between the snapshot and its second observation")
+	}
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "write deadline expiry") ||
+		strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with the expiry finishing after the snapshot = %+v", report)
+	}
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	fixture.requireRetired(t)
+}
+
+// The close step times out, and the held write deadline call returns before the stop samples the shutdown, so
+// the Close and the expiry have both finished at the sample. The barrier releases the held call between the
+// timeout and the sample and waits for the shutdown to complete. The missed deadline stays in the report: it is
+// unconfirmed, early (before the run joined), carries the deadline cause and the proof timeout, and claims
+// neither operation is still running.
+func TestStopKeepsTheMissedCloseDeadlineWhenTheOutcomeIsAlreadyComplete(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+	// The Close already returned before the stop began; only the expiry runs past the deadline. The diagnostic
+	// attributes the missed deadline to the combined proof and does not say that both finished late.
+	waitStartupSignal(t, fixture.built.enh.closed, "close of the connection before the stop")
+	bothDone := make(chan bool, 1)
+	fixture.built.beforeCloseOutcome = func() {
+		releaseDeadline()
+		select {
+		case <-fixture.built.enh.done:
+			bothDone <- true
+		case <-time.After(5 * time.Second):
+			bothDone <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-bothDone {
+		t.Fatal("the shutdown did not complete between the timeout and the sample")
+	}
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "close proof missed its deadline") ||
+		!strings.Contains(report.Err.Error(), "had both finished when it was observed") ||
+		strings.Contains(report.Err.Error(), "finished after it") ||
+		strings.Contains(report.Err.Error(), "did not finish") ||
+		strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with both operations done before the sample = %+v", report)
+	}
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	fixture.requireRetired(t)
+}
+
+// The close step times out and the failing Close returns between the timeout snapshot and the stop's second
+// observation. The barrier releases the stalled Close and waits for the close step to end, so the second
+// observation sees the ended step. Both Stop reports, the one of the stop and a repeat after the join, keep
+// the timeout and carry the concrete Close error; neither is a confirmation.
+func TestStopKeepsTheCloseErrorWhenTheCloseStepEndsAfterTheTimeoutSnapshot(t *testing.T) {
+	closeEntered, closeRelease := make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeRelease) })
+	closeErr := errors.New("stalled close failed")
+	built, _ := startStopBoundsFixture(t, func() error {
+		close(closeEntered)
+		<-closeRelease
+		return closeErr
+	})
+	t.Cleanup(releaseClose)
+	observedEnd := make(chan bool, 1)
+	built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseClose()
+		select {
+		case <-closed:
+			observedEnd <- true
+		case <-time.After(5 * time.Second):
+			observedEnd <- false
+		}
+	}
+	stop := stopInBackground(built)
+	waitStartupSignal(t, closeEntered, "stalled transport close")
+	report := receiveStopReport(t, stop)
+	if !<-observedEnd {
+		t.Fatal("the close step did not end between the snapshot and its second observation")
+	}
+	waitStartupSignal(t, built.run.joined, "predecessor join")
+	repeat := built.Stop(context.Background())
+	for name, got := range map[string]semdriver.CloseReport{"first": report, "repeat": repeat} {
+		if got.Confirmed || !errors.Is(got.Err, closeErr) || !errors.Is(got.Err, context.DeadlineExceeded) ||
+			!strings.Contains(got.Err.Error(), "transport close was not proven") {
+			t.Fatalf("%s Stop with a failing close that ended after the snapshot = %+v", name, got)
+		}
+	}
+}
+
+// The close step times out while the transport's Close is held and the write deadline expiry is held too. The
+// failing Close returns after the timeout snapshot, but the combined completion stays open because the expiry
+// is still held, so only the Close outcome the shutdown published can carry its error. The barrier releases the
+// Close and waits for the shutdown's own Close completion, and keeps the expiry held until the first report
+// exists. The first Stop and a repeat after the join both carry the concrete Close error and the deadline.
+func TestStopKeepsTheCloseErrorWhenOnlyTheExpiryKeepsTheCloseStepOpen(t *testing.T) {
+	closeErr := errors.New("close failed after the snapshot")
+	release := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(release) })
+	fixture, releaseDeadline := holdENHFenceDeadlineWith(t, func(c *countingENHConn) {
+		c.closeErr, c.gate = closeErr, release
+	})
+	t.Cleanup(releaseClose)
+	observed := make(chan bool, 1)
+	fixture.built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseClose()
+		select {
+		case <-fixture.built.enh.closed:
+			select {
+			case <-closed:
+				observed <- false
+			default:
+				observed <- true
+			}
+		case <-time.After(5 * time.Second):
+			observed <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-observed {
+		t.Fatal("the Close did not return, with the expiry held, between the snapshot and the final observation")
+	}
+	releaseDeadline()
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	repeat := fixture.built.Stop(context.Background())
+	for name, got := range map[string]semdriver.CloseReport{"first": report, "repeat": repeat} {
+		if got.Confirmed || !errors.Is(got.Err, closeErr) || !errors.Is(got.Err, context.DeadlineExceeded) {
+			t.Fatalf("%s Stop with a Close that failed after the snapshot, expiry held = %+v", name, got)
+		}
+	}
+}
+
+// closeStepError carries a Close that returned after the snapshot beside the timeout, once.
+func TestCloseStepErrorCarriesALateCloseOutcome(t *testing.T) {
+	late := errors.New("late close failed")
+	got := closeStepError(context.DeadlineExceeded, nil, nil, false, nil, late)
+	if !errors.Is(got, context.DeadlineExceeded) || !errors.Is(got, late) {
+		t.Fatalf("late close outcome = %v", got)
+	}
+	if got := closeStepError(context.DeadlineExceeded, nil, nil, false, nil, nil); !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("no late outcome = %v", got)
+	}
+}
+
+// closeTimeoutOutcome never drops the deadline cause and carries the concrete Close error when one returned.
+func TestCloseTimeoutOutcomeKeepsTheDeadline(t *testing.T) {
+	deadline := context.DeadlineExceeded
+	closeErr := errors.New("close failed")
+	if wait, pub, expiry := closeTimeoutOutcome(deadline, false, nil, false); !errors.Is(wait, deadline) || pub != nil || expiry != nil {
+		t.Fatalf("close still running = %v, %v, %v", wait, pub, expiry)
+	}
+	wait, pub, expiry := closeTimeoutOutcome(deadline, true, closeErr, true)
+	if wait != nil || !errors.Is(pub, closeErr) || !errors.Is(expiry, deadline) || !strings.Contains(expiry.Error(), "write deadline expiry") {
+		t.Fatalf("expiry running = %v, %v, %v", wait, pub, expiry)
+	}
+	wait, pub, expiry = closeTimeoutOutcome(deadline, true, closeErr, false)
+	if wait != nil || !errors.Is(pub, closeErr) || !errors.Is(expiry, deadline) || strings.Contains(expiry.Error(), "did not finish") {
+		t.Fatalf("both done = %v, %v, %v", wait, pub, expiry)
+	}
+	report := closeStepError(wait, pub, expiry, true, closeErr, nil)
+	if !errors.Is(report, deadline) || !errors.Is(report, closeErr) {
+		t.Fatalf("report with both done = %v", report)
+	}
+}
+
+// The close step times out and the stalled close then returns on its own, independent of anything Stop does:
+// the barrier releases it between the timeout snapshot and the composition of the report, waits until the
+// transport close returned and gives its goroutine time to store the result, and never receives from the
+// close step's channel itself. The barrier runs after the step's observation found it still running, so the
+// report may read the result only after a receive that has not happened: under the race detector this fails
+// if the result is read as an argument before such a receive.
+func TestStopReadsTheCloseResultOnlyAfterTheCloseStepEnded(t *testing.T) {
+	closeEntered, closeRelease, gateReturned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeRelease) })
+	built, _ := startStopBoundsFixture(t, func() error {
+		close(closeEntered)
+		<-closeRelease
+		close(gateReturned)
+		return errors.New("stalled close failed")
+	})
+	t.Cleanup(releaseClose)
+	built.afterCloseObservation = func() {
+		releaseClose()
+		select {
+		case <-gateReturned:
+		case <-time.After(5 * time.Second):
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	stop := stopInBackground(built)
+	waitStartupSignal(t, closeEntered, "stalled transport close")
+	report := receiveStopReport(t, stop)
+	waitStartupSignal(t, gateReturned, "release of the stalled close")
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with a close that returned after the timeout = %+v", report)
+	}
+	waitStartupSignal(t, built.run.joined, "shutdown completion")
+}
+
+// closeStepError decides the close part of the report from one observation with explicit outcomes.
+func TestCloseStepErrorOutcomes(t *testing.T) {
+	closeErr := errors.New("close failed")
+	expiry := errors.New("expiry outstanding")
+	notProven := errors.New("not proven")
+	for _, tc := range []struct {
+		name              string
+		wait, pub, expiry error
+		ended             bool
+		closeErr          error
+		want              []error
+	}{
+		{name: "expiry outstanding, step ended later", expiry: expiry, ended: true, want: []error{expiry}},
+		{name: "expiry and close error, step ended later", pub: closeErr, expiry: expiry, ended: true, closeErr: closeErr, want: []error{closeErr, expiry}},
+		{name: "expiry and close error, step running", pub: closeErr, expiry: expiry, want: []error{closeErr, expiry}},
+		{name: "close not proven", wait: notProven, want: []error{notProven}},
+		{name: "step ended clean", ended: true},
+		{name: "step ended with close error", ended: true, closeErr: closeErr, want: []error{closeErr}},
+		{name: "close returned, step not yet ended", pub: closeErr, want: []error{closeErr}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := closeStepError(tc.wait, tc.pub, tc.expiry, tc.ended, tc.closeErr, nil)
+			if len(tc.want) == 0 {
+				if got != nil {
+					t.Fatalf("got %v, want nil", got)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if !errors.Is(got, want) {
+					t.Fatalf("got %v, want it to carry %v", got, want)
+				}
+			}
+			if tc.wait == nil && tc.expiry != nil && strings.Contains(got.Error(), "not proven") {
+				t.Fatalf("outstanding expiry reported as an unproven close: %v", got)
+			}
+		})
+	}
+}

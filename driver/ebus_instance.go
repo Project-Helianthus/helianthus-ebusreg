@@ -26,6 +26,17 @@ type instance struct {
 	run           *instanceRun
 	adapterCarry  *adaptermux.Carry
 	adapterMux    *adaptermux.Mux
+	// enh is set for an owned ENH connection: once it is fenced the connection is closed for good, so the
+	// instance cannot be admitted again and is rebuilt instead.
+	enh *enhShutdown
+
+	// beforeCloseOutcome is a test barrier between the close step's timeout and the sample of the shutdown outcome.
+	beforeCloseOutcome func()
+	// afterCloseOutcome is a test barrier between the stop's close-outcome snapshot and its observation of the
+	// close step; it receives the close step's completion channel.
+	afterCloseOutcome func(closed <-chan struct{})
+	// afterCloseObservation is a test barrier after that observation and before the report is composed.
+	afterCloseObservation func()
 
 	mu               sync.Mutex
 	started          bool
@@ -62,6 +73,9 @@ type instance struct {
 	// admitMu orders host admissions and withdrawals, which call the hub, without holding mu across
 	// that call, so a fence never waits behind a slow host callback.
 	admitMu sync.Mutex
+	// beforeAdmitBind runs in Factory.Admit after the first admission check and before the owner binds the
+	// admission, under admitMu alone; only tests set it.
+	beforeAdmitBind func()
 	// afterAdmitBind runs in Factory.Admit once the owner bound the admission and before the instance
 	// marks it active, under admitMu alone; only tests set it.
 	afterAdmitBind func()
@@ -196,13 +210,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
-		acquired.StopHostSink()
-		_ = passive.close(acquired)
-		cancel()
-		if closeLentPassive != nil {
-			_ = closeLentPassive()
-		}
-		_ = closeSubstrate(substrate)
+		rollbackStart(acquired, passive, cancel, closeLentPassive, substrate, adapter)
 		return err
 	}
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
@@ -243,7 +251,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
-	i.adapterMux = adapter.mux
+	i.adapterMux, i.enh = adapter.mux, adapter.enh
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks
@@ -252,6 +260,22 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	failure.started(i.attempts)
 	i.failure.Store(failure)
 	return nil
+}
+
+// rollbackStart undoes a start that failed before the substrate was installed. Nothing was admitted to the
+// bus, so an owned ENH connection is rolled back without launching a write deadline call for work that never
+// existed; its Close is still joined. Other substrates close as before.
+func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel context.CancelFunc, closeLentPassive func() error, substrate owner.Substrate, adapter *adapterOpen) {
+	acquired.StopHostSink()
+	_ = passive.close(acquired)
+	cancel()
+	if closeLentPassive != nil {
+		_ = closeLentPassive()
+	}
+	if adapter.enh != nil {
+		substrate.CloseTransport = adapter.enh.rollback
+	}
+	_ = closeSubstrate(substrate)
 }
 
 func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, provider lentBusViewProvider, manualAdmission bool) []output.QueryViewRoot {

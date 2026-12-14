@@ -49,11 +49,25 @@ func (failure *terminalFailure) adapterReported(trigger string) {
 	failure.report(transport.LossTrigger(trigger), nil)
 }
 
+// report records the first terminal loss under the failure mutex and reports it to the attempt observer
+// after the mutex is released, so a fence that stops the reporting never waits for a host callback. A loss
+// decided before stop is still delivered once; none is decided after it.
 func (failure *terminalFailure) report(trigger transport.LossTrigger, _ error) {
 	failure.mu.Lock()
-	defer failure.mu.Unlock()
+	attempts, generation, decided := failure.decide(trigger)
+	recorded := failure.trigger
+	failure.mu.Unlock()
+	if decided && attempts != nil {
+		attempts.lost(string(recorded), generation)
+	}
+}
+
+// decide runs with failure.mu held. It returns the observer registration to notify, when the start was
+// already reported to it, and whether this call recorded the loss. The trigger is replaced by an earlier one
+// from the adapter.
+func (failure *terminalFailure) decide(trigger transport.LossTrigger) (*attemptObserverRegistration, int, bool) {
 	if failure.stopped || failure.detail != (semdriver.FailureDetail{}) {
-		return
+		return nil, 0, false
 	}
 	select {
 	case earlier, ok := <-failure.adapterLost:
@@ -63,7 +77,7 @@ func (failure *terminalFailure) report(trigger transport.LossTrigger, _ error) {
 	default:
 	}
 	if trigger == "" {
-		return
+		return nil, 0, false
 	}
 	class := semdriver.FailureOther
 	switch trigger {
@@ -72,10 +86,8 @@ func (failure *terminalFailure) report(trigger transport.LossTrigger, _ error) {
 	}
 	failure.detail = semdriver.FailureDetail{Class: class, Cause: "connection lost (" + string(trigger) + ")"}
 	failure.trigger = trigger
-	if failure.attempts != nil {
-		failure.attempts.lost(string(trigger), failure.generation)
-	}
 	close(failure.done)
+	return failure.attempts, failure.generation, true
 }
 
 func (failure *terminalFailure) stop() {

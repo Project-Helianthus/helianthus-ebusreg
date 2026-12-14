@@ -129,19 +129,64 @@ func (run *instanceRun) stop(i *instance) {
 	closeWaitErr := waitForStop(closeCtx, closed)
 	cancelClose()
 
+	// The close step of an owned ENH connection has two outcomes: the transport's Close and the expiry of the
+	// write deadline launched by the fence. When the step did not finish in its budget, the outcome of the
+	// Close is read from the shutdown, which publishes it as soon as the Close returned. A Close that
+	// returned is never reported as timed out, and its exact error is reported even while the expiry runs.
+	// closeErr itself is read only after the step ended.
+	var publishedCloseErr, expiryErr error
+	var enh *enhShutdown
+	deadlineMissed := closeWaitErr != nil
+	if deadlineMissed {
+		select {
+		case <-run.ready:
+			enh = i.enh
+		default:
+		}
+		if i.beforeCloseOutcome != nil {
+			i.beforeCloseOutcome()
+		}
+		returned, err, expiryRunning := enh.outcome()
+		closeWaitErr, publishedCloseErr, expiryErr = closeTimeoutOutcome(closeWaitErr, returned, err, expiryRunning)
+	}
+	if i.afterCloseOutcome != nil {
+		i.afterCloseOutcome(closed)
+	}
+	// closeErr is copied only after the receive from closed, which orders the close goroutine's assignment
+	// before this read. A close step that is still running contributes no result.
+	closeStepEnded := false
+	var closeResult error
+	select {
+	case <-closed:
+		closeStepEnded = true
+		closeResult = closeErr
+	default:
+	}
+	// One final nonblocking read of the individual ENH Close outcome, only when the timeout snapshot missed
+	// it and the close step itself has not ended (which already carries the Close error). The combined
+	// completion stays open while the write deadline expiry runs, so it cannot expose a Close that returned
+	// after the snapshot; the outcome the shutdown published can. This is the only read after the snapshot:
+	// nothing waits, and nothing observes again after it.
+	var lateCloseErr error
+	if closeWaitErr != nil && !closeStepEnded {
+		if returned, err, _ := enh.outcome(); returned {
+			lateCloseErr = err
+		}
+	}
+	if i.afterCloseObservation != nil {
+		i.afterCloseObservation()
+	}
+
 	var reportErr error
 	if drainWaitErr != nil {
 		reportErr = fmt.Errorf("eBUS work did not drain: %w", drainWaitErr)
 	} else {
 		reportErr = drainErr
 	}
-	if closeWaitErr != nil {
-		reportErr = errors.Join(reportErr, fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr))
-	} else {
-		reportErr = errors.Join(reportErr, closeErr)
-	}
+	reportErr = errors.Join(reportErr, closeStepError(closeWaitErr, publishedCloseErr, expiryErr, closeStepEnded, closeResult, lateCloseErr))
 	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
-	timedOut := drainWaitErr != nil || closeWaitErr != nil
+	// A missed close deadline is recorded once and a later outcome only refines its diagnostic.
+	timedOut := drainWaitErr != nil || deadlineMissed
 	if timedOut {
 		close(run.reported)
 	}
@@ -165,6 +210,47 @@ func (run *instanceRun) stop(i *instance) {
 	i.factory.mu.Unlock()
 	if !timedOut {
 		close(run.reported)
+	}
+}
+
+// closeTimeoutOutcome refines the diagnostic of a close step that missed its deadline from the outcome sampled
+// afterwards. The deadline cause is never dropped: the returned errors always carry it, so a close and an expiry
+// that both finished before the sample still leave the stop unconfirmed and early. A Close that returned
+// contributes its exact error and is not described as unproven; an expiry still running is named as such; when
+// both are done the error describes the missed proof deadline and claims neither is running, without stating
+// which of the two returned before or after the deadline.
+func closeTimeoutOutcome(deadline error, returned bool, closeErr error, expiryRunning bool) (waitErr, published, expiryErr error) {
+	switch {
+	case !returned:
+		return deadline, nil, nil
+	case expiryRunning:
+		return nil, closeErr, fmt.Errorf("eBUS write deadline expiry of the retired connection did not finish: %w", deadline)
+	default:
+		return nil, closeErr, fmt.Errorf("eBUS transport close proof missed its deadline; the close and the write deadline expiry had both finished when it was observed: %w", deadline)
+	}
+}
+
+// closeStepError is the close part of the stop report. The outstanding expiry decided by the timeout snapshot
+// stays in the report even when the close step ended after the snapshot: the report was then already decided
+// as early (see timedOut in stop), so it must carry the failure that made it early and can never be a
+// confirmation before the run joined. The concrete Close error is the one the snapshot published, which is the
+// error closeErr later holds. A Close that returned after the snapshot while the close step is still open
+// (the write deadline expiry still runs) is carried as lateCloseErr, beside the timeout.
+func closeStepError(closeWaitErr, publishedCloseErr, expiryErr error, closeStepEnded bool, closeErr, lateCloseErr error) error {
+	switch {
+	case closeWaitErr != nil:
+		// A close step that ended after the timeout snapshot contributes its concrete error beside the timeout.
+		notProven := fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr)
+		if closeStepEnded {
+			return errors.Join(notProven, closeErr)
+		}
+		return errors.Join(notProven, lateCloseErr)
+	case expiryErr != nil:
+		return errors.Join(publishedCloseErr, expiryErr)
+	case closeStepEnded:
+		return closeErr
+	default:
+		return publishedCloseErr
 	}
 }
 

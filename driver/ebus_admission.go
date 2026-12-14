@@ -49,8 +49,15 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 		built.mu.Unlock()
 		return err
 	}
+	if err := built.checkTransportLive(); err != nil {
+		built.mu.Unlock()
+		return err
+	}
 	acquired, unbound := built.acquired, !built.substrate.Lent
 	built.mu.Unlock()
+	if built.beforeAdmitBind != nil {
+		built.beforeAdmitBind()
+	}
 	// An owning instance's every admission begins without a boiler flow binding.
 	generation, err := acquired.AdmitGeneration(source, companion, unbound)
 	if err != nil {
@@ -64,6 +71,16 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	if built.cancel == nil {
 		// A stop overlapped the admission; its own withdrawal ends the admission that was just bound.
 		return fmt.Errorf("instance %q is not running", built.key)
+	}
+	// A fence that retired the connection after the first check and before this publication leaves a
+	// generation that was bound on a transport that cannot carry an exchange. The rejected call ends that
+	// generation itself, so it does not stay live until Stop; a generation another binder installed since
+	// is left alone.
+	if err := built.checkTransportLive(); err != nil {
+		if generation != nil && acquired.BoilerThermalAdmission() == generation {
+			acquired.Suspend()
+		}
+		return err
 	}
 	if generation != nil && generation.Err() != nil {
 		// A fence ended the generation that was just bound, before this call could mark it active: it
@@ -114,6 +131,16 @@ func (f *Factory) admissionInstance(key semdriver.InstanceKey) (*instance, error
 		}
 	}
 	return nil, fmt.Errorf("instance %q was not constructed by this factory", key)
+}
+
+// checkTransportLive refuses an admission on an owned ENH connection that a fence closed for good: it could
+// only be reported active, and its next exchange would fail as a closed transport. Withdrawal does not use
+// it, so a withdrawal and its retry still reach the hub. The caller holds i.mu.
+func (i *instance) checkTransportLive() error {
+	if i.enh.retired() {
+		return fmt.Errorf("instance %q transport was closed by a fence; rebuild the instance to admit it again", i.key)
+	}
+	return nil
 }
 
 func (i *instance) checkAdmission() error {

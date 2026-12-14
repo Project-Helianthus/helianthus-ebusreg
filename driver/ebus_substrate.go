@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
@@ -20,6 +21,8 @@ type adapterOpenKey struct{}
 type adapterOpen struct {
 	carry *adaptermux.Carry
 	mux   *adaptermux.Mux
+	// enh is the shutdown of an owned ENH connection, whose fence closes the transport for good.
+	enh *enhShutdown
 }
 
 func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substrate, error) {
@@ -75,8 +78,32 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 	case engine.TransportAdapterDirect, "adapter-direct-ens":
 		return openSubstrateAdapter(ctx, cfg, options)
 	}
-	raw, closeTransport, err := engine.OpenTransport(ctx, *cfg)
+	// An owned ENH connection is decorated by the transport library after its own dial and TCP setup and
+	// before initialization; the wrapper shares the retirement state with the fence. The library decides by the
+	// endpoint as configured, before normalization, so the original address is passed along with the wrapper.
+	var retirement *enhRetirement
+	var wrap func(net.Conn) net.Conn
+	openConfig := *cfg
+	if interruptibleENHEndpoint(cfg.TransportConfig.Protocol, options.TransportConfig.Address) {
+		retirement = &enhRetirement{}
+		wrap = retirement.wrap
+		openConfig.TransportConfig.Address = options.TransportConfig.Address
+	}
+	raw, closeTransport, err := engine.OpenTransportWithENHConnWrapper(ctx, openConfig, wrap)
 	cfg.Transport = raw
+	if enh, ok := raw.(*transport.ENHTransport); retirement != nil && err == nil && ok {
+		var beforeClose func()
+		if failure := terminalFailureFromContext(ctx); failure != nil {
+			beforeClose = failure.stop
+		}
+		gate := &enhWireGate{ENHTransport: enh, retirement: retirement}
+		cfg.Transport = gate
+		shutdown := newEnhShutdown(closeTransport, beforeClose, gate)
+		if adapter, _ := ctx.Value(adapterOpenKey{}).(*adapterOpen); adapter != nil {
+			adapter.enh = shutdown
+		}
+		return shutdown.fence, shutdown.close, nil
+	}
 	return nil, closeTransport, err
 }
 

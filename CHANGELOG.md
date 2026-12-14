@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- Let the driver interrupt a pending ENH read when it withdraws or stops an
+  instance that owns its connection. A bus worker blocked in an arbitration
+  request whose reply a silent adapter withholds no longer holds the stop for the
+  length of the read timeout. The owned ENH connection now has a fence: the
+  first of the fence (withdrawal or the start of Stop's drain) and the final
+  close runs the transport's own `Close` once, on its own goroutine, and the
+  fence never waits for it, so a stalled connection cannot hold the fence; that
+  `Close` wakes the read, and the fence also retires the connection before it
+  returns: one retirement flag is read by a gate in front of the transport and
+  by the connection the transport writes through, so a request already queued in
+  the bus worker, or waiting at the write deadline, is refused as a closed
+  transport before its bytes reach the connection, even while the `Close` has
+  not started or is held (bytes already handed to the connection are not
+  recalled); the closed transport refuses every later arbitration, send and
+  reconnect itself. An address that merely begins with `ens:/` but is not an
+  ens endpoint URI, such as a Unix socket path, keeps the interruption.
+  The connection is decorated through the transport library's own connection
+  wrapper after its dial and before initialization, so the registry opens no
+  socket itself. The close proof is unchanged: Stop still waits for the work to
+  drain and then for that one `Close` to return, each within its own two-second
+  bound, reports its exact error, and stays unconfirmed when the work did not
+  join, the close failed or the close did not return in time. A `Close` that
+  returned is never reported as timed out: while only the expiry of the write
+  deadline is still running, Stop reports the `Close` error and names the
+  outstanding expiry, stays unconfirmed, and a replacement still waits for the
+  predecessor to join. The fence closes an owned ENH connection for good, so a
+  fenced instance refuses a later admission with an error instead of reporting it
+  active (withdrawal stays available) and is rebuilt to be admitted again; the
+  expiry of the dialed connection's write deadline runs beside the fence, so a
+  connection that stalls in it delays neither the fence nor the close. Adapter-direct fencing, lent transports, passive
+  shutdown, the other transports (including ENS, whether configured by protocol or by an ens endpoint, which
+  keeps its previous shutdown), timeout settings and live requests are
+  unchanged. Remaining failure mode: a `Close` that itself never returns leaves
+  the stop unconfirmed after both bounds, as before. A start that fails before
+  the instance is installed, such as a native registration refusal after the
+  connection initialized, rolls an owned ENH connection back without launching a
+  write deadline call for work that was never admitted: it still joins the one
+  `Close`, returns the original start error and frees the key even when the
+  connection stalls in a write deadline. The outstanding expiry is reported by
+  the completion of its own deadline call.
 - Let a host bind boiler flow publication to an owning eBUS instance after
   the driver admitted its native source. `Factory.OwnedBoilerFlow(key)` returns,
   for one running start, `Bind` and `Withdraw` functions that take only

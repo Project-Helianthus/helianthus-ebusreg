@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -301,24 +302,66 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 // The pinned transport library builds the ENS transport as the ENH transport type, so only the
 // configured protocol keeps an owned ens connection out of the early interruption.
 func TestENSWithdrawalLeavesTheConnectionOpenUntilStop(t *testing.T) {
-	const document = `{"protocol":"ens","network":"unix","address":"synthetic-ens","scan_source":49,"read_timeout":"10s"}`
-	fixture := startShutdownFixtureFor(t, document, false, nil)
-	fixture.built.FenceWithdrawal()
-	time.Sleep(300 * time.Millisecond)
-	if closes := fixture.conn.closes.Load(); closes != 0 {
-		t.Fatalf("withdrawal closed an owned ens connection: closes=%d", closes)
+	documents := map[string]string{
+		"protocol":   `{"protocol":"ens","network":"unix","address":"synthetic-ens","scan_source":49,"read_timeout":"10s"}`,
+		"ens scheme": `{"protocol":"enh","network":"tcp","address":"ens://127.0.0.1:19002","scan_source":49,"read_timeout":"10s"}`,
 	}
-	select {
-	case err := <-fixture.send:
-		t.Fatalf("withdrawal ended the outstanding ens request early: %v", err)
-	default:
+	for name, document := range documents {
+		t.Run(name, func(t *testing.T) {
+			fixture := startShutdownFixtureFor(t, document, false, nil)
+			fixture.built.FenceWithdrawal()
+			time.Sleep(300 * time.Millisecond)
+			if closes := fixture.conn.closes.Load(); closes != 0 {
+				t.Fatalf("withdrawal closed an owned ens connection: closes=%d", closes)
+			}
+			select {
+			case err := <-fixture.send:
+				t.Fatalf("withdrawal ended the outstanding ens request early: %v", err)
+			default:
+			}
+			report := fixture.built.Stop(context.Background())
+			if report.Confirmed || report.Err == nil {
+				t.Fatalf("Stop of a silent ens peer = %+v, want the unchanged unconfirmed result", report)
+			}
+			if closes := fixture.conn.closes.Load(); closes != 1 {
+				t.Fatalf("Stop closed the ens connection %d times, want 1", closes)
+			}
+		})
 	}
-	report := fixture.built.Stop(context.Background())
-	if report.Confirmed || report.Err == nil {
-		t.Fatalf("Stop of a silent ens peer = %+v, want the unchanged unconfirmed result", report)
+}
+
+// The fence retires the wire gate before it returns, even while the close has not started or is held, so a
+// request already queued in the bus worker cannot write from the retired generation.
+func TestENHFenceRefusesWireRequestsBeforeTheCloseRuns(t *testing.T) {
+	host, wire := net.Pipe()
+	defer func() { _ = host.Close() }()
+	defer func() { _ = wire.Close() }()
+	gate := &enhWireGate{ENHTransport: transport.NewENHTransport(host, time.Second, time.Second)}
+	release := make(chan struct{})
+	shutdown := newEnhShutdown(func() error {
+		<-release
+		return nil
+	}, nil, gate)
+	shutdown.fence()
+	defer func() {
+		close(release)
+		_ = shutdown.close()
+	}()
+	refusals := map[string]func() error{
+		"write":       func() error { _, err := gate.Write([]byte{0x31}); return err },
+		"responder":   func() error { _, err := gate.SendResponderBytes([]byte{0x31}); return err },
+		"arbitration": func() error { return gate.StartArbitration(0x31) },
+		"request":     func() error { return gate.RequestStart(0x31) },
+		"reconnect":   gate.Reconnect,
 	}
-	if closes := fixture.conn.closes.Load(); closes != 1 {
-		t.Fatalf("Stop closed the ens connection %d times, want 1", closes)
+	for name, call := range refusals {
+		if err := call(); !errors.Is(err, ebuserrors.ErrTransportClosed) {
+			t.Fatalf("%s after the fence = %v, want a closed transport", name, err)
+		}
+	}
+	_ = wire.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, err := wire.Read(make([]byte, 16)); n != 0 {
+		t.Fatalf("bytes reached the wire after the fence: %d (%v)", n, err)
 	}
 }
 
@@ -388,7 +431,7 @@ func TestENHShutdownJoinsFenceAndCloseIntoOneClose(t *testing.T) {
 		mu.Lock()
 		order = append(order, "before")
 		mu.Unlock()
-	})
+	}, nil)
 	shutdown.fence()
 	shutdown.fence()
 	var wg sync.WaitGroup
@@ -418,7 +461,7 @@ func TestENHFenceDoesNotWaitForTheClose(t *testing.T) {
 		close(entered)
 		<-release
 		return nil
-	}, func() { stopped.Store(true) })
+	}, func() { stopped.Store(true) }, nil)
 	fenced := make(chan struct{})
 	go func() {
 		shutdown.fence()

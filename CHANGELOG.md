@@ -9,15 +9,18 @@
   first of the fence (withdrawal or the start of Stop's drain) and the final
   close runs the transport's own `Close` once, on its own goroutine, and the
   fence never waits for it, so a stalled connection cannot hold the fence; that
-  `Close` wakes the read, and the closed
-  transport refuses every later arbitration, send and reconnect before it writes.
+  `Close` wakes the read, and the fence also retires a wire gate in front of
+  the transport before it returns, so a request already queued in the bus worker
+  is refused as a closed transport before it writes, even while the `Close` has
+  not started or is held; the closed transport refuses every later arbitration,
+  send and reconnect itself.
   The close proof is unchanged: Stop still waits for the work to drain and then
   for that one `Close` to return, each within its own two-second bound, reports
   its error, and stays unconfirmed when the work did not join, the close failed or
   the close did not return in time; a replacement still waits for the
   predecessor to join. Adapter-direct fencing, lent transports, passive
-  shutdown, the other transports (including ENS, which keeps its previous
-  shutdown), timeout settings and live requests are
+  shutdown, the other transports (including ENS, whether configured by protocol or by an ens endpoint, which
+  keeps its previous shutdown), timeout settings and live requests are
   unchanged. Remaining failure mode: a `Close` that itself never returns leaves
   the stop unconfirmed after both bounds, as before.
 - Let a host bind boiler flow publication to an owning eBUS instance after

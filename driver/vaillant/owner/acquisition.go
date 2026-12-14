@@ -39,6 +39,8 @@ type Acquisition struct {
 	pollingDone          <-chan struct{}
 	passiveShadowWorkers sync.WaitGroup
 	boundThermal         atomic.Pointer[boundBoilerThermal]
+	// admissionSeq counts the admissions bound so far; it is only read and written under admissionMu.
+	admissionSeq uint64
 }
 
 type dispatcherGate struct {

@@ -121,6 +121,7 @@ func (a *Acquisition) bindAdmission(source, companion byte) {
 	a.admissionMu.Lock()
 	defer a.admissionMu.Unlock()
 	a.clearAdmission()
+	a.admissionSeq++
 	a.poller.SetSourceAndCompanion(source, companion)
 	dispatch := &admissionDispatch{owner: a, source: source, companion: companion}
 	ctx := context.WithValue(context.Background(), admissionDispatchKey{}, dispatch)
@@ -325,19 +326,41 @@ func (p *vaillantSemanticPoller) boundFenceHandler(pub *boilerThermalPublisher, 
 	}
 }
 
-// BoilerThermalAdmission identifies the source admission that is current now, or nil.
+// BoilerThermalAdmission identifies the source admission a fence ends: the one that is current now
+// or, when none is, the admission of a binding that had already ended and is still present. It is nil
+// when there is neither, and never identifies an admission bound after the call.
 func (a *Acquisition) BoilerThermalAdmission() context.Context {
-	a.admissionMu.Lock()
-	defer a.admissionMu.Unlock()
-	return a.admission
+	for {
+		a.admissionMu.Lock()
+		seq, admission := a.admissionSeq, a.admission
+		a.admissionMu.Unlock()
+		var ended context.Context
+		if admission == nil {
+			if bound := a.boundThermal.Load(); bound != nil {
+				ended = bound.generation
+			}
+		}
+		a.admissionMu.Lock()
+		stable := a.admissionSeq == seq
+		a.admissionMu.Unlock()
+		// An admission bound while the install was read could belong to the binding that was read.
+		if !stable {
+			continue
+		}
+		if admission != nil {
+			return admission
+		}
+		return ended
+	}
 }
 
 // WithdrawBoundBoilerThermal is WithdrawBoilerThermal for the publisher that BindBoilerThermal
-// installed on the given admission, or on an admission that had already ended when none was
-// current. A publisher of any other admission is left alone. It reports whether it applied.
+// installed on exactly the given admission, as BoilerThermalAdmission identified it. A publisher of
+// any other admission, and any publisher at all when admission is nil, is left alone. It reports
+// whether it applied.
 func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (bool, error) {
 	return a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
-		return bound != nil && (bound.generation == admission || admission == nil && bound.generation.Err() != nil)
+		return bound != nil && admission != nil && bound.generation == admission
 	}, false)
 }
 

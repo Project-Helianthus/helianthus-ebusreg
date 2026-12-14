@@ -348,6 +348,60 @@ func TestStopKeepsTheExpiryOfTheTimeoutSnapshotWhenTheCloseStepEndsLater(t *test
 	fixture.requireRetired(t)
 }
 
+// The close step times out, and the held write deadline call returns before the stop samples the shutdown, so
+// the Close and the expiry have both finished at the sample. The barrier releases the held call between the
+// timeout and the sample and waits for the shutdown to complete. The missed deadline stays in the report: it is
+// unconfirmed, early (before the run joined), carries the deadline cause and the proof timeout, and claims
+// neither operation is still running.
+func TestStopKeepsTheMissedCloseDeadlineWhenTheOutcomeIsAlreadyComplete(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+	bothDone := make(chan bool, 1)
+	fixture.built.beforeCloseOutcome = func() {
+		releaseDeadline()
+		select {
+		case <-fixture.built.enh.done:
+			bothDone <- true
+		case <-time.After(5 * time.Second):
+			bothDone <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-bothDone {
+		t.Fatal("the shutdown did not complete between the timeout and the sample")
+	}
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "close proof missed its deadline") ||
+		strings.Contains(report.Err.Error(), "did not finish") ||
+		strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with both operations done before the sample = %+v", report)
+	}
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	fixture.requireRetired(t)
+}
+
+// closeTimeoutOutcome never drops the deadline cause and carries the concrete Close error when one returned.
+func TestCloseTimeoutOutcomeKeepsTheDeadline(t *testing.T) {
+	deadline := context.DeadlineExceeded
+	closeErr := errors.New("close failed")
+	if wait, pub, expiry := closeTimeoutOutcome(deadline, false, nil, false); !errors.Is(wait, deadline) || pub != nil || expiry != nil {
+		t.Fatalf("close still running = %v, %v, %v", wait, pub, expiry)
+	}
+	wait, pub, expiry := closeTimeoutOutcome(deadline, true, closeErr, true)
+	if wait != nil || !errors.Is(pub, closeErr) || !errors.Is(expiry, deadline) || !strings.Contains(expiry.Error(), "write deadline expiry") {
+		t.Fatalf("expiry running = %v, %v, %v", wait, pub, expiry)
+	}
+	wait, pub, expiry = closeTimeoutOutcome(deadline, true, closeErr, false)
+	if wait != nil || !errors.Is(pub, closeErr) || !errors.Is(expiry, deadline) || strings.Contains(expiry.Error(), "did not finish") {
+		t.Fatalf("both done = %v, %v, %v", wait, pub, expiry)
+	}
+	report := closeStepError(wait, pub, expiry, true, closeErr)
+	if !errors.Is(report, deadline) || !errors.Is(report, closeErr) {
+		t.Fatalf("report with both done = %v", report)
+	}
+}
+
 // The close step times out and the stalled close then returns on its own, independent of anything Stop does:
 // the barrier releases it between the timeout snapshot and the composition of the report, waits until the
 // transport close returned and gives its goroutine time to store the result, and never receives from the

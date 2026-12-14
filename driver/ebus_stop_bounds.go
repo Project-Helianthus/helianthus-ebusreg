@@ -135,20 +135,19 @@ func (run *instanceRun) stop(i *instance) {
 	// returned is never reported as timed out, and its exact error is reported even while the expiry runs.
 	// closeErr itself is read only after the step ended.
 	var publishedCloseErr, expiryErr error
-	if closeWaitErr != nil {
+	deadlineMissed := closeWaitErr != nil
+	if deadlineMissed {
 		var enh *enhShutdown
 		select {
 		case <-run.ready:
 			enh = i.enh
 		default:
 		}
-		if returned, err, expiryRunning := enh.outcome(); returned {
-			publishedCloseErr = err
-			if expiryRunning {
-				expiryErr = fmt.Errorf("eBUS write deadline expiry of the retired connection did not finish: %w", closeWaitErr)
-			}
-			closeWaitErr = nil
+		if i.beforeCloseOutcome != nil {
+			i.beforeCloseOutcome()
 		}
+		returned, err, expiryRunning := enh.outcome()
+		closeWaitErr, publishedCloseErr, expiryErr = closeTimeoutOutcome(closeWaitErr, returned, err, expiryRunning)
 	}
 	if i.afterCloseOutcome != nil {
 		i.afterCloseOutcome(closed)
@@ -175,7 +174,8 @@ func (run *instanceRun) stop(i *instance) {
 	}
 	reportErr = errors.Join(reportErr, closeStepError(closeWaitErr, publishedCloseErr, expiryErr, closeStepEnded, closeResult))
 	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
-	timedOut := drainWaitErr != nil || closeWaitErr != nil || expiryErr != nil
+	// A missed close deadline is recorded once and a later outcome only refines its diagnostic.
+	timedOut := drainWaitErr != nil || deadlineMissed
 	if timedOut {
 		close(run.reported)
 	}
@@ -199,6 +199,22 @@ func (run *instanceRun) stop(i *instance) {
 	i.factory.mu.Unlock()
 	if !timedOut {
 		close(run.reported)
+	}
+}
+
+// closeTimeoutOutcome refines the diagnostic of a close step that missed its deadline from the outcome sampled
+// afterwards. The deadline cause is never dropped: the returned errors always carry it, so a close and an expiry
+// that both finished before the sample still leave the stop unconfirmed and early. A Close that returned
+// contributes its exact error and is not described as unproven; an expiry still running is named as such; when
+// both are done the error describes the missed proof deadline and claims neither is running.
+func closeTimeoutOutcome(deadline error, returned bool, closeErr error, expiryRunning bool) (waitErr, published, expiryErr error) {
+	switch {
+	case !returned:
+		return deadline, nil, nil
+	case expiryRunning:
+		return nil, closeErr, fmt.Errorf("eBUS write deadline expiry of the retired connection did not finish: %w", deadline)
+	default:
+		return nil, closeErr, fmt.Errorf("eBUS transport close proof missed its deadline; the close and the write deadline expiry finished after it: %w", deadline)
 	}
 }
 

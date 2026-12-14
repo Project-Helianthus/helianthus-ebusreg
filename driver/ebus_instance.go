@@ -30,6 +30,8 @@ type instance struct {
 	// instance cannot be admitted again and is rebuilt instead.
 	enh *enhShutdown
 
+	// beforeCloseOutcome is a test barrier between the close step's timeout and the sample of the shutdown outcome.
+	beforeCloseOutcome func()
 	// afterCloseOutcome is a test barrier between the stop's close-outcome snapshot and its observation of the
 	// close step; it receives the close step's completion channel.
 	afterCloseOutcome func(closed <-chan struct{})

@@ -129,7 +129,7 @@ func (f *Factory) SelectStartupSource(ctx context.Context, key semdriver.Instanc
 	defer cancel()
 	stop := context.AfterFunc(runCtx, cancel)
 	defer stop()
-	decision, err := selectStartupSource(ctx, cfg, opts, built.sourceSelectionEngineConfig(cfg, substrate), lane, hint, nil)
+	decision, err := chooseStartupSource(ctx, cfg, opts, built.sourceSelectionEngineConfig(cfg, substrate), lane, hint, nil)
 	if runCtx.Err() != nil {
 		return StartupSourceSelection{}, runCtx.Err()
 	}
@@ -166,14 +166,34 @@ func startStartupSourceLane(ctx context.Context, cfg owner.Config, substrate own
 	return &passiveLane{cancel: cancel, reconstructor: reconstructor}, nil
 }
 
-// selectStartupSource decides the startup addresses. A non-nil recorder observes the selector run;
-// the caller reports the finished decision with finishStartupSelection.
+// selectStartupSource decides the startup addresses the scan runs with. A non-nil recorder observes
+// the selector run; the caller reports the finished decision with finishStartupSelection. The
+// preview of SelectStartupSource is the unmodified chooseStartupSource result.
 func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
-	return chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
+	decision, err := chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
+	if err != nil {
+		return decision, err
+	}
+	return withConfiguredProbeTargets(decision, opts, passive.TransportConfig.Protocol), nil
+}
+
+// withConfiguredProbeTargets bounds the directed probes of a configured direct source that supplied
+// no targets, with the structural targets of the native selection. A supplied list is never replaced,
+// including one that sanitizes to nothing, and no other selection path is changed.
+func withConfiguredProbeTargets(decision StartupSourceSelection, opts startupSourceOptions, kind engine.TransportProtocol) StartupSourceSelection {
+	path, _ := engine.ResolveSourceSelectionPath(kind)
+	if path != engine.TransportSourceSelectionCapable || decision.Method != StartupSourceWarmup ||
+		opts.auto || opts.override != nil || len(opts.probeTargets) != 0 || len(decision.ProbeTargets) != 0 {
+		return decision
+	}
+	decision.ProbeTargets = startupProbeTargetsForSelection(protocol.SourceAddressSelection{
+		Source: decision.Source, Companion: decision.Companion,
+	})
+	return decision
 }
 
 // finishStartupSelection reports the decision to the recorder. The startup scan sanitizes and
-// deduplicates the decision's targets, so that count is reported.
+// deduplicates the decision's targets, so that count of the effective targets is reported.
 func finishStartupSelection(rec *startupSelectionRecorder, decision StartupSourceSelection) {
 	rec.finish(len(sanitizeStartupProbeTargets(decision.ProbeTargets, decision.ScanSource, decision.Companion)))
 }

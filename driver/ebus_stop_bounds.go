@@ -150,6 +150,9 @@ func (run *instanceRun) stop(i *instance) {
 			closeWaitErr = nil
 		}
 	}
+	if i.afterCloseOutcome != nil {
+		i.afterCloseOutcome(closed)
+	}
 	closeStepEnded := false
 	select {
 	case <-closed:
@@ -163,14 +166,7 @@ func (run *instanceRun) stop(i *instance) {
 	} else {
 		reportErr = drainErr
 	}
-	switch {
-	case closeWaitErr != nil:
-		reportErr = errors.Join(reportErr, fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr))
-	case closeStepEnded:
-		reportErr = errors.Join(reportErr, closeErr)
-	default:
-		reportErr = errors.Join(reportErr, publishedCloseErr, expiryErr)
-	}
+	reportErr = errors.Join(reportErr, closeStepError(closeWaitErr, publishedCloseErr, expiryErr, closeStepEnded, closeErr))
 	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
 	timedOut := drainWaitErr != nil || closeWaitErr != nil || expiryErr != nil
 	if timedOut {
@@ -196,6 +192,24 @@ func (run *instanceRun) stop(i *instance) {
 	i.factory.mu.Unlock()
 	if !timedOut {
 		close(run.reported)
+	}
+}
+
+// closeStepError is the close part of the stop report. The outstanding expiry decided by the timeout snapshot
+// stays in the report even when the close step ended after the snapshot: the report was then already decided
+// as early (see timedOut in stop), so it must carry the failure that made it early and can never be a
+// confirmation before the run joined. The concrete Close error is the one the snapshot published, which is the
+// error closeErr later holds.
+func closeStepError(closeWaitErr, publishedCloseErr, expiryErr error, closeStepEnded bool, closeErr error) error {
+	switch {
+	case closeWaitErr != nil:
+		return fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr)
+	case expiryErr != nil:
+		return errors.Join(publishedCloseErr, expiryErr)
+	case closeStepEnded:
+		return closeErr
+	default:
+		return publishedCloseErr
 	}
 }
 

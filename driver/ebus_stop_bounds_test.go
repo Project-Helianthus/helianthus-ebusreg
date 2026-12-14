@@ -316,3 +316,74 @@ func receiveStopReport(t *testing.T, stopped <-chan semdriver.CloseReport) semdr
 		return semdriver.CloseReport{}
 	}
 }
+
+// The expiry of the write deadline is outstanding at the close step's timeout snapshot and finishes before the
+// stop observes the close step again. The barrier releases the expiry between the two observations and waits
+// for the close step to end, so the interleaving is exact. The report stays the one the snapshot decided: it
+// names the expiry, is never a confirmation, and no confirmed report precedes the join.
+func TestStopKeepsTheExpiryOfTheTimeoutSnapshotWhenTheCloseStepEndsLater(t *testing.T) {
+	fixture, releaseDeadline := holdENHFenceDeadline(t)
+	observedEnd := make(chan bool, 1)
+	fixture.built.afterCloseOutcome = func(closed <-chan struct{}) {
+		releaseDeadline()
+		select {
+		case <-closed:
+			observedEnd <- true
+		case <-time.After(5 * time.Second):
+			observedEnd <- false
+		}
+	}
+
+	report := receiveStopReport(t, stopInBackground(fixture.built))
+	if !<-observedEnd {
+		t.Fatal("the close step did not end between the snapshot and its second observation")
+	}
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "write deadline expiry") ||
+		strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with the expiry finishing after the snapshot = %+v", report)
+	}
+	waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+	fixture.requireRetired(t)
+}
+
+// closeStepError decides the close part of the report from one observation with explicit outcomes.
+func TestCloseStepErrorOutcomes(t *testing.T) {
+	closeErr := errors.New("close failed")
+	expiry := errors.New("expiry outstanding")
+	notProven := errors.New("not proven")
+	for _, tc := range []struct {
+		name              string
+		wait, pub, expiry error
+		ended             bool
+		closeErr          error
+		want              []error
+	}{
+		{name: "expiry outstanding, step ended later", expiry: expiry, ended: true, want: []error{expiry}},
+		{name: "expiry and close error, step ended later", pub: closeErr, expiry: expiry, ended: true, closeErr: closeErr, want: []error{closeErr, expiry}},
+		{name: "expiry and close error, step running", pub: closeErr, expiry: expiry, want: []error{closeErr, expiry}},
+		{name: "close not proven", wait: notProven, want: []error{notProven}},
+		{name: "step ended clean", ended: true},
+		{name: "step ended with close error", ended: true, closeErr: closeErr, want: []error{closeErr}},
+		{name: "close returned, step not yet ended", pub: closeErr, want: []error{closeErr}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := closeStepError(tc.wait, tc.pub, tc.expiry, tc.ended, tc.closeErr)
+			if len(tc.want) == 0 {
+				if got != nil {
+					t.Fatalf("got %v, want nil", got)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if !errors.Is(got, want) {
+					t.Fatalf("got %v, want it to carry %v", got, want)
+				}
+			}
+			if tc.wait == nil && tc.expiry != nil && strings.Contains(got.Error(), "not proven") {
+				t.Fatalf("outstanding expiry reported as an unproven close: %v", got)
+			}
+		})
+	}
+}

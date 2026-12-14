@@ -30,6 +30,10 @@ type instance struct {
 	// instance cannot be admitted again and is rebuilt instead.
 	enh *enhShutdown
 
+	// afterCloseOutcome is a test barrier between the stop's close-outcome snapshot and its observation of the
+	// close step; it receives the close step's completion channel.
+	afterCloseOutcome func(closed <-chan struct{})
+
 	mu               sync.Mutex
 	started          bool
 	awaitAdmission   bool

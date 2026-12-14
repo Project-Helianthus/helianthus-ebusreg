@@ -31,6 +31,8 @@ type recordingStartupObserver struct {
 	warmups int
 	started chan struct{}
 	once    sync.Once
+	// onWarmup, when set, runs inside WarmupStarted to model a slow host callback.
+	onWarmup func()
 }
 
 func newRecordingStartupObserver() *recordingStartupObserver {
@@ -40,6 +42,9 @@ func newRecordingStartupObserver() *recordingStartupObserver {
 func (o *recordingStartupObserver) WarmupStarted(attempt int, startedAt time.Time) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.onWarmup != nil {
+		o.onWarmup()
+	}
 	o.warmups++
 	o.events = append(o.events, startupObservation{attempt: attempt, at: startedAt})
 	o.once.Do(func() { close(o.started) })
@@ -61,8 +66,9 @@ func (o *recordingStartupObserver) snapshot() []startupObservation {
 }
 
 type startupTestClock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu   sync.Mutex
+	now  time.Time
+	step time.Duration // when set, every reading advances the clock by step after returning
 }
 
 func newStartupTestClock() *startupTestClock {
@@ -72,7 +78,9 @@ func newStartupTestClock() *startupTestClock {
 func (c *startupTestClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	reading := c.now
+	c.now = c.now.Add(c.step)
+	return reading
 }
 
 func (c *startupTestClock) advance(d time.Duration) {
@@ -116,6 +124,8 @@ func startupCases() []startupCase {
 		{name: "default policy", endpoint: startupAutoEndpoint, options: startupDirectOptions,
 			want: startupObservation{provenance: StartupSelectionDefaultPolicy, outcome: StartupSelectorSelected, conflict: StartupConflictNotRequested, probeTargets: 3}},
 		{name: "configured source", endpoint: `{"protocol":"tcp-plain","scan_source":49}`, options: startupDirectOptions,
+			want: startupObservation{provenance: StartupSelectionConfiguredSource, outcome: StartupSelectorNotRun, conflict: StartupConflictNotRequested, probeTargets: 1}},
+		{name: "configured source duplicate targets", endpoint: `{"protocol":"tcp-plain","scan_source":49}`, options: `{"scan":true,"startup_probe_targets":[8,8]}`,
 			want: startupObservation{provenance: StartupSelectionConfiguredSource, outcome: StartupSelectorNotRun, conflict: StartupConflictNotRequested, probeTargets: 1}},
 		{name: "no candidate", endpoint: `{"protocol":"ens"}`, options: startupDirectOptions,
 			want: startupObservation{provenance: StartupSelectionNoCandidate, outcome: StartupSelectorNotRun, conflict: StartupConflictNotRequested, probeTargets: 1}},
@@ -161,7 +171,8 @@ func TestStartupSelectionObserverReportsEachStartupPath(t *testing.T) {
 				if start.at.Before(clock.base().Add(startupHintDelay)) {
 					t.Fatalf("selector start %v includes no construction delay", start.at)
 				}
-				if finish.elapsed != finish.at.Sub(start.at) || finish.elapsed < 0 || finish.elapsed >= startupHintDelay {
+				// The selector clock starts after the observer returns, so it never precedes the start time.
+				if finish.elapsed > finish.at.Sub(start.at) || finish.elapsed < 0 || finish.elapsed >= startupHintDelay {
 					t.Fatalf("selector elapsed %v from %v to %v", finish.elapsed, start.at, finish.at)
 				}
 				if finish.at.After(clock.base().Add(startupHintDelay + time.Minute)) {
@@ -270,6 +281,48 @@ func startConstructedCase(t *testing.T, built *instance, stream *passiveFixtureS
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+// A slow WarmupStarted callback is the host's time: it is not selector time.
+func TestStartupSelectionObserverCallbackTimeIsNotSelectorTime(t *testing.T) {
+	const callbackDelay = 20 * time.Minute
+	tc := startupCases()[0]
+	clock := newStartupTestClock()
+	observer := newRecordingStartupObserver()
+	observer.onWarmup = func() { clock.advance(callbackDelay) }
+	runStartupCase(t, tc, &startupRun{observer: observer, clock: clock})
+	events := observer.snapshot()
+	if len(events) != 2 || events[0].finished || !events[1].finished {
+		t.Fatalf("events = %+v, want one warmup start and one finish", events)
+	}
+	start, finish := events[0], events[1]
+	if finish.elapsed >= callbackDelay {
+		t.Fatalf("selector elapsed %v includes the %v observer callback", finish.elapsed, callbackDelay)
+	}
+	if finish.at.Sub(start.at) < callbackDelay {
+		t.Fatalf("selector finish %v is not after the callback that began at %v", finish.at, start.at)
+	}
+}
+
+// The default-policy selector has no warmup start but is timed on its own clock readings.
+func TestStartupSelectionObserverDefaultPolicyTimesTheSelectorOnly(t *testing.T) {
+	const step = 3 * time.Second
+	tc := startupCases()[2]
+	clock := newStartupTestClock()
+	clock.step = step
+	observer := newRecordingStartupObserver()
+	runStartupCase(t, tc, &startupRun{observer: observer, clock: clock})
+	events := observer.snapshot()
+	if len(events) != 1 || !events[0].finished || events[0].provenance != StartupSelectionDefaultPolicy {
+		t.Fatalf("events = %+v, want one default-policy finish", events)
+	}
+	finish := events[0]
+	if finish.elapsed != step {
+		t.Fatalf("elapsed = %v, want %v between selector entry and return", finish.elapsed, step)
+	}
+	if want := clock.base().Add(step); !finish.at.Equal(want) {
+		t.Fatalf("finishedAt = %v, want the selector return reading %v", finish.at, want)
 	}
 }
 

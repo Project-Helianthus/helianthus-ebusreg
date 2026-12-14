@@ -167,7 +167,8 @@ func startStartupSourceLane(ctx context.Context, cfg owner.Config, substrate own
 func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
 	decision, err := chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
 	if err == nil {
-		rec.finish(len(decision.ProbeTargets))
+		// The startup scan sanitizes and deduplicates the decision's targets; report that count.
+		rec.finish(len(sanitizeStartupProbeTargets(decision.ProbeTargets, decision.ScanSource, decision.Companion)))
 	}
 	return decision, err
 }
@@ -295,9 +296,10 @@ func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (by
 	}
 	selector := protocol.NewSourceAddressSelector(bus, engine.StartupSourceSelectionConfigWithHint(candidate, available))
 	log.Printf("source address selection warmup begin")
+	// The observer runs before the selector budget and the selector clock start.
+	rec.warmupStarted()
 	warmupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	rec.warmupStarted()
 	result, err := selector.Select(warmupCtx)
 	rec.selectorReturned(err != nil, ctx.Err() != nil)
 	if err != nil {

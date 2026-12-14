@@ -154,10 +154,12 @@ func (recorder *startupSelectionRecorder) warmupStarted() {
 	recorder.registration.mu.Lock()
 	defer recorder.registration.mu.Unlock()
 	recorder.selectorRan = true
-	recorder.selectorStart = recorder.now()
+	startedAt := recorder.now()
 	if !recorder.closed {
-		recorder.registration.observer.WarmupStarted(recorder.attempt, recorder.selectorStart)
+		recorder.registration.observer.WarmupStarted(recorder.attempt, startedAt)
 	}
+	// The selector clock starts after the observer returns, so its own time is not selector time.
+	recorder.selectorStart = recorder.now()
 }
 
 // defaultPolicyStarted times a selector that is not a warmup and is not announced.

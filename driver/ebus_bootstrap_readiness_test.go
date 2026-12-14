@@ -17,7 +17,10 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-const pendingHistoryListDetail = "b503dispatcher: source not admitted: b503session: transport currently disconnected"
+const (
+	pendingHistoryListDetail = "b503dispatcher: source not admitted: b503session: transport currently disconnected"
+	lostHistoryListDetail    = "b503session: transport currently disconnected"
+)
 
 const bootstrapScanOptions = `{"broadcast_listen":true,"scan":true,"startup_source_override":49,"startup_probe_targets":[8]}`
 
@@ -114,7 +117,7 @@ func TestOwnedBootstrapDiscardsAbandonedWork(t *testing.T) {
 				waitStartupSignal(t, built.addressTableDone, "lost address worker")
 				release()
 				assertScanFinished(t, built.scanSignals, true, false)
-				assertBootstrapHistoryDown(t, built)
+				assertBootstrapHistoryDownDetail(t, built, lostHistoryListDetail)
 				assertBootstrapQuiet(t, built)
 			case "withdraw":
 				if err := factory.Withdraw(built.key); err != nil {
@@ -300,6 +303,11 @@ func insertBootstrapMember(t *testing.T, built *instance, stream *passiveFixture
 
 func assertBootstrapHistoryDown(t *testing.T, built *instance) {
 	t.Helper()
+	assertBootstrapHistoryDownDetail(t, built, pendingHistoryListDetail)
+}
+
+func assertBootstrapHistoryDownDetail(t *testing.T, built *instance, listDetail string) {
+	t.Helper()
 	factory, key, ctx := built.factory, string(built.key), context.Background()
 	index := byte(0)
 	_, err := factory.ErrorHistoryAt(key, ctx, 0x08, &index)
@@ -311,7 +319,7 @@ func assertBootstrapHistoryDown(t *testing.T, built *instance) {
 	}
 	list, err := factory.ErrorsHistoryList(key, ctx, 0x08)
 	if err != nil || len(list.Records) != 0 || list.Failure == nil || list.Failure.Index != 0 ||
-		list.Failure.Code != "TRANSPORT_DOWN" || list.Failure.Message != pendingHistoryListDetail {
+		list.Failure.Code != "TRANSPORT_DOWN" || list.Failure.Message != listDetail {
 		t.Fatalf("pending B503 history list = %+v, %v", list, err)
 	}
 	for _, limit := range []int{0, 17} {

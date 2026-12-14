@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -51,6 +52,19 @@ func (b ownedBootstrap) available() bool {
 	}
 }
 
+// transportEnded reports a real end of the owned transport (loss, bus end or
+// shutdown), which is distinct from a bootstrap that is merely still pending.
+func (b ownedBootstrap) transportEnded() bool {
+	for _, done := range []<-chan struct{}{b.ctx.Done(), b.stopping, b.lost, b.busDone} {
+		select {
+		case <-done:
+			return true
+		default:
+		}
+	}
+	return false
+}
+
 func (i *instance) ownedPollingBarrier(ctx context.Context, localReady <-chan struct{}) <-chan struct{} {
 	bootstrap := i.ownedBootstrapFor(ctx)
 	ready := make(chan struct{})
@@ -87,12 +101,17 @@ func (f *Factory) historyAcquisition(key string, ctx context.Context) (*owner.Ac
 	if built.cancel == nil {
 		return nil, ctx, fmt.Errorf("instance %q is not running", key)
 	}
-	if !built.substrate.Lent && !built.ownedBootstrapFor(built.runCtx).available() {
+	bootstrap := built.ownedBootstrapFor(built.runCtx)
+	if !built.substrate.Lent && !bootstrap.available() {
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		cause := owner.ErrB503SourcePending
+		if bootstrap.transportEnded() {
+			cause = b503session.ErrTransportDown
+		}
 		blocked, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-		cancel(owner.ErrB503SourcePending)
+		cancel(cause)
 		ctx = blocked
 	}
 	return built.acquired, ctx, nil

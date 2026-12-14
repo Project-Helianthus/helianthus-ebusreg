@@ -262,6 +262,8 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 
 	t.Run("responding peer", func(t *testing.T) {
 		fixture := startENHShutdownFixture(t, true, nil)
+		// The peer delivered its reply to the arbitration: the exchange went on to send its first byte.
+		waitSubstrate(t, "reply of the responding peer consumed", func() bool { return fixture.peer.sends.Load() >= 1 })
 		started := time.Now()
 		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
 		select {
@@ -269,8 +271,14 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("the in-flight request did not end with the stop")
 		}
-		if !scanSignalClosed(fixture.built.run.joined) || fixture.conn.closes.Load() != 1 {
-			t.Fatalf("joined=%v closes=%d", scanSignalClosed(fixture.built.run.joined), fixture.conn.closes.Load())
+		if !scanSignalClosed(fixture.built.run.joined) || !scanSignalClosed(fixture.built.substrate.Bus.Done()) {
+			t.Fatal("Stop confirmed before the instance and bus joined")
+		}
+		if got := fixture.peer.starts.Load(); got != 1 {
+			t.Fatalf("arbitration requests on the wire = %d, want 1", got)
+		}
+		if got := fixture.conn.closes.Load(); got != 1 {
+			t.Fatalf("effective closes = %d, want 1", got)
 		}
 	})
 
@@ -296,7 +304,7 @@ func TestENSWithdrawalLeavesTheConnectionOpenUntilStop(t *testing.T) {
 	const document = `{"protocol":"ens","network":"unix","address":"synthetic-ens","scan_source":49,"read_timeout":"10s"}`
 	fixture := startShutdownFixtureFor(t, document, false, nil)
 	fixture.built.FenceWithdrawal()
-	time.Sleep(3 * enhFenceSettle)
+	time.Sleep(300 * time.Millisecond)
 	if closes := fixture.conn.closes.Load(); closes != 0 {
 		t.Fatalf("withdrawal closed an owned ens connection: closes=%d", closes)
 	}
@@ -401,27 +409,60 @@ func TestENHShutdownJoinsFenceAndCloseIntoOneClose(t *testing.T) {
 	}
 }
 
-func TestENHFenceReturnsOnlyAfterTheCloseRan(t *testing.T) {
-	var closed atomic.Bool
+// The fence starts the close and stops failure reporting but never waits for the close.
+func TestENHFenceDoesNotWaitForTheClose(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{})
 	var stopped atomic.Bool
 	shutdown := newEnhShutdown(func() error {
-		time.Sleep(20 * time.Millisecond)
-		closed.Store(true)
+		close(entered)
+		<-release
 		return nil
 	}, func() { stopped.Store(true) })
-	shutdown.fence()
-	if !stopped.Load() || !closed.Load() {
-		t.Fatalf("fence returned with failure stopped=%v, transport closed=%v", stopped.Load(), closed.Load())
+	fenced := make(chan struct{})
+	go func() {
+		shutdown.fence()
+		close(fenced)
+	}()
+	select {
+	case <-fenced:
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+		t.Fatal("the fence waited for a stalled close")
+	}
+	if !stopped.Load() {
+		t.Fatal("the fence returned before failure reporting was stopped")
+	}
+	waitStartupSignal(t, entered, "close started by the fence")
+	close(release)
+	if err := shutdown.close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestENHFenceSettleIsBounded(t *testing.T) {
+// Withdrawal suspends admission while the connection close is held.
+func TestENHWithdrawalSuspendsAdmissionWhileTheCloseIsHeld(t *testing.T) {
 	release := make(chan struct{})
-	defer close(release)
-	shutdown := newEnhShutdown(func() error { <-release; return nil }, nil)
+	releaseClose := sync.OnceFunc(func() { close(release) })
+	fixture := startENHShutdownFixture(t, false, func(c *countingENHConn) {
+		c.gate, c.entered = release, make(chan struct{})
+	})
+	defer releaseClose()
+	fenced := make(chan struct{})
 	started := time.Now()
-	shutdown.fence()
-	if elapsed := time.Since(started); elapsed > 10*enhFenceSettle {
-		t.Fatalf("fence waited %s for a stalled close", elapsed)
+	go func() {
+		fixture.built.FenceWithdrawal()
+		close(fenced)
+	}()
+	waitStartupSignal(t, fixture.conn.entered, "close of the connection")
+	waitStartupSignal(t, fenced, "fence return while the close is held")
+	if elapsed := time.Since(started); elapsed >= 50*time.Millisecond {
+		t.Fatalf("withdrawal took %s while the close was held", elapsed)
+	}
+	fixture.built.mu.Lock()
+	state := fixture.built.admissionState
+	fixture.built.mu.Unlock()
+	if state != "" {
+		t.Fatalf("admission state after the fence = %q", state)
 	}
 }

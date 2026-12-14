@@ -8,8 +8,8 @@
   length of the read timeout. The owned ENH connection now has a fence: the
   first of the fence (withdrawal or the start of Stop's drain) and the final
   close runs the transport's own `Close` once, on its own goroutine, and the
-  fence waits for it at most a short fixed settle (100 ms), so a stalled
-  connection never holds the fence longer; that `Close` wakes the read, and the closed
+  fence never waits for it, so a stalled connection cannot hold the fence; that
+  `Close` wakes the read, and the closed
   transport refuses every later arbitration, send and reconnect before it writes.
   The close proof is unchanged: Stop still waits for the work to drain and then
   for that one `Close` to return, each within its own two-second bound, reports

@@ -75,14 +75,23 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 	case engine.TransportAdapterDirect, "adapter-direct-ens":
 		return openSubstrateAdapter(ctx, cfg, options)
 	}
+	// An owned ENH connection is dialed through a gated connection that shares the fence's retirement state.
+	// The configured dial is restored afterwards: only the connection of this transport is gated.
+	var retirement *enhRetirement
+	configuredDial := cfg.TransportConfig.Dial
+	if interruptibleENHEndpoint(cfg.TransportConfig.Protocol, options.TransportConfig.Address) {
+		retirement = &enhRetirement{}
+		cfg.TransportConfig.Dial = retirement.gatedDial(configuredDial)
+	}
 	raw, closeTransport, err := engine.OpenTransport(ctx, *cfg)
+	cfg.TransportConfig.Dial = configuredDial
 	cfg.Transport = raw
-	if enh, ok := interruptibleENH(cfg.TransportConfig.Protocol, options.TransportConfig.Address, raw); err == nil && ok {
+	if enh, ok := raw.(*transport.ENHTransport); retirement != nil && err == nil && ok {
 		var beforeClose func()
 		if failure := terminalFailureFromContext(ctx); failure != nil {
 			beforeClose = failure.stop
 		}
-		gate := &enhWireGate{ENHTransport: enh}
+		gate := &enhWireGate{ENHTransport: enh, retirement: retirement}
 		cfg.Transport = gate
 		shutdown := newEnhShutdown(closeTransport, beforeClose, gate)
 		return shutdown.fence, shutdown.close, nil

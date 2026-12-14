@@ -1,10 +1,13 @@
 package driver
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
@@ -21,14 +24,15 @@ import (
 // stalled connection cannot hold the instance lock or delay the suspension of admission. close returns
 // once that Close has returned, with its error, to every caller: the stop's close proof therefore still
 // depends on the Close that actually ran, and a stalled or failed Close stays unproven or reported.
-
 //
-// The fence also retires the wire gate of the connection before it returns: the Close runs on its own
-// goroutine, so the transport's closed mark may not be set yet when the fence returns, and an exchange
-// already queued in the bus worker could otherwise still write its START from the retired generation. The
-// gate is an atomic flag set synchronously by the fence; every request that writes to the wire (send,
-// arbitration, responder bytes, info and reconnect) is refused as a closed transport once it is set.
-
+// The fence also retires the connection before it returns: the Close runs on its own goroutine, so the
+// transport's closed mark may not be set yet when the fence returns, and an exchange already queued in the
+// bus worker, or already waiting at the transport's lock or at the write deadline, could otherwise still
+// write its START from the retired generation. The retirement is one atomic flag set synchronously by the
+// fence. It is read by the method gate of the transport and by the connection the transport writes through,
+// which is the last point where a write is admitted: every request that would put bytes on the wire (send,
+// arbitration, responder bytes, info and reconnect) is refused as a closed transport once it is set. Bytes
+// already handed to the connection are not recalled.
 type enhShutdown struct {
 	closeTransport func() error
 	beforeClose    func()
@@ -48,7 +52,7 @@ func (s *enhShutdown) begin() {
 			s.beforeClose()
 		}
 		if s.gate != nil {
-			s.gate.retired.Store(true)
+			s.gate.retirement.retired.Store(true)
 		}
 		go func() {
 			defer close(s.done)
@@ -69,24 +73,85 @@ func (s *enhShutdown) close() error {
 	return s.err
 }
 
-// interruptibleENH reports whether the configured protocol is ENH and closing raw interrupts a pending read
-// of its connection. The pinned transport library builds the ENS transport as the same Go type, so the type
-// alone cannot select the ENH-only early interruption: the configured protocol decides first.
-// An endpoint written with the ens scheme stays an ens connection although the library resolves it to the
-// ENH protocol on a network endpoint, so the scheme of the address as configured, before the library
+// interruptibleENHEndpoint reports whether the configured protocol is ENH and the address as configured is
+// not an ens endpoint, so that closing the connection of its transport interrupts a pending read. The pinned
+// transport library builds the ENS transport as the same Go type, so the type alone cannot select the
+// ENH-only early interruption: the configured protocol decides first.
+// An endpoint written with the ens URI scheme stays an ens connection although the library resolves it to
+// the ENH protocol on a network endpoint, so the scheme of the address as configured, before the library
 // normalizes it, excludes it as the protocol does.
-func interruptibleENH(protocol engine.TransportProtocol, address string, raw transport.RawTransport) (*transport.ENHTransport, bool) {
+func interruptibleENHEndpoint(protocol engine.TransportProtocol, address string) bool {
 	if engine.CanonicalTransportProtocol(protocol) != engine.TransportENH {
-		return nil, false
+		return false
 	}
-	// The library reads an address as an endpoint URI only when it carries "://" or the path-only form;
-	// a bare host:port whose host is named ens is an ordinary network address of an ENH connection.
+	// The library reads an address as an endpoint URI only when it carries "://"; the path-only serial form
+	// resolves to the adapter-direct protocol before this selection. Any other address is literal: a bare
+	// host:port whose host is named ens, or a Unix socket path that merely begins with "ens:/", is an
+	// ordinary address of an ENH connection.
 	scheme, rest, _ := strings.Cut(strings.ToLower(strings.TrimSpace(address)), ":")
-	if scheme == "ens" && strings.HasPrefix(rest, "/") {
-		return nil, false
+	return scheme != "ens" || !strings.HasPrefix(rest, "//")
+}
+
+// enhRetirement is the single retirement state of an owned ENH connection. The fence sets it synchronously;
+// the method gate of the transport and the last write admission point of the connection both read it.
+// Work that is still waiting to submit when it is set is refused; bytes already handed to the connection are
+// not recalled.
+type enhRetirement struct {
+	retired atomic.Bool
+}
+
+// enhGatedConn is the connection delivered to the ENH transport. Until the retirement is set it is the
+// dialed connection; afterwards the calls that start a write fail as a closed connection before reaching it,
+// including a request that passed the method gate and waited at the lock or at the write deadline. Reads,
+// the close and every other call are the connection's own.
+type enhGatedConn struct {
+	net.Conn
+	retirement *enhRetirement
+}
+
+func (c *enhGatedConn) refuse(operation string) error {
+	if c.retirement.retired.Load() {
+		return fmt.Errorf("enh connection retired before %s: %w", operation, net.ErrClosed)
 	}
-	enh, ok := raw.(*transport.ENHTransport)
-	return enh, ok
+	return nil
+}
+
+func (c *enhGatedConn) Write(payload []byte) (int, error) {
+	if err := c.refuse("write"); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(payload)
+}
+
+func (c *enhGatedConn) SetWriteDeadline(deadline time.Time) error {
+	if err := c.refuse("write deadline"); err != nil {
+		return err
+	}
+	return c.Conn.SetWriteDeadline(deadline)
+}
+
+// gatedDial wraps the dial of the transport configuration, the caller's when set and the library's default
+// otherwise (a net.Dialer with the configured timeout, network, context and address), so that the
+// connection it delivers is gated. The library enables TCP_NODELAY only on a concrete TCP connection, which
+// the wrapper hides, so it is enabled here on the dialed connection first.
+func (r *enhRetirement) gatedDial(dial func(context.Context, string, string, time.Duration) (net.Conn, error)) func(context.Context, string, string, time.Duration) (net.Conn, error) {
+	return func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
+		var conn net.Conn
+		var err error
+		if dial != nil {
+			conn, err = dial(ctx, network, address, timeout)
+		} else {
+			dialer := net.Dialer{Timeout: timeout}
+			conn, err = dialer.DialContext(ctx, network, address)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tcp, ok := conn.(*net.TCPConn); ok {
+			_ = tcp.SetNoDelay(true)
+		}
+		return &enhGatedConn{Conn: conn, retirement: r}, nil
+	}
 }
 
 // enhWireGate is the owned ENH transport as the bus sees it. Until the fence retires it, every method is the
@@ -94,11 +159,11 @@ func interruptibleENH(protocol engine.TransportProtocol, address string, raw tra
 // closed transport before reaching it. Reads are not gated: the transport's Close ends them.
 type enhWireGate struct {
 	*transport.ENHTransport
-	retired atomic.Bool
+	retirement *enhRetirement
 }
 
 func (g *enhWireGate) refuse(operation string) error {
-	if g.retired.Load() {
+	if g.retirement.retired.Load() {
 		return fmt.Errorf("enh transport retired before %s: %w", operation, ebuserrors.ErrTransportClosed)
 	}
 	return nil

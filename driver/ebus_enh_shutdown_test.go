@@ -110,6 +110,19 @@ type countingENHConn struct {
 	gate     chan struct{}
 	closeErr error
 	once     sync.Once
+
+	// Armed by a test: the next SetWriteDeadline signals deadlineEntered and waits for deadlineRelease.
+	holdDeadline    atomic.Bool
+	deadlineEntered chan struct{}
+	deadlineRelease chan struct{}
+}
+
+func (c *countingENHConn) SetWriteDeadline(deadline time.Time) error {
+	if c.holdDeadline.CompareAndSwap(true, false) {
+		close(c.deadlineEntered)
+		<-c.deadlineRelease
+	}
+	return c.Conn.SetWriteDeadline(deadline)
 }
 
 func (c *countingENHConn) Close() error {
@@ -215,6 +228,16 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 	// A bare host:port whose host is named ens is an ordinary ENH network address, not an ens scheme.
 	t.Run("direct stop on a host named ens", func(t *testing.T) {
 		document := `{"protocol":"enh","network":"tcp","address":"ens:19002","scan_source":49,"read_timeout":"10s"}`
+		fixture := startShutdownFixtureFor(t, document, false, nil)
+		started := time.Now()
+		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
+		fixture.requireRetired(t)
+	})
+
+	// A Unix socket path that merely begins with "ens:/" is not an ens endpoint URI: the library reads it as
+	// a literal address, so the connection keeps its early interruption.
+	t.Run("direct stop on a unix path beginning with the ens scheme", func(t *testing.T) {
+		document := `{"protocol":"enh","network":"unix","address":"ens:/adapter.sock","scan_source":49,"read_timeout":"10s"}`
 		fixture := startShutdownFixtureFor(t, document, false, nil)
 		started := time.Now()
 		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
@@ -345,7 +368,7 @@ func TestENHFenceRefusesWireRequestsBeforeTheCloseRuns(t *testing.T) {
 	host, wire := net.Pipe()
 	defer func() { _ = host.Close() }()
 	defer func() { _ = wire.Close() }()
-	gate := &enhWireGate{ENHTransport: transport.NewENHTransport(host, time.Second, time.Second)}
+	gate := &enhWireGate{ENHTransport: transport.NewENHTransport(host, time.Second, time.Second), retirement: &enhRetirement{}}
 	release := make(chan struct{})
 	shutdown := newEnhShutdown(func() error {
 		<-release
@@ -516,5 +539,120 @@ func TestENHWithdrawalSuspendsAdmissionWhileTheCloseIsHeld(t *testing.T) {
 	fixture.built.mu.Unlock()
 	if state != "" {
 		t.Fatalf("admission state after the fence = %q", state)
+	}
+}
+
+// A START that passed the method gate and waits at the write deadline of the connection must not reach the
+// peer once the fence has returned, even while the close of the connection is held.
+func TestENHFenceRefusesAStartWaitingAtTheWriteDeadline(t *testing.T) {
+	releaseClose := make(chan struct{})
+	releaseCloseOnce := sync.OnceFunc(func() { close(releaseClose) })
+	releaseDeadline := make(chan struct{})
+	releaseDeadlineOnce := sync.OnceFunc(func() { close(releaseDeadline) })
+	factory := NewFactory()
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "enh-shutdown", Enabled: true, Transport: []byte(enhShutdownDocument),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("Plan: %v, %v", plans, err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	peer, host := newEnhShutdownPeer(t, false)
+	conn := &countingENHConn{
+		Conn: host, gate: releaseClose, entered: make(chan struct{}),
+		deadlineEntered: make(chan struct{}), deadlineRelease: releaseDeadline,
+	}
+	defer releaseCloseOnce()
+	defer releaseDeadlineOnce()
+	built.cfg.TransportConfig.Dial = func(context.Context, string, string, time.Duration) (net.Conn, error) {
+		return conn, nil
+	}
+	if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
+		t.Fatal(err)
+	}
+	if peer.inits.Load() != 1 {
+		t.Fatalf("initialization requests = %d, want 1", peer.inits.Load())
+	}
+	conn.holdDeadline.Store(true)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := built.substrate.Bus.Send(context.Background(), protocol.Frame{
+			Source: 0x31, Target: 0x08, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0x02, 0x00},
+		})
+		sent <- err
+	}()
+	waitStartupSignal(t, conn.deadlineEntered, "START held at the write deadline")
+
+	fenced := make(chan struct{})
+	go func() {
+		built.FenceWithdrawal()
+		close(fenced)
+	}()
+	waitStartupSignal(t, conn.entered, "close of the connection")
+	waitStartupSignal(t, fenced, "fence return while the close is held")
+
+	releaseDeadlineOnce()
+	select {
+	case err := <-sent:
+		if err == nil {
+			t.Fatal("the held START completed after the fence")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held START did not end after the fence")
+	}
+	if conn.closes.Load() != 1 {
+		t.Fatalf("effective closes = %d, want 1", conn.closes.Load())
+	}
+	releaseCloseOnce()
+	requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+	select {
+	case <-peer.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("synthetic ENH peer did not exit")
+	}
+	if got := peer.starts.Load(); got != 0 {
+		t.Fatalf("arbitration requests that reached the peer after the fence = %d, want 0", got)
+	}
+}
+
+// The default dial of the gated connection keeps the configured network and address and delivers the
+// dialed TCP connection; the retirement then refuses writes at the connection.
+func TestENHGatedDialKeepsTheDialedConnectionSettings(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	retirement := &enhRetirement{}
+	conn, err := retirement.gatedDial(nil)(context.Background(), "tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	peer := <-accepted
+	defer func() { _ = peer.Close() }()
+	gated, ok := conn.(*enhGatedConn)
+	if ok {
+		_, ok = gated.Conn.(*net.TCPConn)
+	}
+	if !ok {
+		t.Fatalf("dial delivered %T, want the gated connection", conn)
+	}
+	if conn.RemoteAddr().String() != listener.Addr().String() {
+		t.Fatalf("remote address = %s, want %s", conn.RemoteAddr(), listener.Addr())
+	}
+	retirement.retired.Store(true)
+	if _, err := conn.Write([]byte{1}); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("write after retirement = %v, want a closed connection", err)
+	}
+	if err := conn.SetWriteDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("write deadline after retirement = %v, want a closed connection", err)
 	}
 }

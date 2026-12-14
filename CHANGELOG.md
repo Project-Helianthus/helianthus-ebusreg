@@ -9,11 +9,15 @@
   first of the fence (withdrawal or the start of Stop's drain) and the final
   close runs the transport's own `Close` once, on its own goroutine, and the
   fence never waits for it, so a stalled connection cannot hold the fence; that
-  `Close` wakes the read, and the fence also retires a wire gate in front of
-  the transport before it returns, so a request already queued in the bus worker
-  is refused as a closed transport before it writes, even while the `Close` has
-  not started or is held; the closed transport refuses every later arbitration,
-  send and reconnect itself.
+  `Close` wakes the read, and the fence also retires the connection before it
+  returns: one retirement flag is read by a gate in front of the transport and
+  by the connection the transport writes through, so a request already queued in
+  the bus worker, or waiting at the write deadline, is refused as a closed
+  transport before its bytes reach the connection, even while the `Close` has
+  not started or is held (bytes already handed to the connection are not
+  recalled); the closed transport refuses every later arbitration, send and
+  reconnect itself. An address that merely begins with `ens:/` but is not an
+  ens endpoint URI, such as a Unix socket path, keeps the interruption.
   The close proof is unchanged: Stop still waits for the work to drain and then
   for that one `Close` to return, each within its own two-second bound, reports
   its error, and stays unconfirmed when the work did not join, the close failed or

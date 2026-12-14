@@ -73,7 +73,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	return err
 }
 
-func (i *instance) start(ctx context.Context, session semdriver.Session) error {
+func (i *instance) start(ctx context.Context, session semdriver.Session, run *instanceRun) error {
 	provider := i.factory.lentBusViewProvider(i.key)
 	i.mu.Lock()
 	if i.open == nil {
@@ -105,6 +105,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session) error {
 			return &StartFailure{err: err}
 		}
 		return err
+	}
+	if !substrate.Lent && substrate.Bus != nil {
+		i.factory.mu.Lock()
+		run.rolloutBus = substrate.Bus
+		i.factory.mu.Unlock()
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	runCtx = context.WithValue(runCtx, terminalFailureKey{}, failure)

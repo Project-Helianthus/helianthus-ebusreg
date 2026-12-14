@@ -725,6 +725,8 @@
     "driver/ebus_bus_views_test.go",
     "driver/ebus_adapter_views.go",
     "driver/ebus_adapter_views_test.go",
+    "driver/ebus_rollout_diagnostics.go",
+    "driver/ebus_rollout_diagnostics_test.go",
     "driver/ebus_start_units.go",
     "driver/ebus_start_units_test.go",
     "driver/ebus_bus_view_records.go",
@@ -225839,6 +225841,229 @@
         "open_question": "",
         "consumer_files": []
       },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 6,
+        "declaration": "BusRolloutCounters"
+      },
+      "current_name": "BusRolloutCounters",
+      "target": "BusRolloutCounters",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go",
+        "driver/ebus_factory.go",
+        "driver/ebus_adapter_views_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 7,
+        "field_candidate": "Round9AbsorbEntered"
+      },
+      "current_name": "Round9AbsorbEntered",
+      "target": "Round9AbsorbEntered",
+      "kind": "go_field_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 8,
+        "field_candidate": "PayloadAaAutoSynAbsorbed"
+      },
+      "current_name": "PayloadAaAutoSynAbsorbed",
+      "target": "PayloadAaAutoSynAbsorbed",
+      "kind": "go_field_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 9,
+        "field_candidate": "PayloadAaAutoSynRecovered"
+      },
+      "current_name": "PayloadAaAutoSynRecovered",
+      "target": "PayloadAaAutoSynRecovered",
+      "kind": "go_field_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 10,
+        "field_candidate": "PayloadAaAutoSynDrainExhausted"
+      },
+      "current_name": "PayloadAaAutoSynDrainExhausted",
+      "target": "PayloadAaAutoSynDrainExhausted",
+      "kind": "go_field_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics.go",
+      "identity": {
+        "lexical_location": 19,
+        "declaration": "AdapterDiagnostics.BusRolloutTotals"
+      },
+      "current_name": "BusRolloutTotals",
+      "target": "BusRolloutTotals",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 19,
+        "declaration": "TestBusRolloutTotalsFollowOwnedGenerations"
+      },
+      "current_name": "TestBusRolloutTotalsFollowOwnedGenerations",
+      "target": "TestBusRolloutTotalsFollowOwnedGenerations",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 99,
+        "declaration": "TestBusRolloutTotalsAreScopedToFactoryAndKey"
+      },
+      "current_name": "TestBusRolloutTotalsAreScopedToFactoryAndKey",
+      "target": "TestBusRolloutTotalsAreScopedToFactoryAndKey",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 134,
+        "declaration": "TestBusRolloutTotalsAcrossFailedStarts"
+      },
+      "current_name": "TestBusRolloutTotalsAcrossFailedStarts",
+      "target": "TestBusRolloutTotalsAcrossFailedStarts",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 214,
+        "declaration": "TestBusRolloutTotalsWithAdapterDirect"
+      },
+      "current_name": "TestBusRolloutTotalsWithAdapterDirect",
+      "target": "TestBusRolloutTotalsWithAdapterDirect",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
+      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 240,
+        "declaration": "TestBusRolloutTotalsDoNotRetainLentBusActivity"
+      },
+      "current_name": "TestBusRolloutTotalsDoNotRetainLentBusActivity",
+      "target": "TestBusRolloutTotalsDoNotRetainLentBusActivity",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_rollout_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
     {
       "owning_file": "driver/ebus_start_units.go",
       "identity": {

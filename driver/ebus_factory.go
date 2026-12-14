@@ -34,6 +34,7 @@ type Factory struct {
 	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
 	startOptions     map[semdriver.InstanceKey]instanceStartOptions
 	adapterCarries   map[semdriver.InstanceKey]*adaptermux.Carry
+	retiredRollout   map[semdriver.InstanceKey]BusRolloutCounters
 	ownedTransport   bool
 	lentBusViews     map[semdriver.InstanceKey]lentBusViewRegistration
 }
@@ -60,6 +61,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
 		startOptions:     make(map[semdriver.InstanceKey]instanceStartOptions),
 		adapterCarries:   make(map[semdriver.InstanceKey]*adaptermux.Carry),
+		retiredRollout:   make(map[semdriver.InstanceKey]BusRolloutCounters),
 		open:             open,
 	}
 }

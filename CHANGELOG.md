@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Expose the four bus rollout totals through per-instance adapter diagnostics
+  for owned transports. The totals remain available while stopped and carry
+  across replacements, independently of the session-scoped bus summary.
+  Closes #751.
+
 - Let hosts serve the Portal Explorer's B524 group descriptor, instance and
   register reads, B509 register reads and B509 identification chunks through a
   running, admitted eBUS instance. Each read is one typed exchange on the

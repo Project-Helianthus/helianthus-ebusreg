@@ -57,7 +57,10 @@ type boilerThermalPublisher struct {
 	onControl     func() error
 	onFenced      func(semreg.Snapshot) error
 	onWithheld    func()
-	suspended     func() bool
+	// stageFlow tells the retained projection which admission lifetime the Celsius value that
+	// scalar returns belongs to, so the projection can stop presenting it the moment that admission ends.
+	stageFlow func(ended func() bool)
+	suspended func() bool
 	// ended reports that the source admission this publisher was installed on ended. It gates upserts
 	// only, at every point before the host commits, and is nil for a publisher without a bound admission.
 	ended          func() bool
@@ -86,12 +89,27 @@ func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handl
 		}
 		return nil
 	}
+	pub.stageFlow = func(ended func() bool) {
+		if holder, ok := p.publication.(retainedStateHolder); ok {
+			holder.retainedState().stageBoilerFlowLife(ended)
+		}
+	}
 	pub.now = func() (semreg.TimePoint, semreg.MonotonicPoint) {
 		now := p.now()
 		return semreg.TimePoint{UnixNanoseconds: semreg.Int64(strconv.FormatInt(now.UnixNano(), 10)), ClockID: "clock.utc", UncertaintyNS: "0"}, semreg.MonotonicPoint{ClockEpochID: semreg.ClockEpochID("clock:boiler:" + strconv.FormatInt(start.UnixNano(), 10)), Nanoseconds: semreg.Uint64(strconv.FormatInt(now.Sub(start).Nanoseconds(), 10))}
 	}
 	p.boilerThermal = pub
 	return pub
+}
+
+// retainedStateHolder is a publication that holds the retained state the boiler flow projection lives in.
+type retainedStateHolder interface{ retainedState() *retainedSemanticState }
+
+func (o *vaillantSemanticPublication) retainedState() *retainedSemanticState {
+	if o == nil {
+		return nil
+	}
+	return o.state
 }
 
 func (p *vaillantSemanticPoller) clearBoilerThermalScalar() {
@@ -319,7 +337,13 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer func() {
-		if flow == nil && p.onWithheld != nil {
+		if flow != nil {
+			// The value is tied to the admission lifetime of this publisher: none for a lent one.
+			p.stage(p.ended)
+			return
+		}
+		p.stage(nil)
+		if p.onWithheld != nil {
 			p.onWithheld()
 		}
 	}()
@@ -355,9 +379,11 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 	copy := *b
 	copy.Basis = append([]semreg.EvidenceRef(nil), b.Basis...)
 	if err != nil {
-		// A commit that was entered cannot be recalled: when the admission ended meanwhile, the host may
-		// have committed the candidate, so it stays known for the serialized cleanup. No scalar is exposed.
-		if attempted && p.admissionEnded() {
+		// A commit that was entered cannot be recalled: its error is ambiguous whether the admission is
+		// still live or ended meanwhile, so the host may have committed the candidate and it stays known
+		// for the serialized cleanup. A failure before the commit leaves nothing uncertain. No scalar is
+		// exposed. A lent publisher, which has no admission to end, keeps its earlier behaviour.
+		if attempted && p.ended != nil {
 			p.published = &copy
 		}
 		return nil
@@ -394,6 +420,12 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 		}
 	}
 	return nil
+}
+
+func (p *boilerThermalPublisher) stage(ended func() bool) {
+	if p.stageFlow != nil {
+		p.stageFlow(ended)
+	}
 }
 
 func (p *boilerThermalPublisher) admissionEnded() bool {

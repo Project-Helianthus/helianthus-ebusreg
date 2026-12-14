@@ -45,8 +45,12 @@
   the transport fence, so an admission bound meanwhile is the one that ends and
   cannot be marked active afterwards; a fresh reading waiting in the host's
   Begin or Apply when the fence lands is aborted and commits nothing, a Commit
-  already entered stays known for the cleanup, and no ended Celsius value is
-  presented. The lent entry point, its guard
+  already entered stays known for the cleanup, whether its error arrives while
+  the admission is live or after it ended, so Stop confirms only once the fact is
+  gone, and no ended Celsius value is presented: the retained boiler status and
+  the inventory stop presenting the flow value in the instant the fence cancels
+  its admission, before the cleanup runs, while the stored value, the removal
+  notification and the other boiler fields are unchanged. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

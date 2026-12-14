@@ -55,18 +55,23 @@ type phaseTransitionLog struct {
 
 // retainedSemanticState holds the published records of one owner.
 type retainedSemanticState struct {
-	mu                          sync.RWMutex
-	hostSink                    *hostSinkDelivery
-	zones                       []output.Zone
-	dhw                         *output.DhwStatus
-	circuits                    []output.CircuitStatus
-	radio                       []output.RadioDevice
-	functionModuleMode          output.FunctionModuleSemanticMode
-	functionModuleVerdict       output.FunctionModuleInterpretation
-	solar                       *output.SolarStatus
-	cylinders                   []output.CylinderStatus
-	energy                      *output.EnergyTotals
-	boiler                      *output.BoilerStatus
+	mu                    sync.RWMutex
+	hostSink              *hostSinkDelivery
+	zones                 []output.Zone
+	dhw                   *output.DhwStatus
+	circuits              []output.CircuitStatus
+	radio                 []output.RadioDevice
+	functionModuleMode    output.FunctionModuleSemanticMode
+	functionModuleVerdict output.FunctionModuleInterpretation
+	solar                 *output.SolarStatus
+	cylinders             []output.CylinderStatus
+	energy                *output.EnergyTotals
+	boiler                *output.BoilerStatus
+	// boilerFlowLife ties the stored boiler flow value to the admission lifetime that published it: once it
+	// reports an end, reads no longer present the flow. It is nil for a flow without such a lifetime.
+	// stagedFlowLife carries the lifetime of the next stored status; the store consumes it.
+	boilerFlowLife              func() bool
+	stagedFlowLife              func() bool
 	system                      *output.SystemStatus
 	schedules                   *output.ScheduleStatus
 	adapter                     *output.AdapterHardwareInfo

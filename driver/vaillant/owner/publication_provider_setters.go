@@ -188,6 +188,25 @@ func (provider *retainedSemanticState) BoilerStatus() *output.BoilerStatus {
 	}
 	provider.mu.RLock()
 	defer provider.mu.RUnlock()
+	cp := provider.boilerLocked()
+	if cp != nil {
+		provider.maskEndedBoilerFlowLocked(&cp.State)
+	}
+	return cp
+}
+
+// boilerStatusStored is the stored boiler status exactly as published, whatever the lifetime of its flow
+// value. Publication bookkeeping uses it, never a reader.
+func (provider *retainedSemanticState) boilerStatusStored() *output.BoilerStatus {
+	if provider == nil {
+		return nil
+	}
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	return provider.boilerLocked()
+}
+
+func (provider *retainedSemanticState) boilerLocked() *output.BoilerStatus {
 	if provider.boiler == nil {
 		return nil
 	}
@@ -196,6 +215,24 @@ func (provider *retainedSemanticState) BoilerStatus() *output.BoilerStatus {
 	cp.Config = cloneBoilerConfig(cp.Config)
 	cp.Diagnostics = cloneBoilerDiagnostics(cp.Diagnostics)
 	return &cp
+}
+
+// maskEndedBoilerFlowLocked drops the flow value of a state whose admission lifetime ended. It reads the
+// lifetime only and takes no lock, so it holds in the instant the admission is canceled, before any cleanup.
+func (provider *retainedSemanticState) maskEndedBoilerFlowLocked(state *output.BoilerState) {
+	if life := provider.boilerFlowLife; life != nil && life() {
+		state.FlowTemperatureC = nil
+	}
+}
+
+// stageBoilerFlowLife names the admission lifetime of the flow value of the next stored boiler status.
+func (provider *retainedSemanticState) stageBoilerFlowLife(ended func() bool) {
+	if provider == nil {
+		return
+	}
+	provider.mu.Lock()
+	provider.stagedFlowLife = ended
+	provider.mu.Unlock()
 }
 
 func (provider *retainedSemanticState) SetBoilerStatus(status *output.BoilerStatus) {
@@ -212,6 +249,8 @@ func (provider *retainedSemanticState) setBoilerStatusWithSource(status *output.
 	}
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
+	life := provider.stagedFlowLife
+	provider.stagedFlowLife = nil
 	if sink := provider.hostSink.active(); sink != nil {
 		if source == semanticDataSourceCache {
 			sink.SetBoilerStatusFromCache(status)
@@ -220,7 +259,7 @@ func (provider *retainedSemanticState) setBoilerStatusWithSource(status *output.
 		}
 	}
 	if status == nil {
-		provider.boiler = nil
+		provider.boiler, provider.boilerFlowLife = nil, nil
 		provider.mu.Unlock()
 		return
 	}
@@ -228,7 +267,13 @@ func (provider *retainedSemanticState) setBoilerStatusWithSource(status *output.
 	cp.State = cloneBoilerState(cp.State)
 	cp.Config = cloneBoilerConfig(cp.Config)
 	cp.Diagnostics = cloneBoilerDiagnostics(cp.Diagnostics)
-	provider.boiler = &cp
+	if life == nil && provider.boiler != nil && cp.State.FlowTemperatureC != nil && provider.boiler.State.FlowTemperatureC != nil &&
+		*cp.State.FlowTemperatureC == *provider.boiler.State.FlowTemperatureC {
+		// A re-store of the very flow value already held, such as the catalogue overlay of a read
+		// status, is still that value and keeps its lifetime.
+		life = provider.boilerFlowLife
+	}
+	provider.boiler, provider.boilerFlowLife = &cp, life
 	provider.boilerPublished = true
 	if source == semanticDataSourceLive {
 		provider.boilerLiveSeen = true

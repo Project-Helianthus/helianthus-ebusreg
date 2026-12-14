@@ -134,7 +134,7 @@ func (o *vaillantSemanticPublication) publishRegulatorCapability(capability prod
 }
 
 func (o *vaillantSemanticPublication) publishBoilerStatusView(snapshot *vaillantBoilerSnapshot, source semanticSnapshotSource) bool {
-	previous := o.state.BoilerStatus()
+	previous := o.state.boilerStatusStored()
 	if snapshot == nil {
 		if previous != nil {
 			switch source {
@@ -164,7 +164,8 @@ func (o *vaillantSemanticPublication) withdrawBoilerFlowTemperature() {
 	if o == nil || o.state == nil {
 		return
 	}
-	status := o.state.BoilerStatus()
+	// The stored value decides: a retained read that masks an ended flow must not hide its removal.
+	status := o.state.boilerStatusStored()
 	if status == nil || status.State.FlowTemperatureC == nil {
 		return
 	}

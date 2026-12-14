@@ -703,6 +703,7 @@ type stageThermalHub struct {
 	stage            string
 	entered, release chan struct{}
 	commitErr        error
+	applyErr         error
 	commits, aborts  int
 }
 
@@ -737,6 +738,9 @@ type stageThermalTx struct {
 
 func (tx *stageThermalTx) Apply(batch semreg.PublicationBatch, mono semreg.MonotonicPoint) error {
 	tx.hub.reach("apply")
+	if tx.hub.applyErr != nil {
+		return tx.hub.applyErr
+	}
 	tx.upsert = len(batch.FactUpserts) > 0
 	return tx.BoilerThermalTransaction.Apply(batch, mono)
 }

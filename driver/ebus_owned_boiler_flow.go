@@ -14,7 +14,8 @@ import (
 
 // OwnedBoilerFlow is the host's boiler flow publication binding for one running start of an owning
 // instance. Both functions belong to that start alone: once it stops, or a successor start of the same
-// key replaces it, they refuse every call and reach no host callback.
+// key replaces it, they refuse every call and reach no host callback. The one exception is Withdraw
+// after a Stop whose withdrawal of the published fact the hub rejected, described below.
 //
 // Call order for a host. Start the instance and let it return; the driver alone selects and admits the
 // native source, and Start never waits for the host. After Start returns and the host has decided the
@@ -90,12 +91,20 @@ type ownedBoilerFlowStart struct {
 type ownedBoilerFlowSlot struct {
 	bindMu sync.Mutex
 	hub    atomic.Pointer[ownedBoilerFlowHub]
+	// installing is the hub of a Bind in progress, from before the owner may publish through it until
+	// the Bind stored it in hub or retired it, so a stop that overlaps the Bind sees it.
+	installing atomic.Pointer[ownedBoilerFlowHub]
 	// afterInstall runs inside Bind once the owner holds the new publisher; only tests set it.
 	afterInstall func()
 }
 
 func (s *ownedBoilerFlowSlot) retire() {
 	s.hub.Swap(nil).retire()
+}
+
+// bound reports whether a binding, or a Bind that may already publish through its hub, exists.
+func (s *ownedBoilerFlowSlot) bound() bool {
+	return s.hub.Load() != nil || s.installing.Load() != nil
 }
 
 func (s *ownedBoilerFlowStart) live() error {
@@ -133,10 +142,13 @@ func (s *ownedBoilerFlowStart) bind(
 	slot := &s.instance.ownedFlow
 	slot.bindMu.Lock()
 	defer slot.bindMu.Unlock()
+	hub := &ownedBoilerFlowHub{declare: declare, begin: begin, readAdmitted: readAdmitted, snapshot: snapshot}
+	slot.installing.Store(hub)
+	defer slot.installing.CompareAndSwap(hub, nil)
 	if err := s.live(); err != nil {
+		hub.retire()
 		return err
 	}
-	hub := &ownedBoilerFlowHub{declare: declare, begin: begin, readAdmitted: readAdmitted, snapshot: snapshot}
 	if err := s.acquired.BindBoilerThermal(source, companion, hub, authority, qualification); err != nil {
 		hub.retire()
 		return err
@@ -146,12 +158,29 @@ func (s *ownedBoilerFlowStart) bind(
 	}
 	slot.hub.Swap(hub).retire()
 	if err := s.live(); err != nil {
-		_ = s.acquired.WithdrawBoilerThermal()
+		if withdrawErr := s.acquired.WithdrawBoilerThermal(); withdrawErr != nil {
+			// The hub rejected the withdrawal of a fact published before the start ended: keep the
+			// callbacks, as Stop does, so the start's Withdraw can still remove it.
+			s.keepWithdrawal(withdrawErr)
+			return errors.Join(err, withdrawErr)
+		}
 		slot.hub.CompareAndSwap(hub, nil)
 		hub.retire()
 		return err
 	}
 	return nil
+}
+
+// keepWithdrawal records, for a stop that completed without seeing the fact, that the fact is still
+// published, so the key is not reusable before the start's Withdraw removed it.
+func (s *ownedBoilerFlowStart) keepWithdrawal(err error) {
+	i := s.instance
+	f := i.factory
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.instances[i.key] == i && i.run == s.run && s.run.withdrawPending == nil {
+		s.run.withdrawPending = err
+	}
 }
 
 func (s *ownedBoilerFlowStart) withdraw() error {

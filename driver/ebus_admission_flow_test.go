@@ -452,3 +452,64 @@ func TestOwnedBoilerFlowStopKeepsTheWithdrawalRetryForTheStart(t *testing.T) {
 		t.Fatal("the predecessor's start withdrew through its successor")
 	}
 }
+
+// A Bind whose publisher is installed, and which published, before a Stop completes while the hub
+// rejects the withdrawal must not lose the withdrawal: the stop sees the Bind's hub, the Bind keeps
+// the callbacks instead of discarding the error, the key stays unusable, and the original Withdraw
+// removes the fact once the hub accepts it.
+func TestOwnedBoilerFlowStopDuringBindKeepsTheWithdrawalRetry(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.construct("stop-during-bind")
+	if err := run.built.Start(context.Background(), newIndexedSession(run.built.key)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.built.Stop(context.Background()) })
+	receiveAdmissionEvent(t, run.notices, admissionNotice{0x31, 0, "explicit_validate_only"})
+	receiveAdmissionEvent(t, run.transitions, admissionTransition{"active", 0x31, 0, "explicit_validate_only"})
+	built, wire := run.built, factory.wire(0)
+	handle := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(handle)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+
+	hubDown := errors.New("hub rejected the withdrawal")
+	var stopReport semdriver.CloseReport
+	var installed *ownedBoilerFlowHub
+	built.ownedFlow.afterInstall = func() {
+		installed = built.ownedFlow.installing.Load()
+		assertLentFlowRead(t, built, wire)
+		assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+		host.hub.beginErr = hubDown
+		stopReport = built.Stop(context.Background())
+	}
+	err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31))
+	built.ownedFlow.afterInstall = nil
+	if err == nil || !errors.Is(err, hubDown) {
+		t.Fatalf("Bind after the stop = %v, want the rejected withdrawal reported", err)
+	}
+	if stopReport.Confirmed || !errors.Is(stopReport.Err, hubDown) {
+		t.Fatalf("Stop = %+v, want the rejected withdrawal reported", stopReport)
+	}
+	if installed == nil || built.ownedFlow.hub.Load() != installed || installed.retired.Load() {
+		t.Fatal("the callbacks needed to retry were retired")
+	}
+	if len(host.hub.state.Facts) != 1 {
+		t.Fatalf("the fact left the hub although its withdrawal failed: %+v", host.hub.state.Facts)
+	}
+	if _, err := factory.Construct(context.Background(), run.plan); !errors.Is(err, hubDown) {
+		t.Fatalf("same-key construction before the withdrawal = %v, want the pending withdrawal", err)
+	}
+
+	host.hub.beginErr = nil
+	if err := flow.Withdraw(); err != nil {
+		t.Fatalf("retry after the hub recovered = %v", err)
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if !installed.retired.Load() || built.ownedFlow.hub.Load() != nil {
+		t.Fatal("the accepted retry left the binding live")
+	}
+	successor := factory.successor(run)
+	factory.startRun(successor)
+}

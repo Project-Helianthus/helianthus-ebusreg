@@ -151,7 +151,9 @@ func (run *instanceRun) stop(i *instance) {
 		run.cleanupErr = errors.Join(i.stopRestErr, closeErr)
 	}
 	i.factory.mu.Lock()
-	run.withdrawPending = pending
+	if pending != nil {
+		run.withdrawPending = pending
+	}
 	i.retireRolloutLocked(run)
 	close(run.joined)
 	i.factory.mu.Unlock()
@@ -217,7 +219,7 @@ func (i *instance) drainOwnedWork() error {
 		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	acquired.WaitPolling()
-	retry := withdrawErr != nil && i.ownedFlow.hub.Load() != nil
+	retry := withdrawErr != nil && i.ownedFlow.bound()
 	if !retry {
 		i.ownedFlow.retire()
 	}

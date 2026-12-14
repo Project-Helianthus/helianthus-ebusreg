@@ -153,11 +153,18 @@ func (run *instanceRun) stop(i *instance) {
 	if i.afterCloseOutcome != nil {
 		i.afterCloseOutcome(closed)
 	}
+	// closeErr is copied only after the receive from closed, which orders the close goroutine's assignment
+	// before this read. A close step that is still running contributes no result.
 	closeStepEnded := false
+	var closeResult error
 	select {
 	case <-closed:
 		closeStepEnded = true
+		closeResult = closeErr
 	default:
+	}
+	if i.afterCloseObservation != nil {
+		i.afterCloseObservation()
 	}
 
 	var reportErr error
@@ -166,7 +173,7 @@ func (run *instanceRun) stop(i *instance) {
 	} else {
 		reportErr = drainErr
 	}
-	reportErr = errors.Join(reportErr, closeStepError(closeWaitErr, publishedCloseErr, expiryErr, closeStepEnded, closeErr))
+	reportErr = errors.Join(reportErr, closeStepError(closeWaitErr, publishedCloseErr, expiryErr, closeStepEnded, closeResult))
 	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
 	timedOut := drainWaitErr != nil || closeWaitErr != nil || expiryErr != nil
 	if timedOut {

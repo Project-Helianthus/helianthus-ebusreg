@@ -348,6 +348,42 @@ func TestStopKeepsTheExpiryOfTheTimeoutSnapshotWhenTheCloseStepEndsLater(t *test
 	fixture.requireRetired(t)
 }
 
+// The close step times out and the stalled close then returns on its own, independent of anything Stop does:
+// the barrier releases it between the timeout snapshot and the composition of the report, waits until the
+// transport close returned and gives its goroutine time to store the result, and never receives from the
+// close step's channel itself. The barrier runs after the step's observation found it still running, so the
+// report may read the result only after a receive that has not happened: under the race detector this fails
+// if the result is read as an argument before such a receive.
+func TestStopReadsTheCloseResultOnlyAfterTheCloseStepEnded(t *testing.T) {
+	closeEntered, closeRelease, gateReturned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeRelease) })
+	built, _ := startStopBoundsFixture(t, func() error {
+		close(closeEntered)
+		<-closeRelease
+		close(gateReturned)
+		return errors.New("stalled close failed")
+	})
+	t.Cleanup(releaseClose)
+	built.afterCloseObservation = func() {
+		releaseClose()
+		select {
+		case <-gateReturned:
+		case <-time.After(5 * time.Second):
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	stop := stopInBackground(built)
+	waitStartupSignal(t, closeEntered, "stalled transport close")
+	report := receiveStopReport(t, stop)
+	waitStartupSignal(t, gateReturned, "release of the stalled close")
+	if report.Confirmed || report.Err == nil ||
+		!errors.Is(report.Err, context.DeadlineExceeded) ||
+		!strings.Contains(report.Err.Error(), "transport close was not proven") {
+		t.Fatalf("Stop with a close that returned after the timeout = %+v", report)
+	}
+	waitStartupSignal(t, built.run.joined, "shutdown completion")
+}
+
 // closeStepError decides the close part of the report from one observation with explicit outcomes.
 func TestCloseStepErrorOutcomes(t *testing.T) {
 	closeErr := errors.New("close failed")

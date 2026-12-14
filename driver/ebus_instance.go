@@ -33,6 +33,8 @@ type instance struct {
 	// afterCloseOutcome is a test barrier between the stop's close-outcome snapshot and its observation of the
 	// close step; it receives the close step's completion channel.
 	afterCloseOutcome func(closed <-chan struct{})
+	// afterCloseObservation is a test barrier after that observation and before the report is composed.
+	afterCloseObservation func()
 
 	mu               sync.Mutex
 	started          bool

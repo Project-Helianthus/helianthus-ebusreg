@@ -32,7 +32,14 @@
   current one on every successful declaration, not only the first: a callback
   belongs to one binding and reaches nothing of a later one, so a hub that keeps
   the first callback never delivers a fence to a replacement or restart of the
-  same key (host integration is tracked in helianthus-gateway#1888). A suspension
+  same key (host integration is tracked in helianthus-gateway#1888). Declare
+  registers or refreshes the current fence callback only: calling it inline from
+  declare, or waiting for it while servicing the publication that registered it,
+  would reenter the instance, so a host delivers fences as separate control
+  operations after that publication returned. The instance still processes every
+  current fence and rejects a publication on revoked authority, including when
+  the host already knows the fence; independent concurrent control delivery stays
+  allowed. A suspension
   that lands before Bind installs refuses the bind and leaves no publisher and the
   retained flow value untouched; one that lands after is a later suspension. A
   fence of the owner suspends the admission immediately and locally and never

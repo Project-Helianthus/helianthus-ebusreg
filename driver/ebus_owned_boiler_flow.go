@@ -59,10 +59,17 @@ import (
 // binding alone and reaches nothing of a later one, whatever identity it names, so a hub that keeps the
 // first callback after a replacing Bind, a rebind or a restart of the same key never delivers a fence to
 // the current publisher and leaves its fact and projection in place. A declare that fails registers
-// nothing.
+// nothing. Declare registers or refreshes the current fence callback and nothing more: a host must not
+// call that callback inline from declare, nor wait for it while it services the publication that
+// registered it, because the callback operates on the same instance that is publishing and would
+// reenter it. The host delivers a fence as a separate control operation, after the publication call
+// returned. The instance still processes every current fence and still rejects a publication on revoked
+// authority, including when the host already knows the fence. Independent concurrent delivery of control
+// is not prohibited.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
-// back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
+// back into the factory, the instance, Bind or Withdraw; this includes the fence callback received by
+// declare, which is delivered separately and never from inside the publication. After a replacing Bind, Withdraw or Stop the
 // replaced callbacks are never called again, and a transaction they began cannot commit. Until the host
 // binds, the instance reads and publishes the flow value exactly as an instance without a hub does; a
 // successful Bind withdraws that value and from then on only the qualified fact is published.

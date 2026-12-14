@@ -389,6 +389,91 @@ func TestAcquisitionBindBoilerThermalRefusesAnAdmissionThatChangedWhileWaiting(t
 	}
 }
 
+// lockHookLocker runs one hook right before the next acquisition of the boiler publication lock, on
+// the acquiring goroutine and outside every other lock: the point between a bind's first look at its
+// admission and its install.
+type lockHookLocker struct {
+	sync.Locker
+	before func()
+}
+
+func (l *lockHookLocker) Lock() {
+	if before := l.before; before != nil {
+		l.before = nil
+		before()
+	}
+	l.Locker.Lock()
+}
+
+type lockHookedPublication struct {
+	*vaillantSemanticPublication
+	lock *lockHookLocker
+}
+
+func (p *lockHookedPublication) boilerPublishLock() sync.Locker { return p.lock }
+
+// A suspension that lands after the bind checked its admission and before it installs wins: the bind
+// is refused, no publisher is attached, no binding is stored and the retained flow value, its cache
+// and the hub stay exactly as they were. A suspension after the install is an ordinary later one.
+func TestAcquisitionBindBoilerThermalRefusesASuspensionBetweenTheCheckAndTheInstall(t *testing.T) {
+	handle := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:synthetic-boiler", generation: "1"}
+	hub := &recordingThermalHub{}
+	acquired := NewAcquisition(Config{}, Substrate{})
+	poller := acquired.poller
+	publication := publicationOwner(poller)
+	lock := &lockHookLocker{Locker: publication.boilerPublishLock()}
+	poller.publication = &lockHookedPublication{vaillantSemanticPublication: publication, lock: lock}
+	acquired.Admit(0x31, 0x36)
+	admission := acquired.admission
+
+	celsius := 47.5
+	observedAt := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
+	poller.mu.Lock()
+	poller.boiler = &vaillantBoilerSnapshot{FlowTemperatureC: &celsius}
+	poller.boilerFlowCached = true
+	poller.boilerFlowObservedAt = observedAt
+	poller.mu.Unlock()
+
+	suspended := 0
+	lock.before = func() {
+		suspended++
+		acquired.Suspend()
+	}
+	err := acquired.BindBoilerThermal(0x31, 0x36, hub, handle, "")
+	if err == nil {
+		t.Fatal("bound an admission that was suspended before the install")
+	}
+	if suspended != 1 || admission.Err() == nil || acquired.admission != nil {
+		t.Fatalf("suspension hook ran %d times, admission error %v, admission %v", suspended, admission.Err(), acquired.admission)
+	}
+	poller.mu.Lock()
+	publisher, state, cached, at := poller.boilerThermal, poller.boiler, poller.boilerFlowCached, poller.boilerFlowObservedAt
+	poller.mu.Unlock()
+	if publisher != nil || acquired.boundThermal.Load() != nil {
+		t.Fatalf("a refused bind left a publisher %v or a binding %v", publisher, acquired.boundThermal.Load())
+	}
+	if state == nil || state.FlowTemperatureC == nil || *state.FlowTemperatureC != celsius || !cached || !at.Equal(observedAt) {
+		t.Fatalf("a refused bind changed the retained flow value: %+v cached %v at %v", state, cached, at)
+	}
+	if hub.snapshot != nil || hub.pending != nil || hub.sequence != 0 {
+		t.Fatalf("a refused bind reached the hub: %+v", hub)
+	}
+
+	// With a live admission the same bind installs, and a later suspension ends it without a rejection.
+	acquired.Admit(0x31, 0x36)
+	if err := acquired.BindBoilerThermal(0x31, 0x36, hub, handle, ""); err != nil {
+		t.Fatal(err)
+	}
+	installed := acquired.boundThermal.Load()
+	if installed == nil || poller.boilerThermal == nil || poller.boilerThermal.suspended() {
+		t.Fatal("the bind did not install a live publisher")
+	}
+	acquired.Suspend()
+	if acquired.boundThermal.Load() != installed || !poller.boilerThermal.suspended() {
+		t.Fatal("a suspension after the install did not end the publisher through its own check")
+	}
+}
+
 // replaceThermalHub is a synthetic hub that counts the withdrawal and upsert batches it commits. It
 // can refuse every transaction, or reject every withdrawal after the first one it committed.
 type replaceThermalHub struct {

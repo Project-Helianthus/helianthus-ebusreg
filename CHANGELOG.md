@@ -27,7 +27,14 @@
   constructible without a Withdraw. When the same addresses are admitted again the
   host binds again through the same start's functions with the handle its hub
   still honours; no new handle is needed, nothing of the earlier admission is
-  republished, and a handle the hub revoked never publishes. The lent entry point, its guard
+  republished, and a handle the hub revoked never publishes. The declare function
+  the host passes to Bind must make the fence callback it receives the hub's
+  current one on every successful declaration, not only the first: a callback
+  belongs to one binding and reaches nothing of a later one, so a hub that keeps
+  the first callback never delivers a fence to a replacement or restart of the
+  same key (host integration is tracked in helianthus-gateway#1888). A suspension
+  that lands before Bind installs refuses the bind and leaves no publisher and the
+  retained flow value untouched; one that lands after is a later suspension. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

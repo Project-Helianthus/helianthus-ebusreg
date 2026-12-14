@@ -214,6 +214,15 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 // current now. That admission must be live and carry exactly the observed source and companion.
 // It never binds, replaces or resumes an admission, and its publisher ends with that admission:
 // a later admission, withdrawal, suspension or stop publishes nothing through it.
+//
+// The install is linearized against Suspend: under the boiler publication lock the exact admission
+// that was checked first is validated again under admissionMu, and only then is the publisher
+// attached and the binding stored, before admissionMu is released. A suspension that wins that race
+// refuses the bind and leaves the publisher absent and the retained flow value intact; one that
+// follows is an ordinary later suspension, which the publisher's own suspension check observes.
+// The lock order is pollMu, the boiler publication lock, admissionMu, the poller lock, the publisher
+// lock. No hub call is made under admissionMu; the only
+// callback it reaches is the poller's clock, read once when the first publisher is created.
 func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerThermalHub, handle BoilerThermalHandle, qualification string) error {
 	if a == nil || a.poller == nil {
 		return errors.New("boiler flow binding needs an acquisition")
@@ -227,20 +236,29 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 	poller := a.poller
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
+	// Refuse an unobserved or inactive admission before the hub or the publisher is touched.
 	generation, err := a.admittedGeneration(source, companion)
 	if err != nil {
 		return err
 	}
 
 	// A hub that rejects the withdrawal of the earlier fact leaves the earlier publisher, its
-	// qualification, observation and projection exactly as they were.
+	// qualification, observation and projection exactly as they were. The withdrawal is a hub call
+	// and runs outside admissionMu.
 	if err := a.retireBoilerThermal(); err != nil {
 		return err
 	}
 	current := func() (BoilerThermalHandle, error) { return handle, nil }
-	pub := poller.attachBoilerThermal(hub, current)
 	lock := poller.boilerPublishLock()
 	lock.Lock()
+	defer lock.Unlock()
+
+	a.admissionMu.Lock()
+	if a.admission != generation || generation.Err() != nil {
+		a.admissionMu.Unlock()
+		return errors.New("source admission changed before the boiler flow binding was installed")
+	}
+	pub := poller.attachBoilerThermal(hub, current)
 	pub.mu.Lock()
 	// A reading retained while the predecessor was being retired is the predecessor's, never the
 	// successor's.
@@ -258,16 +276,8 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 	pub.onFenced = poller.boundFenceHandler(pub, a, install)
 	a.boundThermal.Store(install)
 	pub.mu.Unlock()
-	poller.clearBoilerThermalScalar()
-	lock.Unlock()
-
-	a.admissionMu.Lock()
-	stillAdmitted := a.admission == generation
 	a.admissionMu.Unlock()
-	if !stillAdmitted {
-		_ = a.WithdrawBoilerThermal()
-		return errors.New("source admission changed before the boiler flow binding was installed")
-	}
+	poller.clearBoilerThermalScalar()
 	return nil
 }
 

@@ -23,18 +23,22 @@ import (
 type ownedFlowHost struct {
 	hub   *lentFlowHub
 	calls atomic.Int32
-	// control is the fence callback of the latest declaration, as a hub that keeps one per asset holds it.
-	control func(semreg.Snapshot) error
 }
 
 func newOwnedFlowHost(handle *lentFlowHandle) *ownedFlowHost {
 	return &ownedFlowHost{hub: &lentFlowHub{current: handle}}
 }
 
+// declare is the host contract of OwnedBoilerFlow.Bind: the declaration is made against the host's
+// hub, which keeps its first declaration, and every successful declaration then registers its callback
+// as the hub's current one, as the gateway does through Declaration.SetReprojection.
 func (h *ownedFlowHost) declare(asset semreg.AssetID, source semreg.SourceID, validators []semreg.PackValidator, control func(semreg.Snapshot) error) error {
 	h.calls.Add(1)
-	h.control = control
-	return h.hub.declare(asset, source, validators, control)
+	if err := h.hub.declare(asset, source, validators, control); err != nil {
+		return err
+	}
+	h.hub.onControl = control
+	return nil
 }
 
 func (h *ownedFlowHost) begin(handle any, asset semreg.AssetID) (any, error) {
@@ -342,12 +346,12 @@ func TestOwnedBoilerFlowReplacementKeepsPredecessorOut(t *testing.T) {
 	assertLentFlowRead(t, built, wire)
 	assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
 	// A fence of the predecessor's identity leaves the successor published; its own fence ends it.
-	if err := host.control(lentFlowFence(host.hub.state.AssetID, first)); err != nil {
+	if err := host.hub.onControl(lentFlowFence(host.hub.state.AssetID, first)); err != nil {
 		t.Fatal(err)
 	}
 	assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
 	host.hub.state.Facts = nil
-	if err := host.control(lentFlowFence(host.hub.state.AssetID, second)); err != nil {
+	if err := host.hub.onControl(lentFlowFence(host.hub.state.AssetID, second)); err != nil {
 		t.Fatal(err)
 	}
 	assertLentFlowAbsent(t, built, host.hub)
@@ -357,7 +361,7 @@ func TestOwnedBoilerFlowReplacementKeepsPredecessorOut(t *testing.T) {
 
 	// A replacement under the same admitted identity on another hub is out of reach of the fence
 	// callback that the first hub retained: its fact stays published in its own hub.
-	retained := host.control
+	retained := host.hub.onControl
 	other := newOwnedFlowHost(second)
 	if err := other.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err != nil {
 		t.Fatal(err)
@@ -377,6 +381,83 @@ func TestOwnedBoilerFlowReplacementKeepsPredecessorOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLentFlowAbsent(t, built, other.hub)
+}
+
+// A hub that keeps its first declaration still delivers fences to the current binding when its declare
+// refreshes the fence callback on every successful declaration, which is the host contract of
+// OwnedBoilerFlow. The callbacks of earlier binds and of an earlier start of the same key do nothing,
+// even for the identity of the current binding, and the current one clears the fact and the projection.
+func TestOwnedBoilerFlowFenceReachesTheCurrentBindOnTheSameHub(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("same-hub-fence")
+	built, wire, clock := run.built, factory.wire(0), factory.clock
+	first, second, third := ownedFlowHandle("epoch:first", "1"), ownedFlowHandle("epoch:second", "2"), ownedFlowHandle("epoch:third", "3")
+	host := newOwnedFlowHost(first)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	wire.replyMode.Store(2)
+	flow := openOwnedFlow(t, run)
+	if err := host.bind(flow, 0x31, 0, first, lentFlowQualification(first, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+	firstFence := host.hub.onControl
+	asset := host.hub.state.AssetID
+
+	// A replacing bind on the same hub: the hub kept its first declaration, but its callback is now the
+	// replacement's. The predecessor's callback does nothing, not even for the replacement's identity.
+	if err := host.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	host.hub.current = second
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(3)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
+	secondFence := host.hub.onControl
+	for _, identity := range []*lentFlowHandle{first, second} {
+		if err := firstFence(lentFlowFence(asset, identity)); err != nil {
+			t.Fatal(err)
+		}
+		assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
+	}
+	host.hub.state.Facts = nil
+	if err := secondFence(lentFlowFence(asset, second)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+
+	// The same key restarts on the same hub with another identity. The callbacks of both earlier binds
+	// do nothing; the one the restarted start declared clears its fact and projection.
+	if report := built.Stop(context.Background()); !report.Confirmed || report.Err != nil {
+		t.Fatalf("Stop = %+v", report)
+	}
+	successor := factory.successor(run)
+	factory.startRun(successor)
+	nextWire := factory.wire(1)
+	assertSteppedRefresh(t, successor.built.RunRefreshStep, "discovery")
+	nextWire.drainRequests()
+	nextWire.replyMode.Store(2)
+	host.hub.current = third
+	if err := host.bind(openOwnedFlow(t, successor), 0x31, 0, third, lentFlowQualification(third, "binding:third", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, successor.built, nextWire)
+	assertLentFlowFact(t, successor.built, host.hub, third, "binding:third", 50, "32315")
+	for _, stale := range []func(semreg.Snapshot) error{firstFence, secondFence} {
+		for _, identity := range []*lentFlowHandle{first, second, third} {
+			if err := stale(lentFlowFence(asset, identity)); err != nil {
+				t.Fatal(err)
+			}
+			assertLentFlowFact(t, successor.built, host.hub, third, "binding:third", 50, "32315")
+		}
+	}
+	host.hub.state.Facts = nil
+	if err := host.hub.onControl(lentFlowFence(asset, third)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowAbsent(t, successor.built, host.hub)
 }
 
 // A hub that rejects the withdrawal of the predecessor's fact must not lose the means to retry: the

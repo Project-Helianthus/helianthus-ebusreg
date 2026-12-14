@@ -40,6 +40,15 @@ import (
 // of a Bind, a fence cleanup or an explicit Withdraw that overlapped the Stop and removed the fact
 // itself. A fence cleanup never reaches a binding installed after the fence.
 //
+// Fence callback contract. The declare function passed to Bind receives the fence callback of the
+// current binding as its last argument, and the poller declares again before every publication. The host
+// must make that callback the one its hub delivers fences to on EVERY successful declaration, replacing
+// the one it held, even when the hub keeps its first declaration otherwise. A callback belongs to one
+// binding alone and reaches nothing of a later one, whatever identity it names, so a hub that keeps the
+// first callback after a replacing Bind, a rebind or a restart of the same key never delivers a fence to
+// the current publisher and leaves its fact and projection in place. A declare that fails registers
+// nothing.
+//
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
 // back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
 // replaced callbacks are never called again, and a transaction they began cannot commit. Until the host

@@ -206,6 +206,24 @@ func (provider *retainedSemanticState) boilerStatusStored() *output.BoilerStatus
 	return provider.boilerLocked()
 }
 
+// boilerForCache is the detached boiler status a cache save persists. The record and its flow lifetime
+// are read together under one read lock. A record that carries a flow lifetime was published by an
+// admitted owned source, and a later start has no such admission, so its flow value is never persisted,
+// even while that admission is still live. Every other field, and a record without a lifetime (untied,
+// lent or loaded from a cache), is saved as it is. The operating view is not touched.
+func (provider *retainedSemanticState) boilerForCache() *output.BoilerStatus {
+	if provider == nil {
+		return nil
+	}
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	cp := provider.boilerLocked()
+	if cp != nil && provider.boilerFlowLife != nil {
+		cp.State.FlowTemperatureC = nil
+	}
+	return cp
+}
+
 func (provider *retainedSemanticState) boilerLocked() *output.BoilerStatus {
 	if provider.boiler == nil {
 		return nil

@@ -212,6 +212,15 @@ func TestENHStopInterruptsOutstandingArbitration(t *testing.T) {
 		fixture.requireRetired(t)
 	})
 
+	// A bare host:port whose host is named ens is an ordinary ENH network address, not an ens scheme.
+	t.Run("direct stop on a host named ens", func(t *testing.T) {
+		document := `{"protocol":"enh","network":"tcp","address":"ens:19002","scan_source":49,"read_timeout":"10s"}`
+		fixture := startShutdownFixtureFor(t, document, false, nil)
+		started := time.Now()
+		requireConfirmedWithin(t, fixture.built.Stop(context.Background()), started)
+		fixture.requireRetired(t)
+	})
+
 	t.Run("withdrawal then stop", func(t *testing.T) {
 		fixture := startENHShutdownFixture(t, false, nil)
 		started := time.Now()

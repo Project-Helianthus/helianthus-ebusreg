@@ -79,8 +79,10 @@ func interruptibleENH(protocol engine.TransportProtocol, address string, raw tra
 	if engine.CanonicalTransportProtocol(protocol) != engine.TransportENH {
 		return nil, false
 	}
-	scheme, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(address)), ":")
-	if scheme == "ens" {
+	// The library reads an address as an endpoint URI only when it carries "://" or the path-only form;
+	// a bare host:port whose host is named ens is an ordinary network address of an ENH connection.
+	scheme, rest, _ := strings.Cut(strings.ToLower(strings.TrimSpace(address)), ":")
+	if scheme == "ens" && strings.HasPrefix(rest, "/") {
 		return nil, false
 	}
 	enh, ok := raw.(*transport.ENHTransport)

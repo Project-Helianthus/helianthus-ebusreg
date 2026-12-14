@@ -129,19 +129,50 @@ func (run *instanceRun) stop(i *instance) {
 	closeWaitErr := waitForStop(closeCtx, closed)
 	cancelClose()
 
+	// The close step of an owned ENH connection has two outcomes: the transport's Close and the expiry of the
+	// write deadline launched by the fence. When the step did not finish in its budget, the outcome of the
+	// Close is read from the shutdown, which publishes it as soon as the Close returned. A Close that
+	// returned is never reported as timed out, and its exact error is reported even while the expiry runs.
+	// closeErr itself is read only after the step ended.
+	var publishedCloseErr, expiryErr error
+	if closeWaitErr != nil {
+		var enh *enhShutdown
+		select {
+		case <-run.ready:
+			enh = i.enh
+		default:
+		}
+		if returned, err, expiryRunning := enh.outcome(); returned {
+			publishedCloseErr = err
+			if expiryRunning {
+				expiryErr = fmt.Errorf("eBUS write deadline expiry of the retired connection did not finish: %w", closeWaitErr)
+			}
+			closeWaitErr = nil
+		}
+	}
+	closeStepEnded := false
+	select {
+	case <-closed:
+		closeStepEnded = true
+	default:
+	}
+
 	var reportErr error
 	if drainWaitErr != nil {
 		reportErr = fmt.Errorf("eBUS work did not drain: %w", drainWaitErr)
 	} else {
 		reportErr = drainErr
 	}
-	if closeWaitErr != nil {
+	switch {
+	case closeWaitErr != nil:
 		reportErr = errors.Join(reportErr, fmt.Errorf("eBUS transport close was not proven: %w", closeWaitErr))
-	} else {
+	case closeStepEnded:
 		reportErr = errors.Join(reportErr, closeErr)
+	default:
+		reportErr = errors.Join(reportErr, publishedCloseErr, expiryErr)
 	}
 	run.report = semdriver.CloseReport{Confirmed: reportErr == nil, Err: reportErr}
-	timedOut := drainWaitErr != nil || closeWaitErr != nil
+	timedOut := drainWaitErr != nil || closeWaitErr != nil || expiryErr != nil
 	if timedOut {
 		close(run.reported)
 	}

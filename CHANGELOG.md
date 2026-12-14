@@ -18,10 +18,15 @@
   recalled); the closed transport refuses every later arbitration, send and
   reconnect itself. An address that merely begins with `ens:/` but is not an
   ens endpoint URI, such as a Unix socket path, keeps the interruption.
-  The close proof is unchanged: Stop still waits for the work to drain and then
-  for that one `Close` to return, each within its own two-second bound, reports
-  its error, and stays unconfirmed when the work did not join, the close failed or
-  the close did not return in time; a replacement still waits for the
+  The connection is decorated through the transport library's own connection
+  wrapper after its dial and before initialization, so the registry opens no
+  socket itself. The close proof is unchanged: Stop still waits for the work to
+  drain and then for that one `Close` to return, each within its own two-second
+  bound, reports its exact error, and stays unconfirmed when the work did not
+  join, the close failed or the close did not return in time. A `Close` that
+  returned is never reported as timed out: while only the expiry of the write
+  deadline is still running, Stop reports the `Close` error and names the
+  outstanding expiry, stays unconfirmed, and a replacement still waits for the
   predecessor to join. The fence closes an owned ENH connection for good, so a
   fenced instance refuses a later admission with an error instead of reporting it
   active (withdrawal stays available) and is rebuilt to be admitted again; the

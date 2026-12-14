@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -10,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -311,11 +315,20 @@ func TestENHFenceRefusesAStartPausedBeforeTheWire(t *testing.T) {
 // held call; the caller releases it.
 func holdENHFenceDeadline(t *testing.T) (*enhShutdownFixture, func()) {
 	t.Helper()
+	return holdENHFenceDeadlineWith(t, nil)
+}
+
+// holdENHFenceDeadlineWith is holdENHFenceDeadline with a further configuration of the connection.
+func holdENHFenceDeadlineWith(t *testing.T, configure func(*countingENHConn)) (*enhShutdownFixture, func()) {
+	t.Helper()
 	releaseDeadline := make(chan struct{})
 	releaseDeadlineOnce := sync.OnceFunc(func() { close(releaseDeadline) })
 	fixture := startENHShutdownFixture(t, false, func(c *countingENHConn) {
 		c.entered = make(chan struct{})
 		c.deadlineEntered, c.deadlineRelease = make(chan struct{}), releaseDeadline
+		if configure != nil {
+			configure(c)
+		}
 	})
 	t.Cleanup(releaseDeadlineOnce)
 	fixture.conn.holdDeadline.Store(true)
@@ -348,9 +361,12 @@ func TestENHFenceNeverWaitsForTheWriteDeadline(t *testing.T) {
 
 	stop := stopInBackground(fixture.built)
 	report := receiveStopReport(t, stop)
+	// The Close returned: the outstanding work is the deadline expiry and is named as such, not as a close
+	// that was not proven.
 	if report.Confirmed || report.Err == nil ||
 		!errors.Is(report.Err, context.DeadlineExceeded) ||
-		!strings.Contains(report.Err.Error(), "transport close was not proven") {
+		!strings.Contains(report.Err.Error(), "write deadline expiry") ||
+		strings.Contains(report.Err.Error(), "transport close was not proven") {
 		t.Fatalf("Stop with the write deadline held = %+v", report)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
@@ -383,6 +399,225 @@ func TestENHStopConfirmsWhenTheWriteDeadlineReturnsInTheBudget(t *testing.T) {
 	releaseDeadline()
 	requireConfirmedWithin(t, receiveStopReport(t, stop), stopStarted)
 	fixture.requireRetired(t)
+}
+
+// The exact error the transport's Close returned is published while the expiry of the write deadline is still
+// held, to the first and to every repeated Stop, which stay unconfirmed. The held expiry still blocks the
+// join and a replacement. The two completion orders are exercised: the Close returns first and the expiry
+// afterwards, and the expiry returns first and the Close afterwards.
+func TestENHStopReportsTheCloseErrorWhileTheWriteDeadlineIsHeld(t *testing.T) {
+	closeErr := errors.New("synthetic close failure")
+	t.Run("close returns before the expiry", func(t *testing.T) {
+		fixture, releaseDeadline := holdENHFenceDeadlineWith(t, func(c *countingENHConn) { c.closeErr = closeErr })
+
+		report := receiveStopReport(t, stopInBackground(fixture.built))
+		if report.Confirmed || !errors.Is(report.Err, closeErr) ||
+			!strings.Contains(report.Err.Error(), "write deadline expiry") ||
+			strings.Contains(report.Err.Error(), "transport close was not proven") {
+			t.Fatalf("Stop with the close error and the write deadline held = %+v", report)
+		}
+		if again := fixture.built.Stop(context.Background()); again.Confirmed || !errors.Is(again.Err, closeErr) {
+			t.Fatalf("repeat Stop = %+v", again)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		replacement, err := fixture.built.factory.Construct(ctx, fixture.plan)
+		cancel()
+		if replacement != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Construct while the write deadline was held = %v, %v", replacement, err)
+		}
+		if scanSignalClosed(fixture.built.run.joined) {
+			t.Fatal("the generation joined while its write deadline expiry was held")
+		}
+
+		releaseDeadline()
+		waitStartupSignal(t, fixture.built.run.joined, "predecessor join")
+		if again := fixture.built.Stop(context.Background()); again.Confirmed || !errors.Is(again.Err, closeErr) {
+			t.Fatalf("Stop after the join = %+v", again)
+		}
+		fixture.requireRetired(t)
+	})
+
+	t.Run("expiry returns before the close", func(t *testing.T) {
+		release := make(chan struct{})
+		releaseClose := sync.OnceFunc(func() { close(release) })
+		fixture, releaseDeadline := holdENHFenceDeadlineWith(t, func(c *countingENHConn) {
+			c.closeErr, c.gate = closeErr, release
+		})
+		t.Cleanup(releaseClose)
+
+		stop := stopInBackground(fixture.built)
+		releaseDeadline()
+		releaseClose()
+		report := receiveStopReport(t, stop)
+		if report.Confirmed || !errors.Is(report.Err, closeErr) ||
+			strings.Contains(report.Err.Error(), "transport close was not proven") ||
+			strings.Contains(report.Err.Error(), "write deadline expiry") {
+			t.Fatalf("Stop with the close error after the expiry = %+v", report)
+		}
+		if again := fixture.built.Stop(context.Background()); again.Confirmed || !errors.Is(again.Err, closeErr) {
+			t.Fatalf("repeat Stop = %+v", again)
+		}
+		fixture.requireRetired(t)
+	})
+}
+
+// The shutdown publishes the exact Close result before the expiry ended, and never reports a Close that is
+// still running as returned.
+func TestENHShutdownOutcomeSeparatesCloseFromExpiry(t *testing.T) {
+	closeErr := errors.New("synthetic close failure")
+	releaseClose := make(chan struct{})
+	releaseExpiry := make(chan struct{})
+	entered := make(chan struct{})
+	conn := &countingENHConn{Conn: &stalledDeadlineConn{release: releaseExpiry}}
+	retirement := &enhRetirement{}
+	retirement.track(conn)
+	gate := &enhWireGate{retirement: retirement}
+	shutdown := newEnhShutdown(func() error {
+		close(entered)
+		<-releaseClose
+		return closeErr
+	}, nil, gate)
+	if returned, _, _ := shutdown.outcome(); returned {
+		t.Fatal("outcome before the close started reported a returned close")
+	}
+	shutdown.fence()
+	waitStartupSignal(t, entered, "close started by the fence")
+	if returned, _, _ := shutdown.outcome(); returned {
+		t.Fatal("outcome reported a close that is still running as returned")
+	}
+	close(releaseClose)
+	waitSubstrate(t, "close result published", func() bool { returned, _, _ := shutdown.outcome(); return returned })
+	returned, err, running := shutdown.outcome()
+	if !returned || !errors.Is(err, closeErr) || !running {
+		t.Fatalf("outcome = %v, %v, %v; want the close error with the expiry still running", returned, err, running)
+	}
+	close(releaseExpiry)
+	if err := shutdown.close(); !errors.Is(err, closeErr) {
+		t.Fatalf("close = %v", err)
+	}
+	if _, err, running := shutdown.outcome(); !errors.Is(err, closeErr) || running {
+		t.Fatalf("outcome after the expiry = %v, %v", err, running)
+	}
+}
+
+// stalledDeadlineConn holds SetWriteDeadline until released.
+type stalledDeadlineConn struct {
+	net.Conn
+	release chan struct{}
+}
+
+func (c *stalledDeadlineConn) SetWriteDeadline(time.Time) error {
+	<-c.release
+	return nil
+}
+
+// An owned ENH endpoint dialed by the transport library, with its default dial or a supplied one, is
+// decorated through the library's connection wrapper: the dial, the TCP setup and the initialization stay
+// the library's, and the fence retires the connection it delivered. A dial error is the library's own, and
+// an ens URI endpoint is not decorated.
+func TestENHOwnedEndpointIsDecoratedByTheLibraryWrapper(t *testing.T) {
+	serve := func(t *testing.T) (string, <-chan net.Conn) {
+		t.Helper()
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		accepted := make(chan net.Conn, 1)
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var request [2]byte
+			if _, err := io.ReadFull(conn, request[:]); err == nil {
+				reply := transport.EncodeENH(transport.ENHResResetted, 1)
+				_, _ = conn.Write(reply[:])
+			}
+			accepted <- conn
+		}()
+		return listener.Addr().String(), accepted
+	}
+	open := func(t *testing.T, address string, dial func(context.Context, string, string, time.Duration) (net.Conn, error)) (owner.Substrate, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		return openOwnedSubstrate(ctx, owner.Config{TransportConfig: engine.TransportConfig{
+			Protocol: engine.TransportENH, Address: address,
+			DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, Dial: dial,
+		}})
+	}
+	for _, supplied := range []bool{false, true} {
+		name := "default dial"
+		if supplied {
+			name = "supplied dial"
+		}
+		t.Run(name, func(t *testing.T) {
+			address, accepted := serve(t)
+			var dials atomic.Int32
+			var dial func(context.Context, string, string, time.Duration) (net.Conn, error)
+			if supplied {
+				dial = func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
+					dials.Add(1)
+					dialer := net.Dialer{Timeout: timeout}
+					return dialer.DialContext(ctx, network, address)
+				}
+			}
+			substrate, err := open(t, "enh://"+address, dial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := <-accepted
+			defer func() { _ = peer.Close() }()
+			if supplied && dials.Load() != 1 {
+				t.Fatalf("supplied dial called %d times, want 1", dials.Load())
+			}
+			gate, ok := substrate.Transport.(*enhWireGate)
+			if !ok || substrate.FenceTransport == nil {
+				t.Fatalf("owned ENH transport = %T, fence set = %v", substrate.Transport, substrate.FenceTransport != nil)
+			}
+			if gate.ENHTransport == nil {
+				t.Fatal("no ENH transport")
+			}
+			substrate.FenceTransport()
+			if _, err := substrate.Transport.Write([]byte{0x31}); !errors.Is(err, ebuserrors.ErrTransportClosed) {
+				t.Fatalf("write after the fence = %v, want a closed transport", err)
+			}
+			_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if n, err := peer.Read(make([]byte, 8)); n != 0 || !errors.Is(err, io.EOF) {
+				t.Fatalf("peer read after the fence = %d, %v, want the closed connection", n, err)
+			}
+			if err := substrate.CloseTransport(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	t.Run("dial error", func(t *testing.T) {
+		dialErr := errors.New("synthetic dial failure")
+		_, err := open(t, "enh://127.0.0.1:1", func(context.Context, string, string, time.Duration) (net.Conn, error) {
+			return nil, dialErr
+		})
+		if !errors.Is(err, dialErr) || !strings.Contains(err.Error(), "transport dial failed") {
+			t.Fatalf("open with a failing dial = %v", err)
+		}
+	})
+
+	t.Run("ens URI is not decorated", func(t *testing.T) {
+		address, accepted := serve(t)
+		substrate, err := open(t, "ens://"+address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := <-accepted
+		defer func() { _ = peer.Close() }()
+		if _, ok := substrate.Transport.(*enhWireGate); ok || substrate.FenceTransport != nil {
+			t.Fatalf("ens endpoint transport = %T, fence set = %v", substrate.Transport, substrate.FenceTransport != nil)
+		}
+		if err := substrate.CloseTransport(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // heldLossObserver holds the first loss callback open until released and counts every event.

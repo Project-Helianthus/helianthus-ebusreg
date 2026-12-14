@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"strings"
@@ -42,12 +41,15 @@ type enhShutdown struct {
 	gate           *enhWireGate
 	once           sync.Once
 	begun          atomic.Bool
-	done           chan struct{}
-	err            error
+	// closed is closed once the transport's Close has returned; err is published before it closes.
+	closed chan struct{}
+	// done is closed once the Close has returned and the write deadline expiry launched by the fence ended.
+	done chan struct{}
+	err  error
 }
 
 func newEnhShutdown(closeTransport func() error, beforeClose func(), gate *enhWireGate) *enhShutdown {
-	return &enhShutdown{closeTransport: closeTransport, beforeClose: beforeClose, gate: gate, done: make(chan struct{})}
+	return &enhShutdown{closeTransport: closeTransport, beforeClose: beforeClose, gate: gate, closed: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (s *enhShutdown) begin() {
@@ -63,6 +65,7 @@ func (s *enhShutdown) begin() {
 		go func() {
 			defer close(s.done)
 			s.err = s.closeTransport()
+			close(s.closed)
 			if expiry != nil {
 				<-expiry
 			}
@@ -79,6 +82,26 @@ func (s *enhShutdown) retired() bool {
 // fence stops failure reporting and starts the interrupting close; it returns without waiting for the close.
 func (s *enhShutdown) fence() {
 	s.begin()
+}
+
+// outcome reports without waiting whether the transport's Close has returned, the exact error it returned, and
+// whether the expiry of the write deadline launched by the fence is still running. The two are separate work:
+// a Close that returned is never reported as outstanding because the expiry has not.
+func (s *enhShutdown) outcome() (returned bool, closeErr error, expiryRunning bool) {
+	if s == nil {
+		return false, nil, false
+	}
+	select {
+	case <-s.closed:
+	default:
+		return false, nil, false
+	}
+	select {
+	case <-s.done:
+		return true, s.err, false
+	default:
+		return true, s.err, true
+	}
 }
 
 // close starts the close when no fence did and returns the result of the one Close once that Close and the
@@ -193,29 +216,12 @@ func (c *enhGatedConn) SetWriteDeadline(deadline time.Time) error {
 	return c.Conn.SetWriteDeadline(deadline)
 }
 
-// gatedDial wraps the dial of the transport configuration, the caller's when set and the library's default
-// otherwise (a net.Dialer with the configured timeout, network, context and address), so that the
-// connection it delivers is gated. The library enables TCP_NODELAY only on a concrete TCP connection, which
-// the wrapper hides, so it is enabled here on the dialed connection first.
-func (r *enhRetirement) gatedDial(dial func(context.Context, string, string, time.Duration) (net.Conn, error)) func(context.Context, string, string, time.Duration) (net.Conn, error) {
-	return func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
-		var conn net.Conn
-		var err error
-		if dial != nil {
-			conn, err = dial(ctx, network, address, timeout)
-		} else {
-			dialer := net.Dialer{Timeout: timeout}
-			conn, err = dialer.DialContext(ctx, network, address)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.SetNoDelay(true)
-		}
-		r.track(conn)
-		return &enhGatedConn{Conn: conn, retirement: r}, nil
-	}
+// wrap is the connection decoration the transport library applies to an engine-dialed ENH connection after
+// its dial and TCP setup and before initialization: the engine keeps the default or supplied dial, the network
+// setup and the cleanup of a failed initialization, and the connection it delivers to the transport is gated.
+func (r *enhRetirement) wrap(conn net.Conn) net.Conn {
+	r.track(conn)
+	return &enhGatedConn{Conn: conn, retirement: r}
 }
 
 // enhWireGate is the owned ENH transport as the bus sees it. Until the fence retires it, every method is the

@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
@@ -77,16 +78,18 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 	case engine.TransportAdapterDirect, "adapter-direct-ens":
 		return openSubstrateAdapter(ctx, cfg, options)
 	}
-	// An owned ENH connection is dialed through a gated connection that shares the fence's retirement state.
-	// The configured dial is restored afterwards: only the connection of this transport is gated.
+	// An owned ENH connection is decorated by the transport library after its own dial and TCP setup and
+	// before initialization; the wrapper shares the retirement state with the fence. The library decides by the
+	// endpoint as configured, before normalization, so the original address is passed along with the wrapper.
 	var retirement *enhRetirement
-	configuredDial := cfg.TransportConfig.Dial
+	var wrap func(net.Conn) net.Conn
+	openConfig := *cfg
 	if interruptibleENHEndpoint(cfg.TransportConfig.Protocol, options.TransportConfig.Address) {
 		retirement = &enhRetirement{}
-		cfg.TransportConfig.Dial = retirement.gatedDial(configuredDial)
+		wrap = retirement.wrap
+		openConfig.TransportConfig.Address = options.TransportConfig.Address
 	}
-	raw, closeTransport, err := engine.OpenTransport(ctx, *cfg)
-	cfg.TransportConfig.Dial = configuredDial
+	raw, closeTransport, err := engine.OpenTransportWithENHConnWrapper(ctx, openConfig, wrap)
 	cfg.Transport = raw
 	if enh, ok := raw.(*transport.ENHTransport); retirement != nil && err == nil && ok {
 		var beforeClose func()

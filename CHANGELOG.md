@@ -17,8 +17,10 @@
   withdrawal withdraws the earlier fact; the replaced callbacks, and those of a
   stopped or replaced start, are never called again and a transaction they began
   cannot commit. Until the host binds, the instance reads and publishes as it
-  does without a hub. A new admission starts unbound, so the host binds again
-  after each active admission. The lent entry point and its guard are unchanged.
+  does without a hub. A new admission starts unbound and the instance again reads
+  and publishes as it does without a hub, so the host binds again after each
+  active admission. A replacing bind whose withdrawal the hub rejects leaves the
+  earlier binding and its projection as they were. The lent entry point and its guard are unchanged.
   Closes #755.
 
 - Let hosts register a narrow startup selection observer for an eBUS instance

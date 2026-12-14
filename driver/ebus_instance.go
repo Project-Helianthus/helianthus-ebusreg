@@ -262,8 +262,8 @@ func (i *instance) FenceWithdrawal() {
 }
 
 // fenceWithdrawal fences the owner under the instance lock and returns the withdrawal of the owned
-// boiler flow fact that the fence ends, or nil. The withdrawal reaches only the binding that was
-// installed when the fence happened: a bind completed afterwards belongs to a newer admission.
+// boiler flow fact that the fence ends, or nil. The withdrawal reaches only the binding of the
+// admission that was current at the fence: a binding of a newer admission is left alone.
 func (i *instance) fenceWithdrawal() func() {
 	if i == nil {
 		return nil
@@ -273,6 +273,7 @@ func (i *instance) fenceWithdrawal() func() {
 	if i.cancel == nil {
 		return nil
 	}
+	acquired, admission := i.acquired, i.acquired.BoilerThermalAdmission()
 	i.fenceTransport()
 	i.acquired.Suspend()
 	i.acquired.History().ResetForRestart()
@@ -280,8 +281,7 @@ func (i *instance) fenceWithdrawal() func() {
 	if i.substrate.Lent {
 		return nil
 	}
-	acquired, binds := i.acquired, i.ownedFlow.binds.Load()
-	return func() { i.withdrawFenced(acquired, binds) }
+	return func() { i.withdrawFenced(acquired, admission) }
 }
 
 func (i *instance) running() bool {

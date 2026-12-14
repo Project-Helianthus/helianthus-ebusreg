@@ -143,21 +143,34 @@ func (a *Acquisition) ReleaseStoppedAdmission() {
 
 // Admit binds the addresses at a task boundary before resuming polling.
 func (a *Acquisition) Admit(source, companion byte) {
-	_ = a.AdmitChecked(source, companion)
+	_ = a.AdmitChecked(source, companion, false)
 }
 
 // AdmitChecked is Admit that refuses to bind the new admission while the hub still holds the
 // boiler flow fact of the earlier one: a withdrawal the hub rejected leaves the earlier admission,
-// its fact and its callbacks untouched, so the caller can retry.
-func (a *Acquisition) AdmitChecked(source, companion byte) error {
+// its fact and its callbacks untouched, so the caller can retry. With unbound, the new admission
+// also begins without any boiler flow publisher, so the poller reads and publishes the flow value
+// as an instance without a hub does until BindBoilerThermal installs one.
+func (a *Acquisition) AdmitChecked(source, companion byte, unbound bool) error {
 	if a == nil || a.poller == nil {
 		return nil
 	}
 	poller := a.poller
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
+	if unbound {
+		// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
+		if err := a.withdrawPublishedBoilerThermal(); err != nil {
+			return err
+		}
+	}
 	if err := a.WithdrawBoilerThermal(); err != nil {
 		return err
+	}
+	if unbound {
+		poller.mu.Lock()
+		poller.boilerThermal = nil
+		poller.mu.Unlock()
 	}
 	a.bindAdmission(source, companion)
 	return nil
@@ -219,6 +232,11 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 		return err
 	}
 
+	// A hub that rejects the withdrawal of the earlier fact leaves the earlier publisher, its
+	// qualification, observation and projection exactly as they were.
+	if err := a.withdrawPublishedBoilerThermal(); err != nil {
+		return err
+	}
 	withdrawErr := a.WithdrawBoilerThermal()
 	current := func() (BoilerThermalHandle, error) { return handle, nil }
 	pub := poller.attachBoilerThermal(hub, current)
@@ -242,6 +260,9 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 		_, suspended := (&semanticPollSchedule{pollMu: &poller.pollMu}).suspension()
 		return suspended
 	}
+	install := &boundBoilerThermal{generation: generation}
+	pub.onFenced = poller.boundFenceHandler(pub, a, install)
+	a.boundThermal.Store(install)
 	pub.mu.Unlock()
 	poller.clearBoilerThermalScalar()
 	lock.Unlock()
@@ -284,8 +305,52 @@ func parseBoilerThermalQualification(source byte, handle BoilerThermalHandle, qu
 	return binding, nil
 }
 
-// WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
-func (a *Acquisition) WithdrawBoilerThermal() error {
+// boundBoilerThermal identifies one BindBoilerThermal install and the source admission it belongs to.
+type boundBoilerThermal struct {
+	generation context.Context
+}
+
+// boundFenceHandler is the hub fence callback of one install. A callback that a hub retained from an
+// earlier install reaches nothing of a later one, whatever identity it names.
+func (p *vaillantSemanticPoller) boundFenceHandler(pub *boilerThermalPublisher, a *Acquisition, install *boundBoilerThermal) func(semreg.Snapshot) error {
+	return func(snapshot semreg.Snapshot) error {
+		lock := p.boilerPublishLock()
+		lock.Lock()
+		defer lock.Unlock()
+		pub.mu.Lock()
+		defer pub.mu.Unlock()
+		if a.boundThermal.Load() != install {
+			return nil
+		}
+		if pub.binding != nil && pub.binding.fencedBy(snapshot) ||
+			pub.published != nil && pub.published.fencedBy(snapshot) {
+			pub.published = nil
+			pub.clearAdmission()
+			p.clearBoilerThermalScalar()
+		}
+		return nil
+	}
+}
+
+// BoilerThermalAdmission identifies the source admission that is current now, or nil.
+func (a *Acquisition) BoilerThermalAdmission() context.Context {
+	a.admissionMu.Lock()
+	defer a.admissionMu.Unlock()
+	return a.admission
+}
+
+// WithdrawBoundBoilerThermal is WithdrawBoilerThermal for the publisher that BindBoilerThermal
+// installed on the given admission, or on an admission that had already ended when none was
+// current. A publisher of any other admission is left alone. It reports whether it applied.
+func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (bool, error) {
+	return a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
+		return bound != nil && (bound.generation == admission || admission == nil && bound.generation.Err() != nil)
+	})
+}
+
+// withdrawPublishedBoilerThermal withdraws only the published fact. A hub that rejects the
+// withdrawal leaves the publisher, its qualification and its retained observation untouched.
+func (a *Acquisition) withdrawPublishedBoilerThermal() error {
 	poller := a.poller
 	poller.mu.Lock()
 	pub := poller.boilerThermal
@@ -298,6 +363,39 @@ func (a *Acquisition) WithdrawBoilerThermal() error {
 	defer lock.Unlock()
 	pub.mu.Lock()
 	defer pub.mu.Unlock()
+	if pub.published == nil {
+		return nil
+	}
+	wall, mono := pub.now()
+	pub.withdrawPublished(pub.currentHandle(), wall, mono)
+	if pub.published != nil {
+		return pub.lastError
+	}
+	return nil
+}
+
+// WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
+func (a *Acquisition) WithdrawBoilerThermal() error {
+	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true })
+	return err
+}
+
+func (a *Acquisition) withdrawBoilerThermal(applies func(*boundBoilerThermal) bool) (bool, error) {
+	poller := a.poller
+	poller.mu.Lock()
+	pub := poller.boilerThermal
+	poller.mu.Unlock()
+	if pub == nil {
+		return false, nil
+	}
+	lock := poller.boilerPublishLock()
+	lock.Lock()
+	defer lock.Unlock()
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	if !applies(a.boundThermal.Load()) {
+		return false, nil
+	}
 	if pub.published != nil {
 		wall, mono := pub.now()
 		pub.withdrawPublished(pub.currentHandle(), wall, mono)
@@ -305,9 +403,10 @@ func (a *Acquisition) WithdrawBoilerThermal() error {
 	pub.clearAdmission()
 	poller.clearBoilerThermalScalar()
 	if pub.published != nil {
-		return pub.lastError
+		return true, pub.lastError
 	}
-	return nil
+	a.boundThermal.Store(nil)
+	return true, nil
 }
 
 func (b *boilerThermalBinding) fencedBy(snapshot semreg.Snapshot) bool {

@@ -38,6 +38,7 @@ type Acquisition struct {
 	stopBroadcasts       func()
 	pollingDone          <-chan struct{}
 	passiveShadowWorkers sync.WaitGroup
+	boundThermal         atomic.Pointer[boundBoilerThermal]
 }
 
 type dispatcherGate struct {

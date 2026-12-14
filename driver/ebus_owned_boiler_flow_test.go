@@ -23,6 +23,8 @@ import (
 type ownedFlowHost struct {
 	hub   *lentFlowHub
 	calls atomic.Int32
+	// control is the fence callback of the latest declaration, as a hub that keeps one per asset holds it.
+	control func(semreg.Snapshot) error
 }
 
 func newOwnedFlowHost(handle *lentFlowHandle) *ownedFlowHost {
@@ -31,6 +33,7 @@ func newOwnedFlowHost(handle *lentFlowHandle) *ownedFlowHost {
 
 func (h *ownedFlowHost) declare(asset semreg.AssetID, source semreg.SourceID, validators []semreg.PackValidator, control func(semreg.Snapshot) error) error {
 	h.calls.Add(1)
+	h.control = control
 	return h.hub.declare(asset, source, validators, control)
 }
 
@@ -339,18 +342,41 @@ func TestOwnedBoilerFlowReplacementKeepsPredecessorOut(t *testing.T) {
 	assertLentFlowRead(t, built, wire)
 	assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
 	// A fence of the predecessor's identity leaves the successor published; its own fence ends it.
-	if err := host.hub.onControl(lentFlowFence(host.hub.state.AssetID, first)); err != nil {
+	if err := host.control(lentFlowFence(host.hub.state.AssetID, first)); err != nil {
 		t.Fatal(err)
 	}
 	assertLentFlowFact(t, built, host.hub, second, "binding:second", 25, "29815")
 	host.hub.state.Facts = nil
-	if err := host.hub.onControl(lentFlowFence(host.hub.state.AssetID, second)); err != nil {
+	if err := host.control(lentFlowFence(host.hub.state.AssetID, second)); err != nil {
 		t.Fatal(err)
 	}
 	assertLentFlowAbsent(t, built, host.hub)
 	clock.Add(int64(time.Hour))
 	assertLentFlowRead(t, built, wire)
 	assertLentFlowAbsent(t, built, host.hub)
+
+	// A replacement under the same admitted identity on another hub is out of reach of the fence
+	// callback that the first hub retained: its fact stays published in its own hub.
+	retained := host.control
+	other := newOwnedFlowHost(second)
+	if err := other.bind(flow, 0x31, 0, second, lentFlowQualification(second, "binding:second", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, other.hub, second, "binding:second", 25, "29815")
+	if err := retained(lentFlowFence(other.hub.state.AssetID, second)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowFact(t, built, other.hub, second, "binding:second", 25, "29815")
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, other.hub, second, "binding:second", 25, "29815")
+	// The replacement stays tracked: a withdrawal still reaches its fact.
+	if err := flow.Withdraw(); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowAbsent(t, built, other.hub)
 }
 
 // A hub that rejects the withdrawal of the predecessor's fact must not lose the means to retry: the
@@ -380,6 +406,11 @@ func TestOwnedBoilerFlowReplacementRetriesAFailedPredecessorWithdrawal(t *testin
 	}
 	if built.ownedFlow.hub.Load() != predecessor || predecessor.retired.Load() || len(host.hub.batches) != batches {
 		t.Fatal("a failed replacement discarded the predecessor's callbacks")
+	}
+	// The refusal leaves the predecessor's fact and its retained Celsius projection in place.
+	assertLentFlowFact(t, built, host.hub, first, "binding:first", 50, "32315")
+	if status := built.acquired.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != 50 {
+		t.Fatalf("a refused replacement cleared the retained projection: %+v", status)
 	}
 
 	host.hub.beginErr = nil
@@ -755,7 +786,11 @@ func TestOwnedBoilerFlowNeverReadmitsAWithdrawnOrSupersededSource(t *testing.T) 
 	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
 	wire.drainRequests()
 	assertLentFlowRead(t, built, wire)
-	assertLentFlowAbsent(t, built, host.hub)
+	// Until the host binds again the instance reads and publishes the flow as one without a hub does.
+	if len(host.hub.state.Facts) != 0 {
+		t.Fatalf("flow facts published without a binding: %+v", host.hub.state.Facts)
+	}
+	assertLegacyFlow(t, built, 50)
 
 	// Fencing the owner without a supervisor callback leaves nothing to bind to.
 	built.FenceWithdrawal()

@@ -23,7 +23,8 @@ import (
 // and the host holds publication authority for exactly this start; pass the reported source and
 // companion back as the observed addresses. Bind fails without effect while the admission is pending,
 // degraded, withdrawn or has other addresses. Every admission begins without a binding, so after a new
-// active admission bind again. A withdrawal, a failed active probe, a fence, a stop or a newer admission
+// active admission bind again; until then the instance reads and publishes the flow as one without a
+// hub does. A withdrawal, a failed active probe, a fence, a stop or a newer admission
 // end the binding; nothing is published through it afterwards. A fence, Withdraw or replacing Bind whose
 // hub rejects the withdrawal of the published fact keeps the callbacks and the fact, so the host can
 // retry Withdraw or Bind; Factory.Admit then fails too and leaves the earlier admission in place until
@@ -86,8 +87,8 @@ type ownedBoilerFlowStart struct {
 type ownedBoilerFlowSlot struct {
 	bindMu sync.Mutex
 	hub    atomic.Pointer[ownedBoilerFlowHub]
-	// binds counts the binds that were installed; it changes only under bindMu.
-	binds atomic.Uint64
+	// afterInstall runs inside Bind once the owner holds the new publisher; only tests set it.
+	afterInstall func()
 }
 
 func (s *ownedBoilerFlowSlot) retire() {
@@ -137,8 +138,10 @@ func (s *ownedBoilerFlowStart) bind(
 		hub.retire()
 		return err
 	}
+	if slot.afterInstall != nil {
+		slot.afterInstall()
+	}
 	slot.hub.Swap(hub).retire()
-	slot.binds.Add(1)
 	if err := s.live(); err != nil {
 		_ = s.acquired.WithdrawBoilerThermal()
 		slot.hub.CompareAndSwap(hub, nil)
@@ -165,16 +168,13 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 
 // withdrawFenced withdraws the published fact of an owned binding after the owner was fenced and
 // retires the callbacks once the hub accepted the withdrawal. A rejected withdrawal keeps them.
-// binds is the bind count at the fence: a bind installed since then belongs to a newer admission,
-// whose fact the fence of the earlier one must leave alone.
-func (i *instance) withdrawFenced(acquired *owner.Acquisition, binds uint64) {
+// admission is the source admission that was current at the fence: a binding of any other admission,
+// installed since, is left alone.
+func (i *instance) withdrawFenced(acquired *owner.Acquisition, admission context.Context) {
 	slot := &i.ownedFlow
 	slot.bindMu.Lock()
 	defer slot.bindMu.Unlock()
-	if slot.binds.Load() != binds {
-		return
-	}
-	if acquired.WithdrawBoilerThermal() == nil {
+	if applied, err := acquired.WithdrawBoundBoilerThermal(admission); applied && err == nil {
 		slot.retire()
 	}
 }

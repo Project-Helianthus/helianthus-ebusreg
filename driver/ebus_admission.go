@@ -45,7 +45,8 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	if err := built.checkAdmission(); err != nil {
 		return err
 	}
-	if err := built.acquired.AdmitChecked(source, companion); err != nil {
+	// An owning instance's every admission begins without a boiler flow binding.
+	if err := built.acquired.AdmitChecked(source, companion, !built.substrate.Lent); err != nil {
 		return fmt.Errorf("instance %q admission: %w", built.key, err)
 	}
 	built.admissionState = "active"

@@ -319,3 +319,36 @@ func TestFactoryDispatchesCannotSendAcrossReadmission(t *testing.T) {
 		})
 	}
 }
+
+// A bind whose publisher is installed, and whose poll published, before a fence runs ends with the
+// fence even when the fence cleanup runs after the bind returned: the fact is withdrawn.
+func TestOwnedBoilerFlowFenceDuringBindWithdrawsTheInstalledFact(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.start("fence-during-bind")
+	built, wire := run.built, factory.wire(0)
+	handle := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(handle)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+
+	var cleanup func()
+	built.ownedFlow.afterInstall = func() {
+		assertLentFlowRead(t, built, wire)
+		assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+		cleanup = built.fenceWithdrawal()
+	}
+	if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	built.ownedFlow.afterInstall = nil
+	if cleanup == nil {
+		t.Fatal("fence of an owning instance returned no cleanup")
+	}
+	cleanup()
+	assertLentFlowAbsent(t, built, host.hub)
+	if built.ownedFlow.hub.Load() != nil {
+		t.Fatal("the fenced binding stayed live")
+	}
+}

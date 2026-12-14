@@ -219,6 +219,15 @@ func (i *instance) drainOwnedWork() error {
 		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	acquired.WaitPolling()
+	if i.ownedFlow.afterStopWithdraw != nil {
+		i.ownedFlow.afterStopWithdraw()
+	}
+	if withdrawErr != nil && !i.ownedFlow.bound() {
+		// An overlapping fence cleanup withdrew the fact through the hub and retired the binding after
+		// this withdrawal failed: the rejection was transient and nothing is left to retry. Asking the
+		// owner again reports the fact's real state, which is nil once it is gone.
+		withdrawErr = acquired.WithdrawBoilerThermal()
+	}
 	retry := withdrawErr != nil && i.ownedFlow.bound()
 	if !retry {
 		i.ownedFlow.retire()

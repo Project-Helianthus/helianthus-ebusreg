@@ -96,6 +96,9 @@ type ownedBoilerFlowSlot struct {
 	installing atomic.Pointer[ownedBoilerFlowHub]
 	// afterInstall runs inside Bind once the owner holds the new publisher; only tests set it.
 	afterInstall func()
+	// afterStopWithdraw runs in the stop drain between its withdrawal and the check for a live binding;
+	// only tests set it.
+	afterStopWithdraw func()
 }
 
 func (s *ownedBoilerFlowSlot) retire() {

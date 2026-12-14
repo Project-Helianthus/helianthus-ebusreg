@@ -354,6 +354,60 @@ func TestOwnedBoilerFlowFenceDuringBindWithdrawsTheInstalledFact(t *testing.T) {
 	}
 }
 
+// A fence cleanup that withdraws the fact and retires the binding while the stop drain is between its
+// own rejected withdrawal and its check for a live binding leaves nothing to retry: the transient hub
+// error must not become a permanent cleanup error that blocks the key.
+func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T) {
+	factory := newOwnedFlowFactory(t)
+	run := factory.construct("stop-fence-overlap")
+	if err := run.built.Start(context.Background(), newIndexedSession(run.built.key)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.built.Stop(context.Background()) })
+	receiveAdmissionEvent(t, run.notices, admissionNotice{0x31, 0, "explicit_validate_only"})
+	receiveAdmissionEvent(t, run.transitions, admissionTransition{"active", 0x31, 0, "explicit_validate_only"})
+	built, wire := run.built, factory.wire(0)
+	handle := ownedFlowHandle("epoch:first", "1")
+	host := newOwnedFlowHost(handle)
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	flow := openOwnedFlow(t, run)
+	wire.replyMode.Store(2)
+	if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+		t.Fatal(err)
+	}
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, handle, "binding:first", 50, "32315")
+	live := built.ownedFlow.hub.Load()
+	admission := built.acquired.BoilerThermalAdmission()
+
+	host.hub.beginErr = errors.New("hub rejected the withdrawal")
+	cleaned := false
+	built.ownedFlow.afterStopWithdraw = func() {
+		// The hub has recovered and the fence cleanup of the same admission completes first.
+		host.hub.beginErr = nil
+		built.withdrawFenced(built.acquired, admission)
+		cleaned = true
+	}
+	report := built.Stop(context.Background())
+	built.ownedFlow.afterStopWithdraw = nil
+	if !cleaned {
+		t.Fatal("the overlapping fence cleanup did not run")
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+	if !live.retired.Load() || built.ownedFlow.hub.Load() != nil {
+		t.Fatal("the withdrawn binding stayed live")
+	}
+	if !report.Confirmed || report.Err != nil {
+		t.Fatalf("Stop = %+v, want the transient withdrawal error settled by the fence cleanup", report)
+	}
+	successor := factory.successor(run)
+	factory.startRun(successor)
+	if err := flow.Withdraw(); err == nil {
+		t.Fatal("the predecessor's start withdrew through its successor")
+	}
+}
+
 // A lent instance keeps its admission contract: a hub that rejects the withdrawal of the earlier fact
 // does not stop the replacement addresses from being admitted.
 func TestLentAdmitBindsReplacementWhileTheHubRejectsTheWithdrawal(t *testing.T) {

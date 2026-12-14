@@ -643,3 +643,51 @@ func TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport(t *tes
 		t.Fatalf("events after recovery = %+v, want one attempt-1 finish", events)
 	}
 }
+
+// pausingNativeSession pauses inside Native(), the first thing Start asks of its session.
+type pausingNativeSession struct {
+	*indexedSession
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (s *pausingNativeSession) Native() semdriver.NativeRegistry {
+	s.once.Do(func() { close(s.entered) })
+	<-s.release
+	return s.indexedSession.Native()
+}
+
+func TestStartupSelectionObserverIsRefusedWhileStartLooksUpItsSession(t *testing.T) {
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		wire := &retainedCallsWire{reply: startupProbeReply}
+		devices := registry.NewDeviceRegistry(nil)
+		return owner.Substrate{Bus: protocol.NewBus(wire, protocol.BusConfig{}, 0), Transport: wire, Registry: devices}, nil
+	})
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "lookup", Enabled: true, Transport: json.RawMessage(`{"protocol":"tcp-plain","scan_source":49}`),
+		Options: json.RawMessage(`{"startup_probe_targets":[8]}`),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("Plan: %v, %v", plans, err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	session := &pausingNativeSession{
+		indexedSession: newIndexedSession("lookup"), entered: make(chan struct{}), release: make(chan struct{}),
+	}
+	done := make(chan error, 1)
+	go func() { done <- built.Start(context.Background(), session) }()
+	<-session.entered
+	observer := newRecordingStartupObserver()
+	attachErr := factory.AttachStartupSelectionObserver("lookup", observer)
+	close(session.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	assertSubstrateStop(t, built)
+	if attachErr == nil {
+		t.Fatal("an observer was accepted while Start was looking up its session")
+	}
+	if events := observer.snapshot(); len(events) != 0 {
+		t.Fatalf("a refused observer received callbacks: %+v", events)
+	}
+}

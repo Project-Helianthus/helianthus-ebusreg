@@ -33,11 +33,15 @@ import (
 // which is the last point where a write is admitted: every request that would put bytes on the wire (send,
 // arbitration, responder bytes, info and reconnect) is refused as a closed transport once it is set. Bytes
 // already handed to the connection are not recalled.
+//
+// The close is permanent: after the first fence or close the owning instance refuses a later admission
+// (see retired) and is rebuilt to be admitted again.
 type enhShutdown struct {
 	closeTransport func() error
 	beforeClose    func()
 	gate           *enhWireGate
 	once           sync.Once
+	begun          atomic.Bool
 	done           chan struct{}
 	err            error
 }
@@ -48,6 +52,7 @@ func newEnhShutdown(closeTransport func() error, beforeClose func(), gate *enhWi
 
 func (s *enhShutdown) begin() {
 	s.once.Do(func() {
+		s.begun.Store(true)
 		if s.beforeClose != nil {
 			s.beforeClose()
 		}
@@ -59,6 +64,12 @@ func (s *enhShutdown) begin() {
 			s.err = s.closeTransport()
 		}()
 	})
+}
+
+// retired reports whether the connection was permanently closed or is being closed: the first fence or
+// close sets it and nothing reverses it, so the instance that owns this connection cannot take work again.
+func (s *enhShutdown) retired() bool {
+	return s != nil && s.begun.Load()
 }
 
 // fence stops failure reporting and starts the interrupting close; it returns without waiting for the close.
@@ -103,18 +114,20 @@ type enhRetirement struct {
 	conn net.Conn
 }
 
-// retire sets the retirement and expires the write deadline of the dialed connection. A write that passed
-// the retirement check of the gated connection and has not yet reached the dialed connection then fails at
-// the dialed connection's own expired deadline before any byte is written, so it cannot reach the peer after
-// the fence returned. Only the deadline is set, which does not wait for the connection or for a pending
-// write; later deadline changes are refused by the gated connection.
+// retire sets the retirement and expires the write deadline of the dialed connection on its own goroutine.
+// The retirement alone refuses every request that is still to be issued; the expired deadline is the
+// best effort for a write that already passed the last retirement check and has not yet reached the dialed
+// connection: it then fails at the dialed connection's own deadline. Already issued I/O cannot be recalled,
+// and the fence never waits for the connection, so a connection that stalls in SetWriteDeadline delays
+// that expiry only, never the fence, the suspension of admission or the close. Later deadline changes are
+// refused by the gated connection.
 func (r *enhRetirement) retire() {
 	r.mu.Lock()
 	r.retired.Store(true)
 	conn := r.conn
 	r.mu.Unlock()
 	if conn != nil {
-		_ = conn.SetWriteDeadline(time.Unix(1, 0))
+		go func() { _ = conn.SetWriteDeadline(time.Unix(1, 0)) }()
 	}
 }
 

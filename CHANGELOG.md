@@ -22,7 +22,11 @@
   for that one `Close` to return, each within its own two-second bound, reports
   its error, and stays unconfirmed when the work did not join, the close failed or
   the close did not return in time; a replacement still waits for the
-  predecessor to join. Adapter-direct fencing, lent transports, passive
+  predecessor to join. The fence closes an owned ENH connection for good, so a
+  fenced instance refuses a later admission with an error instead of reporting it
+  active (withdrawal stays available) and is rebuilt to be admitted again; the
+  expiry of the dialed connection's write deadline runs beside the fence, so a
+  connection that stalls in it delays neither the fence nor the close. Adapter-direct fencing, lent transports, passive
   shutdown, the other transports (including ENS, whether configured by protocol or by an ens endpoint, which
   keeps its previous shutdown), timeout settings and live requests are
   unchanged. Remaining failure mode: a `Close` that itself never returns leaves

@@ -26,6 +26,9 @@ type instance struct {
 	run           *instanceRun
 	adapterCarry  *adaptermux.Carry
 	adapterMux    *adaptermux.Mux
+	// enh is set for an owned ENH connection: once it is fenced the connection is closed for good, so the
+	// instance cannot be admitted again and is rebuilt instead.
+	enh *enhShutdown
 
 	mu               sync.Mutex
 	started          bool
@@ -62,6 +65,9 @@ type instance struct {
 	// admitMu orders host admissions and withdrawals, which call the hub, without holding mu across
 	// that call, so a fence never waits behind a slow host callback.
 	admitMu sync.Mutex
+	// beforeAdmitBind runs in Factory.Admit after the first admission check and before the owner binds the
+	// admission, under admitMu alone; only tests set it.
+	beforeAdmitBind func()
 	// afterAdmitBind runs in Factory.Admit once the owner bound the admission and before the instance
 	// marks it active, under admitMu alone; only tests set it.
 	afterAdmitBind func()
@@ -243,7 +249,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.runCtx = runCtx
 	i.acquired = acquired
 	i.substrate = substrate
-	i.adapterMux = adapter.mux
+	i.adapterMux, i.enh = adapter.mux, adapter.enh
 	i.passive = passive
 	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks

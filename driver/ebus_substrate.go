@@ -20,6 +20,8 @@ type adapterOpenKey struct{}
 type adapterOpen struct {
 	carry *adaptermux.Carry
 	mux   *adaptermux.Mux
+	// enh is the shutdown of an owned ENH connection, whose fence closes the transport for good.
+	enh *enhShutdown
 }
 
 func openOwnedSubstrate(ctx context.Context, options owner.Config) (owner.Substrate, error) {
@@ -94,6 +96,9 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 		gate := &enhWireGate{ENHTransport: enh, retirement: retirement}
 		cfg.Transport = gate
 		shutdown := newEnhShutdown(closeTransport, beforeClose, gate)
+		if adapter, _ := ctx.Value(adapterOpenKey{}).(*adapterOpen); adapter != nil {
+			adapter.enh = shutdown
+		}
 		return shutdown.fence, shutdown.close, nil
 	}
 	return nil, closeTransport, err

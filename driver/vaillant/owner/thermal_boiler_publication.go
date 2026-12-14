@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -48,15 +49,18 @@ type boilerThermalPublisher struct {
 	hub    BoilerThermalHub
 	handle func() (BoilerThermalHandle, error)
 	// No runtime qualification is inferred from family discovery or controller identity.
-	binding        *boilerThermalBinding
-	attempt, good  *boilerThermalObservation
-	now            func() (semreg.TimePoint, semreg.MonotonicPoint)
-	lastError      error
-	published      *boilerThermalBinding
-	onControl      func() error
-	onFenced       func(semreg.Snapshot) error
-	onWithheld     func()
-	suspended      func() bool
+	binding       *boilerThermalBinding
+	attempt, good *boilerThermalObservation
+	now           func() (semreg.TimePoint, semreg.MonotonicPoint)
+	lastError     error
+	published     *boilerThermalBinding
+	onControl     func() error
+	onFenced      func(semreg.Snapshot) error
+	onWithheld    func()
+	suspended     func() bool
+	// ended reports that the source admission this publisher was installed on ended. It gates upserts
+	// only, at every point before the host commits, and is nil for a publisher without a bound admission.
+	ended          func() bool
 	withheldNative *boilerThermalObservation
 }
 
@@ -88,6 +92,16 @@ func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handl
 	}
 	p.boilerThermal = pub
 	return pub
+}
+
+// retainedStateHolder is a publication that holds the retained state the boiler flow projection lives in.
+type retainedStateHolder interface{ retainedState() *retainedSemanticState }
+
+func (o *vaillantSemanticPublication) retainedState() *retainedSemanticState {
+	if o == nil {
+		return nil
+	}
+	return o.state
 }
 
 func (p *vaillantSemanticPoller) clearBoilerThermalScalar() {
@@ -311,14 +325,22 @@ func boilerThermalEvidence(o *boilerThermalObservation) semreg.EvidenceRef {
 	return semreg.EvidenceRef{Owner: "helianthus.gateway.runtime", Kind: "boiler.native.observation", Digest: semreg.Digest(fmt.Sprintf("sha256:%x", h.Sum(nil))), Contract: semreg.ContractKernelV1, Access: semreg.EvidenceAccessAuthorized, Redaction: semreg.RedactionMetadataOnly}
 }
 
-func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
+// scalar returns the Celsius value of the qualified fact together with the end predicate of the
+// admission lifetime that value belongs to (nil for a lent publisher, which has none), as one result.
+// A withheld scalar returns neither.
+func (p *boilerThermalPublisher) scalar(target byte) (*float64, func() bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	defer func() {
-		if flow == nil && p.onWithheld != nil {
-			p.onWithheld()
-		}
-	}()
+	if flow := p.scalarLocked(target); flow != nil {
+		return flow, p.ended
+	}
+	if p.onWithheld != nil {
+		p.onWithheld()
+	}
+	return nil, nil
+}
+
+func (p *boilerThermalPublisher) scalarLocked(target byte) *float64 {
 	if p.suspended != nil && p.suspended() {
 		return nil
 	}
@@ -346,18 +368,27 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 		p.withdrawPublished(handle, wall, mono)
 		return nil
 	}
-	p.lastError = p.publish(handle, b, wall, mono, true)
-	if p.lastError != nil {
-		return nil
-	}
+	attempted, err := p.publish(handle, b, wall, mono, true)
+	p.lastError = err
 	copy := *b
 	copy.Basis = append([]semreg.EvidenceRef(nil), b.Basis...)
+	if err != nil {
+		// A commit that was entered cannot be recalled: its error is ambiguous whether the admission is
+		// still live or ended meanwhile, so the host may have committed the candidate and it stays known
+		// for the serialized cleanup. A failure before the commit leaves nothing uncertain. No scalar is
+		// exposed. A lent publisher, which has no admission to end, keeps its earlier behaviour.
+		if attempted && p.ended != nil {
+			p.published = &copy
+		}
+		return nil
+	}
 	p.published = &copy
-	if !p.hub.ReadAdmitted(b.Identity.Asset) {
+	if p.admissionEnded() || !p.hub.ReadAdmitted(b.Identity.Asset) || p.suspendedNow() {
 		return nil
 	}
 	snapshot, err := p.hub.Snapshot(b.Identity.Asset)
-	if err != nil {
+	// The snapshot callback may block while a fence ends the admission: no ended value is returned.
+	if err != nil || p.admissionEnded() || p.suspendedNow() {
 		return nil
 	}
 	for _, envelope := range snapshot.Facts {
@@ -385,6 +416,16 @@ func (p *boilerThermalPublisher) scalar(target byte) (flow *float64) {
 	return nil
 }
 
+func (p *boilerThermalPublisher) admissionEnded() bool {
+	return p.ended != nil && p.ended()
+}
+
+func (p *boilerThermalPublisher) suspendedNow() bool {
+	return p.suspended != nil && p.suspended()
+}
+
+var errBoilerThermalAdmissionEnded = errors.New("the source admission of the boiler flow binding ended")
+
 func (p *boilerThermalPublisher) currentHandle() BoilerThermalHandle {
 	if p.handle == nil {
 		return nil
@@ -401,7 +442,7 @@ func (p *boilerThermalPublisher) withdrawPublished(handle BoilerThermalHandle, w
 	if b == nil || !b.matches(handle) {
 		return
 	}
-	p.lastError = p.publish(handle, b, wall, mono, false)
+	_, p.lastError = p.publish(handle, b, wall, mono, false)
 	if p.lastError == nil {
 		p.published = nil
 	}
@@ -411,21 +452,8 @@ func (b *boilerThermalBinding) candidateID() semreg.CandidateID {
 	return semreg.CandidateID("candidate:boiler-flow:" + string(b.Identity.Binding))
 }
 
-func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerThermalBinding, wall semreg.TimePoint, mono semreg.MonotonicPoint, eligible bool) error {
-	id := b.Identity
-	if err := p.hub.Declare(BoilerThermalAssetSpec{AssetID: id.Asset, SourceID: id.Source, Validators: []semreg.PackValidator{thermal.New()}, OnControl: p.onControl, OnFenced: p.onFenced}); err != nil {
-		return err
-	}
-	tx, err := p.hub.Begin(handle, id.Asset)
-	if err != nil {
-		return err
-	}
-	defer tx.Abort()
-	current, exists := tx.Current()
-	expected := semreg.Uint64("0")
-	if exists {
-		expected = current.Revisions.Semantic
-	}
+// emptyBoilerThermalBatch is the next batch of the binding's source with every list empty.
+func emptyBoilerThermalBatch(id boilerThermalIdentity, tx BoilerThermalTransaction, wall semreg.TimePoint, expected semreg.Uint64) semreg.PublicationBatch {
 	sequence := tx.NextSequence()
 	batch := semreg.PublicationBatch{Contract: semreg.ContractKernelV1, BatchID: semreg.BatchID("batch:boiler-flow:" + string(id.Epoch) + ":" + string(id.Generation) + ":" + string(sequence)), AssetID: id.Asset, SourceID: id.Source, SourceEpochID: id.Epoch, DriverGeneration: id.Generation, Sequence: sequence, ExpectedSemanticRevision: expected, ObservedAt: wall, SourceRetirements: tx.SourceRetirements()}
 	batch.SourceUpserts = []semreg.SourceDescriptor{}
@@ -438,6 +466,38 @@ func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerTh
 	batch.CapabilityUpserts = []semreg.CapabilityInstance{}
 	batch.CapabilityWithdrawals = []semreg.CapabilityInstanceID{}
 	batch.GenerationFences = []semreg.GenerationFence{}
+	return batch
+}
+
+// publish reports whether the host's Commit was entered. Upserts (eligible) are refused at every point
+// before that, whenever the source admission ended; a withdrawal is never refused for that reason.
+func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerThermalBinding, wall semreg.TimePoint, mono semreg.MonotonicPoint, eligible bool) (attempted bool, err error) {
+	id := b.Identity
+	refused := func() bool { return eligible && p.admissionEnded() }
+	if refused() {
+		return false, errBoilerThermalAdmissionEnded
+	}
+	if err := p.hub.Declare(BoilerThermalAssetSpec{AssetID: id.Asset, SourceID: id.Source, Validators: []semreg.PackValidator{thermal.New()}, OnControl: p.onControl, OnFenced: p.onFenced}); err != nil {
+		return false, err
+	}
+	if refused() {
+		return false, errBoilerThermalAdmissionEnded
+	}
+	tx, err := p.hub.Begin(handle, id.Asset)
+	if err != nil {
+		return false, err
+	}
+	// An uncommitted transaction is aborted on every refusal below.
+	defer tx.Abort()
+	if refused() {
+		return false, errBoilerThermalAdmissionEnded
+	}
+	current, exists := tx.Current()
+	expected := semreg.Uint64("0")
+	if exists {
+		expected = current.Revisions.Semantic
+	}
+	batch := emptyBoilerThermalBatch(id, tx, wall, expected)
 	var prior *semreg.FactCandidate
 	for _, envelope := range current.Facts {
 		for _, fact := range envelope.Candidates {
@@ -448,11 +508,11 @@ func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerTh
 		}
 	}
 	if eligible && prior != nil && prior.Times.ReceivedAt == p.good.Received && prior.Times.ReceiptMonotonic == p.good.Receipt && reflect.DeepEqual(prior.Evidence, []semreg.EvidenceRef{boilerThermalEvidence(p.good)}) {
-		return nil
+		return false, nil
 	}
 	if !eligible {
 		if prior == nil {
-			return nil
+			return false, nil
 		}
 		batch.FactWithdrawals = []semreg.CandidateID{prior.CandidateID}
 	} else {
@@ -482,10 +542,17 @@ func (p *boilerThermalPublisher) publish(handle BoilerThermalHandle, b *boilerTh
 	}
 	batch.BatchDigest, err = batch.ComputedDigest()
 	if err != nil {
-		return err
+		return false, err
+	}
+	if refused() {
+		return false, errBoilerThermalAdmissionEnded
 	}
 	if err = tx.Apply(batch, mono); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	// The last refusal point is the entry to the host's Commit.
+	if refused() {
+		return false, errBoilerThermalAdmissionEnded
+	}
+	return true, tx.Commit()
 }

@@ -78,6 +78,6 @@ func (o *vaillantSemanticPublication) persistCache(overlays map[byte]vaillantZon
 	_ = o.cache.Save(output.SemanticCacheSnapshot{
 		Zones:  output.CacheZones(o.state.Zones(), native),
 		DHW:    o.state.DHW(),
-		Boiler: o.state.BoilerStatus(),
+		Boiler: o.state.boilerForCache(),
 	})
 }

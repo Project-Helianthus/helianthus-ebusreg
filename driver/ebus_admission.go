@@ -34,18 +34,44 @@ func (f *Factory) AwaitAdmission(key semdriver.InstanceKey) error {
 	return nil
 }
 
-// Admit binds the addresses and resumes polling on an instance awaiting admission.
+// Admit binds the addresses and resumes polling on an instance awaiting admission. The hub call that
+// withdraws the earlier fact runs outside the instance lock, so a fence never waits for it; admissions
+// and withdrawals are ordered by their own lock.
 func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error {
 	built, err := f.admissionInstance(key)
 	if err != nil {
 		return err
 	}
+	built.admitMu.Lock()
+	defer built.admitMu.Unlock()
 	built.mu.Lock()
-	defer built.mu.Unlock()
 	if err := built.checkAdmission(); err != nil {
+		built.mu.Unlock()
 		return err
 	}
-	built.acquired.Admit(source, companion)
+	acquired, unbound := built.acquired, !built.substrate.Lent
+	built.mu.Unlock()
+	// An owning instance's every admission begins without a boiler flow binding.
+	generation, err := acquired.AdmitGeneration(source, companion, unbound)
+	if err != nil {
+		return fmt.Errorf("instance %q admission: %w", built.key, err)
+	}
+	if built.afterAdmitBind != nil {
+		built.afterAdmitBind()
+	}
+	built.mu.Lock()
+	defer built.mu.Unlock()
+	if built.cancel == nil {
+		// A stop overlapped the admission; its own withdrawal ends the admission that was just bound.
+		return fmt.Errorf("instance %q is not running", built.key)
+	}
+	if generation != nil && generation.Err() != nil {
+		// A fence ended the generation that was just bound, before this call could mark it active: it
+		// is neither active nor a reason to start address or revalidation work for it, whether the
+		// instance is lent or owns its bus. An admission bound after the fence is a different
+		// generation and proceeds.
+		return fmt.Errorf("instance %q admission was ended by a fence", built.key)
+	}
 	built.admissionState = "active"
 	built.startAddressTableLocked(source, companion)
 	if built.revalidationDone != nil || built.busAdmission.state == "active" {
@@ -60,13 +86,22 @@ func (f *Factory) Withdraw(key semdriver.InstanceKey) error {
 	if err != nil {
 		return err
 	}
+	built.admitMu.Lock()
+	defer built.admitMu.Unlock()
 	built.mu.Lock()
-	defer built.mu.Unlock()
 	if err := built.checkAdmission(); err != nil {
+		built.mu.Unlock()
 		return err
 	}
 	built.admissionState = ""
-	return built.acquired.WithdrawAdmission()
+	acquired := built.acquired
+	built.mu.Unlock()
+	if built.afterWithdrawSuspend == nil {
+		return acquired.WithdrawAdmission()
+	}
+	acquired.Suspend()
+	built.afterWithdrawSuspend()
+	return acquired.WithdrawBoilerThermal()
 }
 
 func (f *Factory) admissionInstance(key semdriver.InstanceKey) (*instance, error) {

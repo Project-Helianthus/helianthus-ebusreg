@@ -703,6 +703,8 @@
     "driver/ebus_lent_factory_test.go",
     "driver/ebus_lent_boiler_flow.go",
     "driver/ebus_lent_boiler_flow_test.go",
+    "driver/ebus_owned_boiler_flow.go",
+    "driver/ebus_owned_boiler_flow_test.go",
     "driver/ebus_lent_passive.go",
     "driver/ebus_lent_passive_test.go",
     "driver/ebus_views.go",
@@ -12279,6 +12281,49 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_lent_boiler_flow_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/ebus_owned_boiler_flow.go",
+      "identity": {
+        "lexical_location": 41,
+        "declaration": "OwnedBoilerFlow"
+      },
+      "current_name": "OwnedBoilerFlow",
+      "target": "OwnedBoilerFlow",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_owned_boiler_flow.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_owned_boiler_flow_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_admission.go",
+      "identity": {
+        "lexical_location": 219,
+        "declaration": "BindBoilerThermal"
+      },
+      "current_name": "BindBoilerThermal",
+      "target": "BindBoilerThermal",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_admission.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_owned_boiler_flow.go",
+        "driver/vaillant/owner/acquisition_admission_test.go"
       ]
     },
     {

@@ -86,3 +86,80 @@ func TestAcquisitionWithoutCacheOrObserverHasNoPersister(t *testing.T) {
 		t.Fatal("acquisition without cache or observer has a persister")
 	}
 }
+
+// TestAcquisitionCacheOmitsTheFlowOfAnOwnedAdmission pins the persisted boiler record: a flow value
+// published under an owned admission lifetime is never saved, even while that admission is live and
+// whichever field triggers the save, so a replacement start with the same store shows none of it before it
+// reads. The operating view keeps the live value, every other boiler field, the zones and hot water are
+// saved, and a record without an admission lifetime keeps its flow in the file as before.
+func TestAcquisitionCacheOmitsTheFlowOfAnOwnedAdmission(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "semantic.json")
+	store := output.NewSemanticCacheStore(path, t.Logf)
+	first := NewAcquisition(Config{SemanticCachePath: path}, Substrate{})
+	owner := publicationOwner(first.poller)
+	flow, returnTemp := 54.5, 31.5
+	live := func() bool { return false }
+	if !owner.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &flow, ReturnTemperatureC: &returnTemp}, semanticSnapshotSourceLive, live) {
+		t.Fatal("boiler snapshot not published")
+	}
+	owner.persistCache(nil)
+	if status := first.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != flow {
+		t.Fatalf("live view = %#v; want the owned flow while its admission lives", status)
+	}
+	assertSaved := func(stage string) {
+		t.Helper()
+		saved, ok := store.Load()
+		if !ok || saved.Boiler == nil {
+			t.Fatalf("%s: no saved boiler record", stage)
+		}
+		if saved.Boiler.State.FlowTemperatureC != nil {
+			t.Fatalf("%s: saved flow = %v; want none", stage, *saved.Boiler.State.FlowTemperatureC)
+		}
+		if saved.Boiler.State.ReturnTemperatureC == nil || *saved.Boiler.State.ReturnTemperatureC != returnTemp {
+			t.Fatalf("%s: saved return temperature = %v; want %v", stage, saved.Boiler.State.ReturnTemperatureC, returnTemp)
+		}
+	}
+	assertSaved("boiler publication")
+
+	// A save triggered by another field persists the same detached record.
+	hotWater := 45.5
+	first.poller.dhw = &vaillantDhwSnapshot{CurrentTempC: &hotWater}
+	first.poller.publishDHW(semanticSnapshotSourceLive)
+	assertSaved("hot water publication")
+	if saved, _ := store.Load(); saved.DHW == nil || saved.DHW.State.CurrentTempC == nil || *saved.DHW.State.CurrentTempC != hotWater {
+		t.Fatalf("saved hot water = %#v; want %v", saved.DHW, hotWater)
+	}
+	if status := first.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC == nil {
+		t.Fatal("saving changed the live view")
+	}
+
+	// A replacement start on the same store, with nothing read yet, has no flow and keeps the rest.
+	second := NewAcquisition(Config{SemanticCachePath: path}, Substrate{})
+	if status := second.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC != nil ||
+		status.State.ReturnTemperatureC == nil || *status.State.ReturnTemperatureC != returnTemp {
+		t.Fatalf("replacement view = %#v; want return temperature without flow", status)
+	}
+	if second.poller.boiler != nil && second.poller.boiler.FlowTemperatureC != nil {
+		t.Fatal("replacement poller was hydrated with the owned flow")
+	}
+	// A fresh eligible publication of the replacement carries the new value again.
+	fresh := 51.0
+	next := publicationOwner(second.poller)
+	next.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &fresh, ReturnTemperatureC: &returnTemp}, semanticSnapshotSourceLive, live)
+	if status := second.RetainedView().BoilerStatus(); status == nil || status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != fresh {
+		t.Fatalf("fresh view = %#v; want %v", status, fresh)
+	}
+}
+
+func TestAcquisitionCacheKeepsTheFlowWithoutAnAdmissionLifetime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "semantic.json")
+	acquired := NewAcquisition(Config{SemanticCachePath: path}, Substrate{})
+	flow := 54.5
+	owner := publicationOwner(acquired.poller)
+	owner.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &flow}, semanticSnapshotSourceLive, nil)
+	owner.persistCache(nil)
+	saved, ok := output.NewSemanticCacheStore(path, t.Logf).Load()
+	if !ok || saved.Boiler == nil || saved.Boiler.State.FlowTemperatureC == nil || *saved.Boiler.State.FlowTemperatureC != flow {
+		t.Fatalf("saved boiler = %#v; want the untied flow kept", saved.Boiler)
+	}
+}

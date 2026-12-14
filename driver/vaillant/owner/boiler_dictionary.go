@@ -264,17 +264,16 @@ func reapplyStoredBoilerCatalogue(p *vaillantSemanticPoller) {
 }
 
 func overlayBoilerCatalogue(p *vaillantSemanticPoller, selectors []output.BoilerSelectorEvidence, operations []output.RawOperation) {
-	owner := publicationOwner(p)
-	if owner == nil || owner.state == nil {
+	if p == nil {
 		return
 	}
-	status := owner.state.BoilerStatus()
-	if status == nil {
+	holder, ok := p.publication.(retainedStateHolder)
+	if !ok {
 		return
 	}
-	status.SetSelectors(selectors)
-	status.SetOperations(operations)
-	owner.state.SetBoilerStatus(status)
+	if state := holder.retainedState(); state != nil {
+		state.overlayBoilerCatalogue(selectors, operations)
+	}
 }
 
 func admitOpenSelector(p *vaillantSemanticPoller, ctx context.Context) (output.RawOperation, bool) {

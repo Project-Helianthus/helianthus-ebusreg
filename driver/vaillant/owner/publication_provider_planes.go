@@ -203,11 +203,9 @@ func (provider *retainedSemanticState) boilerForInventoryLocked() *output.Boiler
 	if !provider.boilerPublished || provider.boiler == nil {
 		return nil
 	}
-	boiler := *provider.boiler
-	boiler.State = cloneBoilerState(boiler.State)
-	boiler.Config = cloneBoilerConfig(boiler.Config)
-	boiler.Diagnostics = cloneBoilerDiagnostics(boiler.Diagnostics)
-	return &boiler
+	boiler := provider.boilerLocked()
+	provider.maskEndedBoilerFlowLocked(&boiler.State)
+	return boiler
 }
 
 func semanticMaterializedLeafPaths(root string, value any) ([]string, error) {

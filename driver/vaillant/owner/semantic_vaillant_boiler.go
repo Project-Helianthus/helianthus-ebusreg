@@ -137,9 +137,7 @@ func (p *vaillantSemanticPoller) refreshBoilerStatusTier(ctx context.Context, ti
 	boilerAddress := p.boilerAddress
 	p.mu.Unlock()
 	if controller == 0 && boilerAddress == 0 {
-		if p.mergePublishedBoilerFlow() {
-			p.publishBoilerStatus(semanticSnapshotSourceLive)
-		}
+		p.publishBoilerStatusOnFlowChange(semanticSnapshotSourceLive)
 		return
 	}
 
@@ -163,9 +161,7 @@ func (p *vaillantSemanticPoller) refreshBoilerStatusTier(ctx context.Context, ti
 			p.boiler = mergeBoilerSnapshotNonDestructive(p.boiler, snapshot)
 			p.mu.Unlock()
 		}
-		if p.mergePublishedBoilerFlow() {
-			p.publishBoilerStatus(semanticSnapshotSourceLive)
-		}
+		p.publishBoilerStatusOnFlowChange(semanticSnapshotSourceLive)
 		return
 	}
 

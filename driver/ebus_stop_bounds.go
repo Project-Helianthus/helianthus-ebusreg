@@ -22,7 +22,13 @@ type instanceRun struct {
 	joined     chan struct{}
 	report     semdriver.CloseReport
 	cleanupErr error
-	rolloutBus *protocol.Bus
+	// withdrawPending is the rejected withdrawal of the owned boiler flow fact at stop. The fact is
+	// still in the hub, so the start's Withdraw retries it and the key is not reusable before that.
+	withdrawPending error
+	// flowSettled is set once the hub accepted the withdrawal of the fact of this start, after which a
+	// rejection the stop saw earlier is stale and is not recorded.
+	flowSettled bool
+	rolloutBus  *protocol.Bus
 }
 
 func (i *instance) startGeneration(ctx context.Context, session semdriver.Session) error {
@@ -64,7 +70,7 @@ func (i *instance) startGeneration(ctx context.Context, session semdriver.Sessio
 func (run *instanceRun) canReplace() (bool, error) {
 	select {
 	case <-run.joined:
-		return true, run.cleanupErr
+		return true, errors.Join(run.cleanupErr, run.withdrawPending)
 	case <-run.stopping:
 		return false, nil
 	default:
@@ -143,7 +149,17 @@ func (run *instanceRun) stop(i *instance) {
 	<-drained
 	<-closed
 	run.cleanupErr = errors.Join(drainErr, closeErr)
+	pending := i.stopWithdrawPending
+	if pending != nil {
+		run.cleanupErr = errors.Join(i.stopRestErr, closeErr)
+	}
+	if i.ownedFlow.beforeStopRecord != nil {
+		i.ownedFlow.beforeStopRecord()
+	}
 	i.factory.mu.Lock()
+	if pending != nil && !run.flowSettled {
+		run.withdrawPending = pending
+	}
 	i.retireRolloutLocked(run)
 	close(run.joined)
 	i.factory.mu.Unlock()
@@ -193,7 +209,12 @@ func (i *instance) drainOwnedWork() error {
 	i.mu.Unlock()
 
 	acquired.History().ResetForRestart()
+	// Fence cleanups queued before the stop settle first, and an admission that overlapped the stop
+	// finishes before the stop's own withdrawal ends the admission. Neither wait holds a lock.
+	i.fenceCleanups.wait()
+	i.admitMu.Lock()
 	withdrawErr := acquired.WithdrawAdmission()
+	i.admitMu.Unlock()
 	passiveErr := passive.close(acquired)
 	if i.closeLentPassive != nil {
 		passiveErr = errors.Join(passiveErr, i.closeLentPassive())
@@ -209,7 +230,34 @@ func (i *instance) drainOwnedWork() error {
 		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	acquired.WaitPolling()
+	if i.ownedFlow.afterStopWithdraw != nil {
+		i.ownedFlow.afterStopWithdraw()
+	}
+	// One read of the slot decides both the re-ask and the retry: a second read could see a fence cleanup
+	// that retired the binding in between and report a transient rejection as the final one.
+	bound := i.ownedFlow.bound()
+	if i.ownedFlow.afterStopBound != nil {
+		i.ownedFlow.afterStopBound()
+	}
+	if withdrawErr != nil && !substrate.Lent && !bound {
+		// Only an owning instance has a slot that a fence cleanup can settle; a lent instance keeps its
+		// single withdrawal attempt and its error. An overlapping fence cleanup withdrew the fact through
+		// the hub and retired the binding after this withdrawal failed: the rejection was transient and
+		// nothing is left to retry. Asking the owner again reports the fact's real state, which is nil
+		// once it is gone.
+		withdrawErr = acquired.WithdrawBoilerThermal()
+	}
+	retry := withdrawErr != nil && bound
+	if !retry {
+		i.ownedFlow.retire()
+	}
 	acquired.ReleaseStoppedAdmission()
 	acquired.ReleaseCatalogueState()
-	return errors.Join(withdrawErr, passiveErr, closeObservability(substrate))
+	restErr := errors.Join(passiveErr, closeObservability(substrate))
+	if retry {
+		// The hub rejected the withdrawal: the fact is still published, so the callbacks stay live for
+		// the start's Withdraw to retry. Nothing else of the binding survives the stop.
+		i.stopWithdrawPending, i.stopRestErr = withdrawErr, restErr
+	}
+	return errors.Join(withdrawErr, restErr)
 }

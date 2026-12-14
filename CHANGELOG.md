@@ -2,6 +2,77 @@
 
 ## Unreleased
 
+- Let a host bind boiler flow publication to an owning eBUS instance after
+  the driver admitted its native source. `Factory.OwnedBoilerFlow(key)` returns,
+  for one running start, `Bind` and `Withdraw` functions that take only
+  standard-library and SemReg values. After Start returned and the host decided
+  the instance runs, the host binds its publication hub callbacks and authority
+  for the addresses the driver reported (admitted-source notifier or the active
+  admission transition); the observed source and companion are checked against
+  the admission and never select it. The binding follows that admission alone: it
+  cannot be installed while the active probe is pending, after it failed, after a
+  withdrawal, a newer admission, a fence or Stop, and it never rebinds, resumes
+  or readmits a source, selects again, polls again or sends anything. Without a
+  qualification the unqualified fact stays suppressed. A replacing bind or
+  withdrawal withdraws the earlier fact; the replaced callbacks, and those of a
+  stopped or replaced start, are never called again and a transaction they began
+  cannot commit. Until the host binds, the instance reads and publishes as it
+  does without a hub. A new admission starts unbound and the instance again reads
+  and publishes as it does without a hub, so the host binds again after each
+  active admission. A replacing bind whose withdrawal the hub rejects leaves the
+  earlier binding and its projection as they were. A Stop whose withdrawal the hub
+  rejects keeps the callbacks; the start's Withdraw retries it, and the key can
+  be constructed again once the hub accepted it; when a Bind that overlapped the
+  Stop removed the fact itself, the Stop's rejection is stale and the key is
+  constructible without a Withdraw. When the same addresses are admitted again the
+  host binds again through the same start's functions with the handle its hub
+  still honours; no new handle is needed, nothing of the earlier admission is
+  republished, and a handle the hub revoked never publishes. The declare function
+  the host passes to Bind must make the fence callback it receives the hub's
+  current one on every successful declaration, not only the first: a callback
+  belongs to one binding and reaches nothing of a later one, so a hub that keeps
+  the first callback never delivers a fence to a replacement or restart of the
+  same key (host integration is tracked in helianthus-gateway#1888). Declare
+  registers or refreshes the current fence callback only: calling it inline from
+  declare, or waiting for it while servicing the publication that registered it,
+  would reenter the instance, so a host delivers fences as separate control
+  operations after that publication returned. The instance still processes every
+  current fence and rejects a publication on revoked authority, including when
+  the host already knows the fence; independent concurrent control delivery stays
+  allowed. A suspension
+  that lands before Bind installs refuses the bind and leaves no publisher and the
+  retained flow value untouched; one that lands after is a later suspension. A
+  fence of the owner suspends the admission immediately and locally and never
+  waits for the host: the withdrawal of the published fact is a hub call that
+  completes afterwards on one tracked cleanup worker of the instance, for the
+  exact admission the fence ended, coalesced for repeated fences; Stop waits for
+  it within its existing timeout, and a stalled hub delays that withdrawal alone.
+  A host admission or withdrawal no longer holds the instance lock while it
+  calls the hub. The fence captures and cancels its admission in one step after
+  the transport fence, so an admission bound meanwhile is the one that ends and
+  cannot be marked active afterwards; a fresh reading waiting in the host's
+  Begin or Apply when the fence lands is aborted and commits nothing, a Commit
+  already entered stays known for the cleanup, whether its error arrives while
+  the admission is live or after it ended, so Stop confirms only once the fact is
+  gone, and no ended Celsius value is presented: the retained boiler status and
+  the inventory stop presenting the flow value in the instant the fence cancels
+  its admission, before the cleanup runs, while the stored value, the removal
+  notification and the other boiler fields are unchanged. Stop ends the start's
+  publisher the moment it begins, even while a concurrent admission still holds
+  the drain back: a reading waiting in the host's Begin or Apply then commits
+  nothing and no Celsius value is presented, and a Stop that times out leaves no
+  publication to commit later. A status stored after its flow's admission ended
+  reaches the host sink, the notification stream, the retained read and the
+  inventory without that flow and with every other field, and the removal that
+  the cleanup delivers later is unchanged. The boiler catalogue overlay merges
+  only its selectors and operations into the status stored at that moment, so it
+  can neither put back a flow that ended or was removed nor take the lifetime
+  staged for the next store. An admission that a fence canceled before the
+  admission call could mark it active is refused for a lent instance as well. The
+  lent entry point, its guard and a lent admission with a rejected withdrawal
+  are unchanged.
+  Closes #755.
+
 - Let hosts register a narrow startup selection observer for an eBUS instance
   key before Start. It reports each actual passive warmup once before the
   selector runs, and once per startup selection its provenance (automatic

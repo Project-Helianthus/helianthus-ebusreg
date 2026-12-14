@@ -199,17 +199,19 @@ func SeedDhwFreshness(snapshot *vaillantDhwSnapshot, source semanticSnapshotSour
 
 // mergePublishedBoilerFlow copies a qualified thermal scalar into the native
 // field and clears its cached mark. A withheld scalar leaves the native value
-// and its age. System flow does not seed this field.
-func (p *vaillantSemanticPoller) mergePublishedBoilerFlow() bool {
+// and its age. System flow does not seed this field. It reports whether the native field changed and,
+// for a merged scalar, the end predicate of the admission lifetime of exactly that value, so the caller
+// carries the value and its lifetime together. The caller holds the boiler publication lock.
+func (p *vaillantSemanticPoller) mergePublishedBoilerFlow() (changed bool, ended func() bool) {
 	p.mu.Lock()
 	publisher, target := p.boilerThermal, p.boilerAddress
 	p.mu.Unlock()
 	var flow *float64
 	if publisher != nil {
-		flow = publisher.scalar(target)
+		flow, ended = publisher.scalar(target)
 	}
 	if flow == nil {
-		return false
+		return false, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -217,14 +219,14 @@ func (p *vaillantSemanticPoller) mergePublishedBoilerFlow() bool {
 	if p.boiler != nil {
 		previous = p.boiler.FlowTemperatureC
 	}
-	changed := !floatPtrEquals(previous, flow) || p.boilerFlowCached
+	changed = !floatPtrEquals(previous, flow) || p.boilerFlowCached
 	if p.boiler == nil {
 		p.boiler = &vaillantBoilerSnapshot{}
 	}
 	p.boiler.FlowTemperatureC = flow
 	p.boilerFlowCached = false
 	p.boilerFlowObservedAt = p.now()
-	return changed
+	return changed, ended
 }
 
 // VaillantCacheHydration is the native value that a loaded semantic cache

@@ -124,10 +124,18 @@ func (i *instance) startAdmissionFollowUp(decision StartupSourceSelection, barri
 	}()
 }
 
+// resolveStartupAdmission completes the pending startup admission once its active probe finished. It
+// runs under the admission serialization of Factory.Admit and Factory.Withdraw (admitMu before mu), and
+// reads the pending state again once serialized: an explicit admission that completed first left the
+// state active, and a probe that arrives late then touches neither the generation that admission bound
+// nor its notification. Both locks are released before any failure report or hook runs; the fence does
+// not take admitMu.
 func (i *instance) resolveStartupAdmission(decision StartupSourceSelection, passed bool) {
+	i.admitMu.Lock()
 	i.mu.Lock()
 	if i.cancel == nil || i.admissionState != "pending" {
 		i.mu.Unlock()
+		i.admitMu.Unlock()
 		return
 	}
 	hooks := i.sourceHooks
@@ -135,13 +143,18 @@ func (i *instance) resolveStartupAdmission(decision StartupSourceSelection, pass
 		i.acquired.Admit(decision.Source, decision.Companion)
 		transition := i.retainAdmissionTransition(i.acquired, "active", decision, "active_probe_passed")
 		i.mu.Unlock()
+		i.admitMu.Unlock()
 		hooks.reportAdmission(transition, decision.Method)
 		return
 	}
-	err := i.acquired.WithdrawAdmission()
-	transition := i.retainAdmissionTransition(i.acquired, "degraded", decision, "active_probe_failed")
+	// The state leaves pending under the instance lock; the withdrawal, which calls the host's hub, runs
+	// outside it and under the admission lock alone, as Factory.Withdraw does, so a fence never waits for it.
+	acquired := i.acquired
+	transition := i.retainAdmissionTransition(acquired, "degraded", decision, "active_probe_failed")
 	reportFailure := i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source admission active probe failed"))
 	i.mu.Unlock()
+	err := acquired.WithdrawAdmission()
+	i.admitMu.Unlock()
 	if reportFailure != nil {
 		reportFailure()
 	}

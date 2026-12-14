@@ -59,11 +59,27 @@ type instance struct {
 	scanDelayed      sync.WaitGroup
 }
 
+// markStarting refuses a startup selection observer for the key until the returned release runs,
+// wherever Start pauses (session lookup, transport open, the failed-attempt report) and until it returns.
+func (f *Factory) markStarting(key semdriver.InstanceKey) func() {
+	f.mu.Lock()
+	f.startingKeys[key]++
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		if f.startingKeys[key]--; f.startingKeys[key] <= 0 {
+			delete(f.startingKeys, key)
+		}
+		f.mu.Unlock()
+	}
+}
+
 // Start opens the instance transport, prepares its passive lane and starts its owner.
 func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i == nil {
 		return errors.New("nil instance")
 	}
+	defer i.factory.markStarting(i.key)()
 	i.startupUnits.begin()
 	i.attempts.begin()
 	err := i.startGeneration(ctx, session)
@@ -159,7 +175,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	}
 	var decision StartupSourceSelection
 	if err == nil && !manualAdmission {
-		decision, reportUnitFailure, err = i.selectInstanceStartupSource(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
+		decision, reportUnitFailure, err = i.selectStartupSourceForHandoff(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)

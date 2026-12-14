@@ -34,17 +34,40 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	if i.stepped.enabled && !scan.explicit && !options.auto && options.override == nil && cfg.ScanSource != 0 {
 		options.override = &cfg.ScanSource
 	}
-	decision, err := selectStartupSource(ctx, cfg, options, passive, lane, hooks.hint)
+	rec := hooks.selection.begin(i.factory.startupClock)
+	defer rec.close()
+	decision, err := selectStartupSource(ctx, cfg, options, passive, lane, hooks.hint, rec)
 	if err != nil {
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, err), err
 	}
-	if err := ctx.Err(); err != nil {
-		return decision, nil, err
-	}
-	if !admissionReleasesBarrier(passive, decision) {
-		return decision, i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate")), nil
+	// The context is read before the observer runs, so a callback cannot change the completed selection
+	// result. Start checks its own context again at the handoff to startup, after the observer returned.
+	ctxErr := ctx.Err()
+	finishStartupSelection(rec, decision)
+	if ctxErr != nil {
+		return decision, nil, ctxErr
 	}
 	return decision, nil, nil
+}
+
+// selectStartupSourceForHandoff runs the startup selection and then checks the caller's start context
+// once more, after the observer was delivered and before startup registers or admits anything. A
+// caller that stopped, by cancellation or by deadline, gets its context error; the delivered selection
+// result is not revised and a later cancellation does not affect a start that returned.
+func (i *instance) selectStartupSourceForHandoff(ctx context.Context, cfg owner.Config, passive engine.Config, lane *passiveLane, hooks startupSourceHooks, scan discoveryScanOptions) (StartupSourceSelection, func(), error) {
+	decision, report, err := i.selectInstanceStartupSource(ctx, cfg, passive, lane, hooks, scan)
+	if err != nil {
+		return decision, report, err
+	}
+	if err = ctx.Err(); err != nil {
+		return decision, nil, err
+	}
+	// The no-candidate failure is booked only here, once the handoff is final, so a cancelled
+	// handoff neither reports nor stores a failure that Start would discard.
+	if !admissionReleasesBarrier(passive, decision) {
+		report = i.startupUnits.fail(sourceAdmissionUnit, errors.New("startup source selection produced no candidate"))
+	}
+	return decision, report, nil
 }
 
 func (i *instance) prepareStartupAdmission(acquired *owner.Acquisition, hooks startupSourceHooks, decision StartupSourceSelection) (<-chan struct{}, func()) {

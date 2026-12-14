@@ -32,11 +32,13 @@ type Factory struct {
 	attemptObservers map[semdriver.InstanceKey]*attemptObserverRegistration
 	lentObservations map[semdriver.InstanceKey]lentObservation
 	sourceHooks      map[semdriver.InstanceKey]startupSourceHooks
+	startingKeys     map[semdriver.InstanceKey]int
 	startOptions     map[semdriver.InstanceKey]instanceStartOptions
 	adapterCarries   map[semdriver.InstanceKey]*adaptermux.Carry
 	retiredRollout   map[semdriver.InstanceKey]BusRolloutCounters
 	ownedTransport   bool
 	lentBusViews     map[semdriver.InstanceKey]lentBusViewRegistration
+	startupClock     func() time.Time
 }
 
 type openFunc func(context.Context, owner.Config) (owner.Substrate, error)
@@ -59,6 +61,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		attemptObservers: make(map[semdriver.InstanceKey]*attemptObserverRegistration),
 		lentObservations: make(map[semdriver.InstanceKey]lentObservation),
 		sourceHooks:      make(map[semdriver.InstanceKey]startupSourceHooks),
+		startingKeys:     make(map[semdriver.InstanceKey]int),
 		startOptions:     make(map[semdriver.InstanceKey]instanceStartOptions),
 		adapterCarries:   make(map[semdriver.InstanceKey]*adaptermux.Carry),
 		retiredRollout:   make(map[semdriver.InstanceKey]BusRolloutCounters),

@@ -46,6 +46,7 @@ type startupSourceHooks struct {
 	hint       func() (byte, bool)
 	admitted   func(byte, byte, string)
 	transition func(string, byte, byte, string)
+	selection  *startupSelectionRegistration
 }
 
 // AttachStartupSourceHint registers the instance's historical hint supplier before Start.
@@ -70,6 +71,9 @@ func (f *Factory) attachStartupSourceHooks(key semdriver.InstanceKey, hooks star
 	if f.hostSinks[key].started {
 		return fmt.Errorf("instance %q already started", key)
 	}
+	if hooks.selection != nil && f.startingKeys[key] > 0 {
+		return fmt.Errorf("instance %q is starting", key)
+	}
 	current := f.sourceHooks[key]
 	if hooks.hint != nil {
 		if current.hint != nil {
@@ -88,6 +92,12 @@ func (f *Factory) attachStartupSourceHooks(key semdriver.InstanceKey, hooks star
 			return fmt.Errorf("instance %q already has an admission transition hook", key)
 		}
 		current.transition = hooks.transition
+	}
+	if hooks.selection != nil {
+		if current.selection != nil {
+			return fmt.Errorf("instance %q already has a startup selection observer", key)
+		}
+		current.selection = hooks.selection
 	}
 	f.sourceHooks[key] = current
 	return nil
@@ -119,7 +129,7 @@ func (f *Factory) SelectStartupSource(ctx context.Context, key semdriver.Instanc
 	defer cancel()
 	stop := context.AfterFunc(runCtx, cancel)
 	defer stop()
-	decision, err := selectStartupSource(ctx, cfg, opts, built.sourceSelectionEngineConfig(cfg, substrate), lane, hint)
+	decision, err := selectStartupSource(ctx, cfg, opts, built.sourceSelectionEngineConfig(cfg, substrate), lane, hint, nil)
 	if runCtx.Err() != nil {
 		return StartupSourceSelection{}, runCtx.Err()
 	}
@@ -156,7 +166,19 @@ func startStartupSourceLane(ctx context.Context, cfg owner.Config, substrate own
 	return &passiveLane{cancel: cancel, reconstructor: reconstructor}, nil
 }
 
-func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool)) (StartupSourceSelection, error) {
+// selectStartupSource decides the startup addresses. A non-nil recorder observes the selector run;
+// the caller reports the finished decision with finishStartupSelection.
+func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
+	return chooseStartupSource(ctx, cfg, opts, passive, lane, hint, rec)
+}
+
+// finishStartupSelection reports the decision to the recorder. The startup scan sanitizes and
+// deduplicates the decision's targets, so that count is reported.
+func finishStartupSelection(rec *startupSelectionRecorder, decision StartupSourceSelection) {
+	rec.finish(len(sanitizeStartupProbeTargets(decision.ProbeTargets, decision.ScanSource, decision.Companion)))
+}
+
+func chooseStartupSource(ctx context.Context, cfg owner.Config, opts startupSourceOptions, passive engine.Config, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (StartupSourceSelection, error) {
 	kind := passive.TransportConfig.Protocol
 	path, adapterDirect := engine.ResolveSourceSelectionPath(kind)
 	if adapterDirect {
@@ -171,6 +193,7 @@ func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 		if kind != engine.TransportEbusdTCP {
 			log.Printf("startup source selection: classifier produced static-fallback for transport protocol=%q (unknown/empty)", kind)
 		}
+		rec.classify(StartupSelectionStaticFallback)
 		return staticStartupSource(kind, source, companion, opts, passiveSupported), nil
 	}
 
@@ -178,13 +201,21 @@ func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 	if opts.override != nil {
 		source = *opts.override
 		log.Printf("startup source selection explicit_validate_only source=0x%02X confidence=low", source)
+		rec.classify(StartupSelectionExplicitSource)
+		if opts.validateOverride {
+			rec.classify(StartupSelectionExplicitValidation)
+			rec.setConflict(StartupConflictUnavailable)
+		}
 		if observeFirst && opts.validateOverride {
-			preferred, ok, err := warmupStartupSource(ctx, lane, hint)
+			preferred, ok, err := warmupStartupSource(ctx, lane, hint, rec)
 			if err != nil {
 				return StartupSourceSelection{}, err
 			}
 			if ok && preferred.Source != source {
+				rec.setConflict(StartupConflictDiffers)
 				log.Printf("WARN: startup source selection explicit_source_conflict_detected=1 explicit_source=0x%02X selector_preferred=0x%02X", source, preferred.Source)
+			} else if ok {
+				rec.setConflict(StartupConflictAgreement)
 			}
 		}
 		return StartupSourceSelection{Source: source, ScanSource: source, Companion: companion,
@@ -192,22 +223,29 @@ func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 	}
 
 	if observeFirst {
-		result, ok, err := warmupStartupSource(ctx, lane, hint)
+		result, ok, err := warmupStartupSource(ctx, lane, hint, rec)
 		if err != nil {
 			return StartupSourceSelection{}, err
 		}
 		if ok {
+			rec.classify(StartupSelectionAutomaticWarmup)
 			log.Printf("startup source selection candidate source=0x%02X companion_target=0x%02X", result.Source, result.Companion)
 			return selectedStartupSource(result, opts.probeTargets), nil
 		}
+		rec.classify(StartupSelectionDegraded)
 	} else if opts.auto {
+		rec.defaultPolicyStarted()
 		result, err := engine.SelectDefaultStartupSourceAddress(ctx)
+		rec.selectorReturned(err, ctx.Err() != nil)
 		if err == nil {
+			rec.classify(StartupSelectionDefaultPolicy)
 			log.Printf("startup source selection candidate source=0x%02X companion_target=0x%02X provenance=source_selection_default_policy", result.Source, result.Companion)
 			return selectedStartupSource(result, opts.probeTargets), nil
 		}
+		rec.classify(StartupSelectionDegraded)
 		log.Printf("startup source selection degraded reason=source_selection_default_policy_failed err=%v", err)
 	} else if source != 0 {
+		rec.classify(StartupSelectionConfiguredSource)
 		if companion == 0 {
 			companion = protocol.CompanionAddressForSource(source)
 		}
@@ -216,6 +254,7 @@ func selectStartupSource(ctx context.Context, cfg owner.Config, opts startupSour
 			ProbeTargets: slices.Clone(opts.probeTargets), Method: StartupSourceWarmup}, nil
 	}
 
+	rec.classifyUnset(StartupSelectionNoCandidate)
 	source = resolveStartupScanSource(source, opts.auto, passiveSupported)
 	return StartupSourceSelection{ScanSource: source, Companion: companion,
 		ProbeTargets: sanitizeStartupProbeTargets(opts.probeTargets, source, companion)}, nil
@@ -243,7 +282,7 @@ func staticStartupSource(kind engine.TransportProtocol, source, companion byte, 
 	return decision
 }
 
-func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (byte, bool)) (protocol.SourceAddressSelection, bool, error) {
+func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (byte, bool), rec *startupSelectionRecorder) (protocol.SourceAddressSelection, bool, error) {
 	var reconstructor *engine.PassiveTransactionReconstructor
 	if lane != nil {
 		reconstructor = lane.reconstructor
@@ -262,9 +301,12 @@ func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (by
 	}
 	selector := protocol.NewSourceAddressSelector(bus, engine.StartupSourceSelectionConfigWithHint(candidate, available))
 	log.Printf("source address selection warmup begin")
+	// The observer runs before the selector budget and the selector clock start.
+	rec.warmupStarted()
 	warmupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	result, err := selector.Select(warmupCtx)
+	rec.selectorReturned(err, ctx.Err() != nil)
 	if err != nil {
 		log.Printf("startup source selection degraded reason=source_selection_failed err=%v", err)
 		return protocol.SourceAddressSelection{}, false, nil

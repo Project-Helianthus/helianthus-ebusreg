@@ -40,6 +40,14 @@ import (
 // of a Bind, a fence cleanup or an explicit Withdraw that overlapped the Stop and removed the fact
 // itself. A fence cleanup never reaches a binding installed after the fence.
 //
+// Fence and withdrawal. A fence of the owner suspends the admission immediately and locally: the
+// transport is fenced, the source is suspended and the admission ends before the fence returns, whatever
+// the host's hub does. The withdrawal of the published fact is a hub call and completes later, on one
+// tracked cleanup worker of the instance, for the exact admission the fence ended; repeated fences of one
+// admission make one withdrawal, and Stop waits for it within its own timeout. A stalled hub therefore
+// delays the withdrawal alone, never the fence or the supervisor that issued it, and a host admission or
+// withdrawal does not hold the instance lock while it calls the hub.
+//
 // Fence callback contract. The declare function passed to Bind receives the fence callback of the
 // current binding as its last argument, and the poller declares again before every publication. The host
 // must make that callback the one its hub delivers fences to on EVERY successful declaration, replacing
@@ -276,6 +284,69 @@ func (s *ownedBoilerFlowStart) withdrawAfterStop(notLive error) error {
 	s.settleWithdrawal()
 	return nil
 }
+
+// fenceCleanupQueue runs the hub-facing withdrawals that fences queued: at most one worker goroutine per
+// instance, started on demand and gone when the queue is empty. A target already queued or running is
+// not queued again, so repeated fences of one admission make one withdrawal. The worker takes no
+// instance or factory lock while it waits.
+type fenceCleanupQueue struct {
+	mu      sync.Mutex
+	pending []*fenceCleanupTarget
+	running *fenceCleanupTarget
+	done    chan struct{}
+}
+
+func (q *fenceCleanupQueue) submit(i *instance, target *fenceCleanupTarget) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running != nil && q.running.same(target) {
+		return
+	}
+	for _, queued := range q.pending {
+		if queued.same(target) {
+			return
+		}
+	}
+	q.pending = append(q.pending, target)
+	if q.done == nil {
+		q.done = make(chan struct{})
+		go q.work(i, q.done)
+	}
+}
+
+func (q *fenceCleanupQueue) work(i *instance, done chan struct{}) {
+	for {
+		q.mu.Lock()
+		if len(q.pending) == 0 {
+			q.running, q.done = nil, nil
+			close(done)
+			q.mu.Unlock()
+			return
+		}
+		target := q.pending[0]
+		q.pending = q.pending[1:]
+		q.running = target
+		q.mu.Unlock()
+		i.withdrawFenced(target.acquired, target.admission)
+	}
+}
+
+// wait returns once every queued withdrawal ran, whatever its outcome. No lock is held while it waits.
+func (q *fenceCleanupQueue) wait() {
+	q.mu.Lock()
+	done := q.done
+	q.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (t *fenceCleanupTarget) same(other *fenceCleanupTarget) bool {
+	return t.acquired == other.acquired && t.admission == other.admission
+}
+
+// waitFenceCleanups returns once the withdrawals queued by earlier fences completed.
+func (i *instance) waitFenceCleanups() { i.fenceCleanups.wait() }
 
 // withdrawFenced withdraws the published fact of an owned binding after the owner was fenced and
 // retires the callbacks once the hub accepted the withdrawal. A rejected withdrawal keeps them.

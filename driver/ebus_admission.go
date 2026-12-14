@@ -34,20 +34,32 @@ func (f *Factory) AwaitAdmission(key semdriver.InstanceKey) error {
 	return nil
 }
 
-// Admit binds the addresses and resumes polling on an instance awaiting admission.
+// Admit binds the addresses and resumes polling on an instance awaiting admission. The hub call that
+// withdraws the earlier fact runs outside the instance lock, so a fence never waits for it; admissions
+// and withdrawals are ordered by their own lock.
 func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error {
 	built, err := f.admissionInstance(key)
 	if err != nil {
 		return err
 	}
+	built.admitMu.Lock()
+	defer built.admitMu.Unlock()
 	built.mu.Lock()
-	defer built.mu.Unlock()
 	if err := built.checkAdmission(); err != nil {
+		built.mu.Unlock()
 		return err
 	}
+	acquired, unbound := built.acquired, !built.substrate.Lent
+	built.mu.Unlock()
 	// An owning instance's every admission begins without a boiler flow binding.
-	if err := built.acquired.AdmitChecked(source, companion, !built.substrate.Lent); err != nil {
+	if err := acquired.AdmitChecked(source, companion, unbound); err != nil {
 		return fmt.Errorf("instance %q admission: %w", built.key, err)
+	}
+	built.mu.Lock()
+	defer built.mu.Unlock()
+	if built.cancel == nil {
+		// A stop overlapped the admission; its own withdrawal ends the admission that was just bound.
+		return fmt.Errorf("instance %q is not running", built.key)
 	}
 	built.admissionState = "active"
 	built.startAddressTableLocked(source, companion)
@@ -63,13 +75,17 @@ func (f *Factory) Withdraw(key semdriver.InstanceKey) error {
 	if err != nil {
 		return err
 	}
+	built.admitMu.Lock()
+	defer built.admitMu.Unlock()
 	built.mu.Lock()
-	defer built.mu.Unlock()
 	if err := built.checkAdmission(); err != nil {
+		built.mu.Unlock()
 		return err
 	}
 	built.admissionState = ""
-	return built.acquired.WithdrawAdmission()
+	acquired := built.acquired
+	built.mu.Unlock()
+	return acquired.WithdrawAdmission()
 }
 
 func (f *Factory) admissionInstance(key semdriver.InstanceKey) (*instance, error) {

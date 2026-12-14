@@ -34,7 +34,14 @@
   the first callback never delivers a fence to a replacement or restart of the
   same key (host integration is tracked in helianthus-gateway#1888). A suspension
   that lands before Bind installs refuses the bind and leaves no publisher and the
-  retained flow value untouched; one that lands after is a later suspension. The lent entry point, its guard
+  retained flow value untouched; one that lands after is a later suspension. A
+  fence of the owner suspends the admission immediately and locally and never
+  waits for the host: the withdrawal of the published fact is a hub call that
+  completes afterwards on one tracked cleanup worker of the instance, for the
+  exact admission the fence ended, coalesced for repeated fences; Stop waits for
+  it within its existing timeout, and a stalled hub delays that withdrawal alone.
+  A host admission or withdrawal no longer holds the instance lock while it
+  calls the hub. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

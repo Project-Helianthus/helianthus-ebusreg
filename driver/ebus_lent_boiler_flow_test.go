@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 func TestLentBoilerFlowFollowsAdmission(t *testing.T) {
@@ -450,4 +452,174 @@ func TestLentStopKeepsItsSingleWithdrawalAttempt(t *testing.T) {
 	if len(hub.state.Facts) != 1 {
 		t.Fatalf("the refused withdrawal removed the fact: %+v", hub.state.Facts)
 	}
+}
+
+// ownedFlowGate holds the host's Begin: entered receives one value per call that reached it and release
+// lets all of them, current and later, continue.
+type ownedFlowGate struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *ownedFlowGate) open() { g.once.Do(func() { close(g.release) }) }
+
+func (h *ownedFlowHost) armBeginGate() *ownedFlowGate {
+	h.gate = &ownedFlowGate{entered: make(chan struct{}, 16), release: make(chan struct{})}
+	return h.gate
+}
+
+// within fails the test when f does not return: the public fence must not wait for the host.
+func within(t *testing.T, what string, f func()) {
+	t.Helper()
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		f()
+	}()
+	select {
+	case <-returned:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not return while the host's hub was blocked", what)
+	}
+}
+
+func receiveWithin[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not happen", what)
+		panic("unreachable")
+	}
+}
+
+// The public fence is immediate and local: it returns, with the admission already suspended, while the
+// host's Begin is still blocked. The withdrawal of the published fact is a hub call; it completes on the
+// cleanup worker once the hub is released, exactly once for repeated fences, and a Stop that overlaps it
+// waits for it.
+func TestOwnedBoilerFlowFenceReturnsWhileTheHubIsBlocked(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "fence-blocked")
+	built, host := x.run.built, x.host
+	batches := len(host.hub.batches)
+	gate := host.armBeginGate()
+	t.Cleanup(gate.open)
+
+	within(t, "FenceWithdrawal", built.FenceWithdrawal)
+	receiveWithin(t, gate.entered, "the cleanup worker reaching the hub")
+	// The hub is blocked inside Begin now; the local fence is already complete.
+	built.mu.Lock()
+	state := built.admissionState
+	built.mu.Unlock()
+	if state != "" {
+		t.Fatalf("admission state %q after the fence returned", state)
+	}
+	assertAdmissionBlocksDiscovery(t, built, nil)
+	if len(host.hub.state.Facts) != 1 || len(host.hub.batches) != batches {
+		t.Fatalf("the withdrawal completed while the hub was blocked: %+v", host.hub.batches[batches:])
+	}
+	// Repeated fences of the same admission neither wait for the hub nor queue another withdrawal.
+	within(t, "repeated FenceWithdrawal", built.FenceWithdrawal)
+	within(t, "repeated FenceWithdrawal", built.FenceWithdrawal)
+
+	stopped := make(chan semdriver.CloseReport, 1)
+	go func() { stopped <- built.Stop(context.Background()) }()
+	receiveWithin(t, built.run.stopping, "Stop beginning")
+	select {
+	case report := <-stopped:
+		t.Fatalf("Stop finished while the withdrawal was blocked in the hub: %+v", report)
+	default:
+	}
+
+	gate.open()
+	if report := receiveWithin(t, stopped, "Stop finishing"); !report.Confirmed || report.Err != nil {
+		t.Fatalf("Stop = %+v", report)
+	}
+	if len(gate.entered) != 0 {
+		t.Fatalf("repeated fences made %d more hub calls", len(gate.entered))
+	}
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("the released cleanup did not withdraw the fact exactly once: %+v", host.hub.batches[batches:])
+	}
+	x.assertSettled(t)
+}
+
+// An admission that is itself blocked in the hub, withdrawing the earlier fact, does not hold the
+// instance lock: the fence returns and suspends. The fence's queued cleanup belongs to the admission it
+// ended and never reaches the one the blocked admission binds afterwards.
+func TestOwnedBoilerFlowFenceDoesNotWaitBehindAnAdmissionInTheHub(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "fence-behind-admit")
+	built, host, wire, clock := x.run.built, x.host, x.factory.wire(0), x.factory.clock
+	batches := len(host.hub.batches)
+	gate := host.armBeginGate()
+	t.Cleanup(gate.open)
+
+	admitted := make(chan error, 1)
+	go func() { admitted <- built.factory.Admit(built.key, 0x33, 0x36) }()
+	receiveWithin(t, gate.entered, "the admission reaching the hub")
+	within(t, "FenceWithdrawal", built.FenceWithdrawal)
+	built.mu.Lock()
+	state := built.admissionState
+	built.mu.Unlock()
+	if state != "" {
+		t.Fatalf("admission state %q after the fence returned", state)
+	}
+	assertAdmissionBlocksDiscovery(t, built, nil)
+
+	gate.open()
+	if err := receiveWithin(t, admitted, "the admission finishing"); err != nil {
+		t.Fatalf("Admit = %v", err)
+	}
+	built.waitFenceCleanups()
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("the earlier fact was not withdrawn exactly once: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowAbsent(t, built, host.hub)
+
+	second := ownedFlowHandle("epoch:second", "2")
+	host.hub.current = second
+	if err := host.bind(x.flow, 0x33, 0x36, second, lentFlowQualification(second, "binding:second", 0x33)); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+	live := built.ownedFlow.hub.Load()
+	batches = len(host.hub.batches)
+	// The predecessor admission's cleanup, run late, reaches nothing of the successor.
+	built.withdrawFenced(built.acquired, x.admission)
+	if len(host.hub.batches) != batches || built.ownedFlow.hub.Load() != live || live.retired.Load() {
+		t.Fatalf("the predecessor's cleanup reached the successor: %+v", host.hub.batches[batches:])
+	}
+	assertLentFlowFact(t, built, host.hub, second, "binding:second", 50, "32315")
+}
+
+// A withdrawal the hub rejects at a fence keeps the fact and the callbacks, a repeated fence is no
+// retry timer of its own, and the start's Withdraw, after the hub recovered, removes the fact.
+func TestOwnedBoilerFlowFenceRejectionStaysRetryable(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "fence-rejected")
+	built, host := x.run.built, x.host
+	hubDown := errors.New("hub rejected the withdrawal")
+	host.hub.beginErr = hubDown
+	batches := len(host.hub.batches)
+
+	built.FenceWithdrawal()
+	built.waitFenceCleanups()
+	if x.live.retired.Load() || built.ownedFlow.hub.Load() != x.live || len(host.hub.state.Facts) != 1 || len(host.hub.batches) != batches {
+		t.Fatal("a rejected fence withdrawal lost the fact or its callbacks")
+	}
+	if report := built.Stop(context.Background()); report.Confirmed || !errors.Is(report.Err, hubDown) {
+		t.Fatalf("Stop = %+v, want the rejected withdrawal reported", report)
+	}
+	host.hub.beginErr = nil
+	if err := x.flow.Withdraw(); err != nil {
+		t.Fatalf("retry after the hub recovered = %v", err)
+	}
+	if len(host.hub.batches) != batches+1 || !equalCandidates(host.hub.batches[batches].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+		t.Fatalf("the retry did not withdraw the fact: %+v", host.hub.batches[batches:])
+	}
+	x.assertSettled(t)
 }

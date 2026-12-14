@@ -1028,6 +1028,7 @@ func TestOwnedBoilerFlowLateFenceWithoutAdmissionNeverReachesAFutureGeneration(t
 	assertLentFlowAbsent(t, built, host.hub)
 	// The first fence ends the admission with nothing bound; the second one finds no admission at all.
 	built.FenceWithdrawal()
+	built.waitFenceCleanups()
 	cleanup := built.fenceWithdrawal()
 	if cleanup == nil {
 		t.Fatal("fence of an owning instance returned no cleanup")
@@ -1084,6 +1085,7 @@ func TestOwnedBoilerFlowLateFenceCleansAnAlreadyEndedBinding(t *testing.T) {
 	host.hub.beginErr = hubDown
 	batches := len(host.hub.batches)
 	built.FenceWithdrawal()
+	built.waitFenceCleanups()
 	if x.live.retired.Load() || len(host.hub.state.Facts) != 1 || len(host.hub.batches) != batches {
 		t.Fatal("a rejected fence withdrawal lost the fact or its callbacks")
 	}

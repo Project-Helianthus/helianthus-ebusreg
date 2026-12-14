@@ -209,7 +209,12 @@ func (i *instance) drainOwnedWork() error {
 	i.mu.Unlock()
 
 	acquired.History().ResetForRestart()
+	// Fence cleanups queued before the stop settle first, and an admission that overlapped the stop
+	// finishes before the stop's own withdrawal ends the admission. Neither wait holds a lock.
+	i.fenceCleanups.wait()
+	i.admitMu.Lock()
 	withdrawErr := acquired.WithdrawAdmission()
+	i.admitMu.Unlock()
 	passiveErr := passive.close(acquired)
 	if i.closeLentPassive != nil {
 		passiveErr = errors.Join(passiveErr, i.closeLentPassive())

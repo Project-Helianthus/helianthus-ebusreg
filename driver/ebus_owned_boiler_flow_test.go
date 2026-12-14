@@ -23,6 +23,9 @@ import (
 type ownedFlowHost struct {
 	hub   *lentFlowHub
 	calls atomic.Int32
+	// gate blocks every Begin the host receives until its release is closed; set before the work that
+	// calls Begin starts.
+	gate *ownedFlowGate
 }
 
 func newOwnedFlowHost(handle *lentFlowHandle) *ownedFlowHost {
@@ -43,6 +46,10 @@ func (h *ownedFlowHost) declare(asset semreg.AssetID, source semreg.SourceID, va
 
 func (h *ownedFlowHost) begin(handle any, asset semreg.AssetID) (any, error) {
 	h.calls.Add(1)
+	if gate := h.gate; gate != nil {
+		gate.entered <- struct{}{}
+		<-gate.release
+	}
 	return h.hub.begin(handle, asset)
 }
 
@@ -573,6 +580,8 @@ func TestOwnedBoilerFlowFenceWithdrawsThePublishedFact(t *testing.T) {
 				host.hub.beginErr = errors.New("hub unavailable")
 			}
 			built.FenceWithdrawal()
+			// The fence returned after its local part; the hub is read once the withdrawal ran.
+			built.waitFenceCleanups()
 			if hubDown {
 				if built.ownedFlow.hub.Load() != live || live.retired.Load() {
 					t.Fatal("a rejected fence withdrawal retired the callbacks needed to retry")
@@ -827,6 +836,7 @@ func TestOwnedBoilerFlowNeverReadmitsAWithdrawnOrSupersededSource(t *testing.T) 
 
 	// Fencing the owner without a supervisor callback leaves nothing to bind to.
 	built.FenceWithdrawal()
+	built.waitFenceCleanups()
 	if err := host.bind(flow, 0x33, 0x36, second, lentFlowQualification(second, "binding:second", 0x33)); err == nil {
 		t.Fatal("bound a fenced admission")
 	}

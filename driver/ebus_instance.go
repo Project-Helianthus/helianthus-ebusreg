@@ -58,6 +58,10 @@ type instance struct {
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
 	ownedFlow        ownedBoilerFlowSlot
+	fenceCleanups    fenceCleanupQueue
+	// admitMu orders host admissions and withdrawals, which call the hub, without holding mu across
+	// that call, so a fence never waits behind a slow host callback.
+	admitMu sync.Mutex
 	// stopWithdrawPending and stopRestErr are written by the stop drain and read once it is joined.
 	stopWithdrawPending error
 	stopRestErr         error
@@ -257,17 +261,38 @@ func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acq
 }
 
 // FenceWithdrawal suspends the running owner without a supervisor callback.
+//
+// The call returns after the local fence alone: the transport is fenced, the source admission is
+// suspended, the history ownership is reset and the admission state is cleared, all before it returns.
+// It never waits for the host. Completing the withdrawal of an owned boiler flow fact that the fence
+// ends calls the host's hub, so that work is queued for the exact admission that was current at the fence
+// and runs on the instance's single tracked cleanup worker; Stop waits for it. The fence is therefore
+// immediate and local, the withdrawal of the published fact is complete only once that cleanup ran.
 func (i *instance) FenceWithdrawal() {
-	if withdraw := i.fenceWithdrawal(); withdraw != nil {
-		// Host callbacks run outside the instance lock.
-		withdraw()
-	}
+	i.fence(true)
 }
 
-// fenceWithdrawal fences the owner under the instance lock and returns the withdrawal of the owned
-// boiler flow fact that the fence ends, or nil. The withdrawal reaches only the binding of the
-// admission that was current at the fence: a binding of a newer admission is left alone.
+// fenceCleanupTarget is the exact owner and source admission a fence ended.
+type fenceCleanupTarget struct {
+	acquired  *owner.Acquisition
+	admission context.Context
+}
+
+// fenceWithdrawal fences the owner and returns the withdrawal of the owned boiler flow fact that the
+// fence ends, or nil, for the caller to run. The withdrawal reaches only the binding of the admission
+// that was current at the fence: a binding of a newer admission is left alone.
 func (i *instance) fenceWithdrawal() func() {
+	target := i.fence(false)
+	if target == nil {
+		return nil
+	}
+	return func() { i.withdrawFenced(target.acquired, target.admission) }
+}
+
+// fence performs the local fence under the instance lock and calls no host function. With queue the
+// withdrawal of the fact of the admission that was current at the fence is queued before the lock is
+// released, so a Stop that begins afterwards finds it. It returns nil for a lent or stopped instance.
+func (i *instance) fence(queue bool) *fenceCleanupTarget {
 	if i == nil {
 		return nil
 	}
@@ -284,7 +309,11 @@ func (i *instance) fenceWithdrawal() func() {
 	if i.substrate.Lent {
 		return nil
 	}
-	return func() { i.withdrawFenced(acquired, admission) }
+	target := &fenceCleanupTarget{acquired: acquired, admission: admission}
+	if queue && admission != nil {
+		i.fenceCleanups.submit(i, target)
+	}
+	return target
 }
 
 func (i *instance) running() bool {

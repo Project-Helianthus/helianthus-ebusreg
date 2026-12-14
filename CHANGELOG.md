@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Let hosts register a narrow startup selection observer for an eBUS instance
+  key before Start. It reports each actual passive warmup once before the
+  selector runs, and once per startup selection its provenance (automatic
+  warmup, degraded selection, default policy, configured source, explicit
+  validation or source, static fallback), outcome, selector-only elapsed time,
+  advisory explicit-source conflict (agreement, differs or unavailable) and the
+  effective probe target count. Arguments are standard-library values only.
+  Selections that Start skips for a host-admitted instance, and
+  SelectStartupSource, report nothing. Source selection, admission, probe
+  targets and the existing source hooks are unchanged. Closes #754.
+
 - Expose the four bus rollout totals through per-instance adapter diagnostics
   for owned transports. The totals remain available while stopped and carry
   across replacements, independently of the session-scoped bus summary.

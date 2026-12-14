@@ -34,7 +34,9 @@ func (i *instance) selectInstanceStartupSource(ctx context.Context, cfg owner.Co
 	if i.stepped.enabled && !scan.explicit && !options.auto && options.override == nil && cfg.ScanSource != 0 {
 		options.override = &cfg.ScanSource
 	}
-	decision, err := selectStartupSource(ctx, cfg, options, passive, lane, hooks.hint)
+	rec := hooks.selection.begin(i.factory.startupClock)
+	defer rec.close()
+	decision, err := selectStartupSource(ctx, cfg, options, passive, lane, hooks.hint, rec)
 	if err != nil {
 		return decision, i.startupUnits.fail(sourceAdmissionUnit, err), err
 	}

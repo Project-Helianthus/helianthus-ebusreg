@@ -22,7 +22,10 @@ type instanceRun struct {
 	joined     chan struct{}
 	report     semdriver.CloseReport
 	cleanupErr error
-	rolloutBus *protocol.Bus
+	// withdrawPending is the rejected withdrawal of the owned boiler flow fact at stop. The fact is
+	// still in the hub, so the start's Withdraw retries it and the key is not reusable before that.
+	withdrawPending error
+	rolloutBus      *protocol.Bus
 }
 
 func (i *instance) startGeneration(ctx context.Context, session semdriver.Session) error {
@@ -64,7 +67,7 @@ func (i *instance) startGeneration(ctx context.Context, session semdriver.Sessio
 func (run *instanceRun) canReplace() (bool, error) {
 	select {
 	case <-run.joined:
-		return true, run.cleanupErr
+		return true, errors.Join(run.cleanupErr, run.withdrawPending)
 	case <-run.stopping:
 		return false, nil
 	default:
@@ -143,7 +146,12 @@ func (run *instanceRun) stop(i *instance) {
 	<-drained
 	<-closed
 	run.cleanupErr = errors.Join(drainErr, closeErr)
+	pending := i.stopWithdrawPending
+	if pending != nil {
+		run.cleanupErr = errors.Join(i.stopRestErr, closeErr)
+	}
 	i.factory.mu.Lock()
+	run.withdrawPending = pending
 	i.retireRolloutLocked(run)
 	close(run.joined)
 	i.factory.mu.Unlock()
@@ -209,8 +217,17 @@ func (i *instance) drainOwnedWork() error {
 		substrate.Observability.SetAdmittedSourceProvider(nil)
 	}
 	acquired.WaitPolling()
-	i.ownedFlow.retire()
+	retry := withdrawErr != nil && i.ownedFlow.hub.Load() != nil
+	if !retry {
+		i.ownedFlow.retire()
+	}
 	acquired.ReleaseStoppedAdmission()
 	acquired.ReleaseCatalogueState()
-	return errors.Join(withdrawErr, passiveErr, closeObservability(substrate))
+	restErr := errors.Join(passiveErr, closeObservability(substrate))
+	if retry {
+		// The hub rejected the withdrawal: the fact is still published, so the callbacks stay live for
+		// the start's Withdraw to retry. Nothing else of the binding survives the stop.
+		i.stopWithdrawPending, i.stopRestErr = withdrawErr, restErr
+	}
+	return errors.Join(withdrawErr, restErr)
 }

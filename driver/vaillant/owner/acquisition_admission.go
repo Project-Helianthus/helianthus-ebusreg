@@ -146,11 +146,12 @@ func (a *Acquisition) Admit(source, companion byte) {
 	_ = a.AdmitChecked(source, companion, false)
 }
 
-// AdmitChecked is Admit that refuses to bind the new admission while the hub still holds the
-// boiler flow fact of the earlier one: a withdrawal the hub rejected leaves the earlier admission,
-// its fact and its callbacks untouched, so the caller can retry. With unbound, the new admission
-// also begins without any boiler flow publisher, so the poller reads and publishes the flow value
-// as an instance without a hub does until BindBoilerThermal installs one.
+// AdmitChecked is Admit. With unbound it refuses to bind the new admission while the hub still
+// holds the boiler flow fact of the earlier one: a withdrawal the hub rejected leaves the earlier
+// admission, its fact and its callbacks untouched, so the caller can retry, and the new admission
+// begins without any boiler flow publisher, so the poller reads and publishes the flow value as an
+// instance without a hub does until BindBoilerThermal installs one. Without unbound it is the lent
+// admission: a rejected withdrawal does not stop the new addresses from binding.
 func (a *Acquisition) AdmitChecked(source, companion byte, unbound bool) error {
 	if a == nil || a.poller == nil {
 		return nil
@@ -158,20 +159,21 @@ func (a *Acquisition) AdmitChecked(source, companion byte, unbound bool) error {
 	poller := a.poller
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
-	if unbound {
-		// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
-		if err := a.withdrawPublishedBoilerThermal(); err != nil {
-			return err
-		}
+	if !unbound {
+		_ = a.WithdrawBoilerThermal()
+		a.bindAdmission(source, companion)
+		return nil
+	}
+	// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
+	if err := a.withdrawPublishedBoilerThermal(); err != nil {
+		return err
 	}
 	if err := a.WithdrawBoilerThermal(); err != nil {
 		return err
 	}
-	if unbound {
-		poller.mu.Lock()
-		poller.boilerThermal = nil
-		poller.mu.Unlock()
-	}
+	poller.mu.Lock()
+	poller.boilerThermal = nil
+	poller.mu.Unlock()
 	a.bindAdmission(source, companion)
 	return nil
 }

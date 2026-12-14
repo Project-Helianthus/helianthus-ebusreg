@@ -28,7 +28,10 @@ import (
 // end the binding; nothing is published through it afterwards. A fence, Withdraw or replacing Bind whose
 // hub rejects the withdrawal of the published fact keeps the callbacks and the fact, so the host can
 // retry Withdraw or Bind; Factory.Admit then fails too and leaves the earlier admission in place until
-// the hub accepts the withdrawal. A fence cleanup never reaches a binding installed after the fence.
+// the hub accepts the withdrawal. A Stop whose withdrawal the hub rejects does the same: the callbacks
+// stay, the start's Withdraw (the only call a stopped start honours) retries the withdrawal, and the key
+// cannot be constructed again before the hub accepted it. A fence cleanup never reaches a binding
+// installed after the fence.
 //
 // Lifetime of the callbacks. The poller calls them while it publishes; they must return without calling
 // back into the factory, the instance, Bind or Withdraw. After a replacing Bind, Withdraw or Stop the
@@ -156,7 +159,7 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 	slot.bindMu.Lock()
 	defer slot.bindMu.Unlock()
 	if err := s.live(); err != nil {
-		return err
+		return s.withdrawAfterStop(err)
 	}
 	err := s.acquired.WithdrawBoilerThermal()
 	if err == nil {
@@ -164,6 +167,29 @@ func (s *ownedBoilerFlowStart) withdraw() error {
 		slot.retire()
 	}
 	return err
+}
+
+// withdrawAfterStop is the only call a stopped start still honours: when the hub rejected the
+// withdrawal of the published fact at stop, the callbacks were kept and the key stays unusable, so a
+// retry that the hub accepts removes the fact, retires the callbacks and frees the key. Any other
+// stopped or replaced start refuses with the liveness error.
+func (s *ownedBoilerFlowStart) withdrawAfterStop(notLive error) error {
+	i := s.instance
+	f := i.factory
+	f.mu.Lock()
+	pending := f.instances[i.key] == i && i.run == s.run && s.run.withdrawPending != nil
+	f.mu.Unlock()
+	if !pending {
+		return notLive
+	}
+	if err := s.acquired.WithdrawBoilerThermal(); err != nil {
+		return err
+	}
+	i.ownedFlow.retire()
+	f.mu.Lock()
+	s.run.withdrawPending = nil
+	f.mu.Unlock()
+	return nil
 }
 
 // withdrawFenced withdraws the published fact of an owned binding after the owner was fenced and

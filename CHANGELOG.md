@@ -20,7 +20,10 @@
   does without a hub. A new admission starts unbound and the instance again reads
   and publishes as it does without a hub, so the host binds again after each
   active admission. A replacing bind whose withdrawal the hub rejects leaves the
-  earlier binding and its projection as they were. The lent entry point and its guard are unchanged.
+  earlier binding and its projection as they were. A Stop whose withdrawal the hub
+  rejects keeps the callbacks; the start's Withdraw retries it, and the key can
+  be constructed again once the hub accepted it. The lent entry point, its guard
+  and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 
 - Let hosts register a narrow startup selection observer for an eBUS instance

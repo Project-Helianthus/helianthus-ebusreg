@@ -12286,7 +12286,7 @@
     {
       "owning_file": "driver/ebus_owned_boiler_flow.go",
       "identity": {
-        "lexical_location": 32,
+        "lexical_location": 41,
         "declaration": "OwnedBoilerFlow"
       },
       "current_name": "OwnedBoilerFlow",
@@ -12307,7 +12307,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_admission.go",
       "identity": {
-        "lexical_location": 194,
+        "lexical_location": 219,
         "declaration": "BindBoilerThermal"
       },
       "current_name": "BindBoilerThermal",

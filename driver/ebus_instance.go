@@ -58,6 +58,9 @@ type instance struct {
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
 	ownedFlow        ownedBoilerFlowSlot
+	// stopWithdrawPending and stopRestErr are written by the stop drain and read once it is joined.
+	stopWithdrawPending error
+	stopRestErr         error
 }
 
 // markStarting refuses a startup selection observer for the key until the returned release runs,

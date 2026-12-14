@@ -21,6 +21,12 @@ func (f *Factory) AdmitLentBoilerFlow(
 	if err != nil {
 		return err
 	}
+	// The whole admission, validation and hub calls included, runs in the admission serialization of
+	// Factory.Admit, Factory.Withdraw, the delayed resolution and Stop's withdrawal (admitMu before mu),
+	// so a withdrawal cannot clear a publisher that an overlapping admission just installed. The fence
+	// does not take admitMu.
+	built.admitMu.Lock()
+	defer built.admitMu.Unlock()
 	built.mu.Lock()
 	defer built.mu.Unlock()
 	if err := built.checkAdmission(); err != nil {

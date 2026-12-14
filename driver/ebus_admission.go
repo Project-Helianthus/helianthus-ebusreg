@@ -96,7 +96,12 @@ func (f *Factory) Withdraw(key semdriver.InstanceKey) error {
 	built.admissionState = ""
 	acquired := built.acquired
 	built.mu.Unlock()
-	return acquired.WithdrawAdmission()
+	if built.afterWithdrawSuspend == nil {
+		return acquired.WithdrawAdmission()
+	}
+	acquired.Suspend()
+	built.afterWithdrawSuspend()
+	return acquired.WithdrawBoilerThermal()
 }
 
 func (f *Factory) admissionInstance(key semdriver.InstanceKey) (*instance, error) {

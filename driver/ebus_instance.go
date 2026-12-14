@@ -65,6 +65,9 @@ type instance struct {
 	// afterAdmitBind runs in Factory.Admit once the owner bound the admission and before the instance
 	// marks it active, under admitMu alone; only tests set it.
 	afterAdmitBind func()
+	// afterWithdrawSuspend runs in Factory.Withdraw between the owner's suspension and the withdrawal of
+	// its published fact, under admitMu alone; only tests set it.
+	afterWithdrawSuspend func()
 	// stopWithdrawPending and stopRestErr are written by the stop drain and read once it is joined.
 	stopWithdrawPending error
 	stopRestErr         error

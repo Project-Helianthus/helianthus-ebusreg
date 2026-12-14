@@ -92,7 +92,16 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	}
 	i.factory.mu.Lock()
 	planned := i.factory.planned[i.key]
+	// A startup selection observer registered while the transport opens would see a startup already in progress.
+	i.factory.startingKeys[i.key]++
 	i.factory.mu.Unlock()
+	defer func() {
+		i.factory.mu.Lock()
+		if i.factory.startingKeys[i.key]--; i.factory.startingKeys[i.key] <= 0 {
+			delete(i.factory.startingKeys, i.key)
+		}
+		i.factory.mu.Unlock()
+	}()
 	failure := &terminalFailure{done: make(chan struct{})}
 	adapter := &adapterOpen{carry: i.adapterCarry}
 	openCtx := failure.openContext(ctx, i.factory.ownedTransport)

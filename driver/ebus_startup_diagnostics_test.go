@@ -593,3 +593,53 @@ func startWarmupStream(t *testing.T, built *instance, stream *passiveFixtureStre
 		}
 	}
 }
+
+func TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var opens int
+	var mu sync.Mutex
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		mu.Lock()
+		opens++
+		first := opens == 1
+		mu.Unlock()
+		if first {
+			close(entered)
+			<-release
+			return owner.Substrate{}, errors.New("synthetic open failure")
+		}
+		wire := &retainedCallsWire{reply: startupProbeReply}
+		devices := registry.NewDeviceRegistry(nil)
+		return owner.Substrate{Bus: protocol.NewBus(wire, protocol.BusConfig{}, 0), Transport: wire, Registry: devices}, nil
+	})
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "opening", Enabled: true, Transport: json.RawMessage(`{"protocol":"tcp-plain","scan_source":49}`),
+		Options: json.RawMessage(`{"startup_probe_targets":[8]}`),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("Plan: %v, %v", plans, err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	session := newIndexedSession("opening")
+	done := make(chan error, 1)
+	go func() { done <- built.Start(context.Background(), session) }()
+	<-entered
+	observer := newRecordingStartupObserver()
+	if err := factory.AttachStartupSelectionObserver("opening", observer); err == nil {
+		t.Fatal("an observer was accepted while Start was opening the transport")
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("start with a failing transport succeeded")
+	}
+	if err := factory.AttachStartupSelectionObserver("opening", observer); err != nil {
+		t.Fatalf("a failed open must leave the key open to registration: %v", err)
+	}
+	replacement := constructHeld(t, factory, plans[0])
+	startSteppedPassFixtureWithoutCleanup(t, replacement, newIndexedSession("opening"))
+	assertSubstrateStop(t, replacement)
+	events := observer.snapshot()
+	if len(events) != 1 || !events[0].finished || events[0].attempt != 1 {
+		t.Fatalf("events after recovery = %+v, want one attempt-1 finish", events)
+	}
+}

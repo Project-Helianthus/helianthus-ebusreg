@@ -71,6 +71,9 @@ func (f *Factory) attachStartupSourceHooks(key semdriver.InstanceKey, hooks star
 	if f.hostSinks[key].started {
 		return fmt.Errorf("instance %q already started", key)
 	}
+	if hooks.selection != nil && f.startingKeys[key] > 0 {
+		return fmt.Errorf("instance %q is starting", key)
+	}
 	current := f.sourceHooks[key]
 	if hooks.hint != nil {
 		if current.hint != nil {

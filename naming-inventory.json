@@ -227708,6 +227708,25 @@
       "consumer_files": []
     },
     {
+      "owning_file": "driver/ebus_startup_diagnostics_test.go",
+      "identity": {
+        "lexical_location": 597,
+        "declaration": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport"
+      },
+      "current_name": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport",
+      "target": "TestStartupSelectionObserverIsRefusedWhileStartIsOpeningTheTransport",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/ebus_startup_diagnostics_test.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": []
+    },
+    {
       "owning_file": "driver/ebus_source_selection.go",
       "identity": {
         "lexical_location": 175,

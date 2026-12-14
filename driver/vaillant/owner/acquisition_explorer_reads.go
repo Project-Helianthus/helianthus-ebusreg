@@ -136,15 +136,23 @@ func explorerStopping(dispatch context.Context) <-chan struct{} {
 
 // explorerSendContext is the context handed to the bus for one exchange. The bus keeps it with
 // the queued request and reads Err when it dequeues the request and again before it sends, so Err
-// reports a closed stopping signal synchronously, even while the bus worker is busy and the
-// asynchronous cancellation has not been scheduled yet. Done is closed by a watcher on the same
-// signal, which wakes a Send that waits in the queue while the worker is blocked.
+// reports the caller's own error and a closed stopping signal synchronously, even while the bus
+// worker is busy and the asynchronous cancellation has not been scheduled yet. Done is closed by a
+// watcher on the same two signals, which wakes a Send that waits in the queue while the worker is
+// blocked.
 type explorerSendContext struct {
 	context.Context
 	stopping <-chan struct{}
+	caller   context.Context
 }
 
 func (c explorerSendContext) Err() error {
+	// The caller's own error comes first, as everywhere else, so its deadline is kept.
+	if c.caller != nil {
+		if err := c.caller.Err(); err != nil {
+			return err
+		}
+	}
 	if err := c.Context.Err(); err != nil {
 		return err
 	}
@@ -156,22 +164,29 @@ func (c explorerSendContext) Err() error {
 	return nil
 }
 
-// explorerSendBinding binds the send context of one exchange to the stopping signal of the
-// dispatch. The returned release ends the watcher on every exit.
+// explorerSendBinding binds the send context of one exchange to the stopping signal and the original
+// caller of the dispatch. The returned release ends the watcher on every exit.
 func explorerSendBinding(dispatch context.Context) (context.Context, func()) {
 	stopping := explorerStopping(dispatch)
-	if stopping == nil {
+	caller := explorerCaller(dispatch)
+	if stopping == nil && caller == nil {
 		return dispatch, func() {}
+	}
+	var callerDone <-chan struct{}
+	if caller != nil {
+		callerDone = caller.Done()
 	}
 	derived, cancel := context.WithCancel(dispatch)
 	go func() {
 		select {
 		case <-stopping:
 			cancel()
+		case <-callerDone:
+			cancel()
 		case <-derived.Done():
 		}
 	}()
-	return explorerSendContext{derived, stopping}, cancel
+	return explorerSendContext{derived, stopping, caller}, cancel
 }
 
 func explorerStopped(dispatch context.Context) bool {

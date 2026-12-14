@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusgo/transport"
 )
 
 type explorerRecorder struct {
@@ -454,5 +455,106 @@ func TestExplorerReadCallerDeadlineOutranksAnEndedAdmissionAtEntry(t *testing.T)
 	}
 	if got := recorder.sent(); len(got) != 0 {
 		t.Fatalf("sent %+v", got)
+	}
+}
+
+// queuedProbe reports, once, that the bus evaluated Done of the request's context. Bus.send does so
+// only after the request was pushed onto the queue, so the signal marks the actual queued state.
+type queuedProbe struct {
+	context.Context
+	once   *sync.Once
+	queued chan struct{}
+}
+
+func (p queuedProbe) Done() <-chan struct{} {
+	p.once.Do(func() { close(p.queued) })
+	return p.Context.Done()
+}
+
+// TestExplorerReadQueuedInsideTheBusSendSendsNothingOnceTheCallerCancelled holds the bus worker,
+// lets the read queue inside Send and cancels the original caller while the admission stays live and
+// the relay of the cancellation to the dispatch has not run. The bus reads Err when it dequeues the
+// request, so the caller's cancellation must be visible there, with and without a stopping signal.
+func TestExplorerReadQueuedInsideTheBusSendSendsNothingOnceTheCallerCancelled(t *testing.T) {
+	for _, form := range []string{"stopping signal bound", "unbound"} {
+		for _, name := range []string{"group", "instance", "register", "b509", "chunk"} {
+			t.Run(form+"/"+name, func(t *testing.T) {
+				wire := &heldWire{done: make(chan struct{})}
+				bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
+				busCtx, stopBus := context.WithCancel(context.Background())
+				bus.Run(busCtx)
+				t.Cleanup(func() {
+					stopBus()
+					_ = wire.Close()
+				})
+				held, release := make(chan struct{}), make(chan struct{})
+				holder := make(chan error, 1)
+				go func() {
+					holder <- bus.RawTransportOp(busCtx, func(transport.RawTransport) error {
+						close(held)
+						<-release
+						return nil
+					})
+				}()
+				<-held
+
+				acquired, recorder := newExplorerAcquisition(t, 0x31, 0x32)
+				queued := make(chan struct{})
+				acquired.poller.sendFrameFn = func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+					return bus.Send(queuedProbe{ctx, new(sync.Once), queued}, frame)
+				}
+				caller, cancelCaller := context.WithCancel(context.Background())
+				defer cancelCaller()
+				// No relay of the caller's cancellation: the dispatch only learns of it from the caller.
+				var unbound context.Context
+				admissionCtx, stop := acquired.AdmissionContext(unbound)
+				if admissionCtx == nil {
+					t.Fatal("no admission")
+				}
+				defer stop()
+				var dispatch context.Context = admissionCallerContext{Context: admissionCtx, caller: caller}
+				if form != "unbound" {
+					dispatch = ExplorerBindStopping(dispatch, make(chan struct{}))
+				}
+				type outcome struct {
+					data []byte
+					err  error
+				}
+				done := make(chan outcome, 1)
+				go func() {
+					data, err := explorerStoppingCalls(acquired)[name](dispatch)
+					done <- outcome{data, err}
+				}()
+				<-queued
+				cancelCaller()
+				if _, err := acquired.explorerAdmittedSource(dispatch, 0); err != nil {
+					t.Fatalf("the test needs a live admission: %v", err)
+				}
+				close(release)
+				if err := <-holder; err != nil {
+					t.Fatal(err)
+				}
+				// The barrier runs after the read's queued request, which has a higher priority than a transport operation.
+				barrierCtx, cancelBarrier := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancelBarrier()
+				if err := bus.RawTransportOp(barrierCtx, func(transport.RawTransport) error { return nil }); err != nil {
+					t.Fatalf("the bus did not drain behind the released worker: %v", err)
+				}
+				if got := wire.written(); got != 0 {
+					t.Fatalf("%d writes reached the wire", got)
+				}
+				select {
+				case got := <-done:
+					if got.data != nil || !errors.Is(got.err, context.Canceled) || ExplorerSourceUnavailable(got.err) {
+						t.Fatalf("data = %x, err = %v, want no data and the caller's cancellation", got.data, got.err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the read did not return")
+				}
+				if got := recorder.sent(); len(got) != 0 {
+					t.Fatalf("recorder saw %+v", got)
+				}
+			})
+		}
 	}
 }

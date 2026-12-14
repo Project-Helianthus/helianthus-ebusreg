@@ -117,17 +117,46 @@ func (a *Acquisition) clearAdmission() {
 	clear(a.queuedAdmissions)
 }
 
-func (a *Acquisition) bindAdmission(source, companion byte) {
+func (a *Acquisition) bindAdmission(source, companion byte) context.Context {
 	a.admissionMu.Lock()
 	defer a.admissionMu.Unlock()
 	a.clearAdmission()
-	a.admissionSeq++
 	a.poller.SetSourceAndCompanion(source, companion)
 	dispatch := &admissionDispatch{owner: a, source: source, companion: companion}
 	ctx := context.WithValue(context.Background(), admissionDispatchKey{}, dispatch)
 	dispatch.generation, a.cancelAdmission = context.WithCancel(ctx)
 	a.admission = dispatch.generation
 	a.poller.ResumeAcquisition()
+	return dispatch.generation
+}
+
+// SuspendForFence is Suspend for a fence of the owner. Under one hold of admissionMu it captures the
+// exact source admission it cancels and suspends acquisition, so no admission can be bound between the
+// capture and the cancellation. It returns the generation it canceled or, when none was active, the
+// admission of a boiler flow binding that had already ended and is still present; it is nil when there
+// is neither, and never identifies an admission bound after the call.
+func (a *Acquisition) SuspendForFence() context.Context {
+	if a == nil || a.poller == nil {
+		return nil
+	}
+	a.admissionMu.Lock()
+	defer a.admissionMu.Unlock()
+	ended := a.endedAdmissionLocked()
+	a.clearAdmission()
+	a.poller.SuspendAcquisition()
+	return ended
+}
+
+// endedAdmissionLocked is the admission that is current or, when none is, that of the binding that had
+// already ended. The caller holds admissionMu.
+func (a *Acquisition) endedAdmissionLocked() context.Context {
+	if a.admission != nil {
+		return a.admission
+	}
+	if bound := a.boundThermal.Load(); bound != nil {
+		return bound.generation
+	}
+	return nil
 }
 
 // SuspendForAdmission starts suspended and releases the gate when the instance stops.
@@ -154,26 +183,32 @@ func (a *Acquisition) Admit(source, companion byte) {
 // instance without a hub does until BindBoilerThermal installs one. Without unbound it is the lent
 // admission: a rejected withdrawal does not stop the new addresses from binding.
 func (a *Acquisition) AdmitChecked(source, companion byte, unbound bool) error {
+	_, err := a.AdmitGeneration(source, companion, unbound)
+	return err
+}
+
+// AdmitGeneration is AdmitChecked that also returns the source admission it bound, so a caller that
+// relocks afterwards can verify that exact generation is still active before it acts on it. It is nil
+// when nothing was bound.
+func (a *Acquisition) AdmitGeneration(source, companion byte, unbound bool) (context.Context, error) {
 	if a == nil || a.poller == nil {
-		return nil
+		return nil, nil
 	}
 	poller := a.poller
 	poller.pollMu.Lock()
 	defer poller.pollMu.Unlock()
 	if !unbound {
 		_ = a.WithdrawBoilerThermal()
-		a.bindAdmission(source, companion)
-		return nil
+		return a.bindAdmission(source, companion), nil
 	}
 	// A hub that rejects the withdrawal keeps the earlier publisher exactly as it was.
 	if err := a.retireBoilerThermal(); err != nil {
-		return err
+		return nil, err
 	}
 	poller.mu.Lock()
 	poller.boilerThermal = nil
 	poller.mu.Unlock()
-	a.bindAdmission(source, companion)
-	return nil
+	return a.bindAdmission(source, companion), nil
 }
 
 // AdmitBoilerThermal binds the host's admitted generation and resumes acquisition.
@@ -204,6 +239,8 @@ func (a *Acquisition) AdmitBoilerThermal(source, companion byte, hub BoilerTherm
 		_, suspended := (&semanticPollSchedule{pollMu: &poller.pollMu}).suspension()
 		return suspended
 	}
+	// The lent publisher is not bound to one admission generation.
+	pub.ended = nil
 	pub.mu.Unlock()
 	poller.clearBoilerThermalScalar()
 	a.bindAdmission(source, companion)
@@ -272,6 +309,8 @@ func (a *Acquisition) BindBoilerThermal(source, companion byte, hub BoilerTherma
 		_, suspended := (&semanticPollSchedule{pollMu: &poller.pollMu}).suspension()
 		return suspended
 	}
+	// Every upsert is refused once this exact admission ended; a withdrawal never is.
+	pub.ended = func() bool { return generation.Err() != nil }
 	install := &boundBoilerThermal{generation: generation}
 	pub.onFenced = poller.boundFenceHandler(pub, a, install)
 	a.boundThermal.Store(install)
@@ -340,28 +379,9 @@ func (p *vaillantSemanticPoller) boundFenceHandler(pub *boilerThermalPublisher, 
 // or, when none is, the admission of a binding that had already ended and is still present. It is nil
 // when there is neither, and never identifies an admission bound after the call.
 func (a *Acquisition) BoilerThermalAdmission() context.Context {
-	for {
-		a.admissionMu.Lock()
-		seq, admission := a.admissionSeq, a.admission
-		a.admissionMu.Unlock()
-		var ended context.Context
-		if admission == nil {
-			if bound := a.boundThermal.Load(); bound != nil {
-				ended = bound.generation
-			}
-		}
-		a.admissionMu.Lock()
-		stable := a.admissionSeq == seq
-		a.admissionMu.Unlock()
-		// An admission bound while the install was read could belong to the binding that was read.
-		if !stable {
-			continue
-		}
-		if admission != nil {
-			return admission
-		}
-		return ended
-	}
+	a.admissionMu.Lock()
+	defer a.admissionMu.Unlock()
+	return a.endedAdmissionLocked()
 }
 
 // WithdrawBoundBoilerThermal is WithdrawBoilerThermal for the publisher that BindBoilerThermal

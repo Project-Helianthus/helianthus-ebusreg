@@ -41,7 +41,12 @@
   exact admission the fence ended, coalesced for repeated fences; Stop waits for
   it within its existing timeout, and a stalled hub delays that withdrawal alone.
   A host admission or withdrawal no longer holds the instance lock while it
-  calls the hub. The lent entry point, its guard
+  calls the hub. The fence captures and cancels its admission in one step after
+  the transport fence, so an admission bound meanwhile is the one that ends and
+  cannot be marked active afterwards; a fresh reading waiting in the host's
+  Begin or Apply when the fence lands is aborted and commits nothing, a Commit
+  already entered stays known for the cleanup, and no ended Celsius value is
+  presented. The lent entry point, its guard
   and a lent admission with a rejected withdrawal are unchanged.
   Closes #755.
 

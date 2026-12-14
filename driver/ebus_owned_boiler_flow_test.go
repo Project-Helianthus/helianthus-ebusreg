@@ -26,6 +26,11 @@ type ownedFlowHost struct {
 	// gate blocks every Begin the host receives until its release is closed; set before the work that
 	// calls Begin starts.
 	gate *ownedFlowGate
+	// stage ("apply" or "commit") and stageGate hold the transactions the host begins at that point;
+	// commitErr is what a held Commit returns after it landed. Set before the work that calls Begin starts.
+	stage     string
+	stageGate *ownedFlowGate
+	commitErr error
 }
 
 func newOwnedFlowHost(handle *lentFlowHandle) *ownedFlowHost {
@@ -50,7 +55,11 @@ func (h *ownedFlowHost) begin(handle any, asset semreg.AssetID) (any, error) {
 		gate.entered <- struct{}{}
 		<-gate.release
 	}
-	return h.hub.begin(handle, asset)
+	tx, err := h.hub.begin(handle, asset)
+	if err != nil || h.stageGate == nil {
+		return tx, err
+	}
+	return &stagedFlowTx{lentFlowTx: tx.(*lentFlowTx), host: h, commitErr: h.commitErr}, nil
 }
 
 func (h *ownedFlowHost) readAdmitted(asset semreg.AssetID) bool {
@@ -100,6 +109,8 @@ type ownedFlowFactory struct {
 	opens  int
 	clock  *atomic.Int64
 	stopFn context.CancelFunc
+	// fenceHook runs inside the transport fence of every instance it builds; only tests set it.
+	fenceHook func()
 }
 
 func newOwnedFlowFactory(t *testing.T) *ownedFlowFactory {
@@ -117,7 +128,14 @@ func newOwnedFlowFactory(t *testing.T) *ownedFlowFactory {
 		f.wires = append(f.wires, wire)
 		f.opens++
 		f.mu.Unlock()
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices, FenceTransport: func() {
+			f.mu.Lock()
+			hook := f.fenceHook
+			f.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+		}}, nil
 	})
 	return f
 }

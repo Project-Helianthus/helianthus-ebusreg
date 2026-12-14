@@ -695,3 +695,154 @@ func TestAcquisitionReplacesTheBoilerFlowPublisherInOneOperation(t *testing.T) {
 		})
 	}
 }
+
+// stageThermalHub blocks the host at one stage of a publication until the test releases it, and counts
+// the upserts that reached the host's Commit.
+type stageThermalHub struct {
+	*replaceThermalHub
+	stage            string
+	entered, release chan struct{}
+	commitErr        error
+	commits, aborts  int
+}
+
+func (h *stageThermalHub) reach(stage string) {
+	if h.stage == stage {
+		h.entered <- struct{}{}
+		<-h.release
+	}
+}
+
+func (h *stageThermalHub) ReadAdmitted(asset semreg.AssetID) bool {
+	h.reach("read")
+	return h.replaceThermalHub.ReadAdmitted(asset)
+}
+
+func (h *stageThermalHub) Snapshot(asset semreg.AssetID) (semreg.Snapshot, error) {
+	h.reach("snapshot")
+	return h.replaceThermalHub.Snapshot(asset)
+}
+
+func (h *stageThermalHub) Begin(handle BoilerThermalHandle, asset semreg.AssetID) (BoilerThermalTransaction, error) {
+	h.reach("begin")
+	tx, err := h.replaceThermalHub.Begin(handle, asset)
+	return &stageThermalTx{BoilerThermalTransaction: tx, hub: h}, err
+}
+
+type stageThermalTx struct {
+	BoilerThermalTransaction
+	hub    *stageThermalHub
+	upsert bool
+}
+
+func (tx *stageThermalTx) Apply(batch semreg.PublicationBatch, mono semreg.MonotonicPoint) error {
+	tx.hub.reach("apply")
+	tx.upsert = len(batch.FactUpserts) > 0
+	return tx.BoilerThermalTransaction.Apply(batch, mono)
+}
+
+func (tx *stageThermalTx) Commit() error {
+	tx.hub.reach("commit")
+	err := tx.BoilerThermalTransaction.Commit()
+	if tx.upsert {
+		tx.hub.commits++
+	}
+	return errors.Join(err, tx.hub.commitErr)
+}
+
+func (tx *stageThermalTx) Abort() {
+	tx.hub.aborts++
+	tx.BoilerThermalTransaction.Abort()
+}
+
+// A fence that lands while a fresh reading waits in the host, at any stage before the host's Commit,
+// commits no upsert, exposes no Celsius value and abort the open transaction; the previously published
+// fact stays known and is withdrawn by the cleanup of exactly the generation the fence canceled. A
+// Commit that was entered cannot be recalled: whatever it returns, the candidate stays known for the
+// cleanup and no scalar is exposed. The readback and snapshot callbacks are checked again afterwards.
+func TestAcquisitionBoilerFlowUpsertsStopAtAFenceBeforeTheHostCommits(t *testing.T) {
+	first := recordingThermalHandle{source: "source:synthetic-boiler", epoch: "epoch:first", generation: "1"}
+	for _, c := range []struct {
+		stage      string
+		previous   bool
+		commitErr  error
+		wantCommit int
+	}{
+		{"begin", false, nil, 0}, {"begin", true, nil, 1}, {"apply", false, nil, 0}, {"apply", true, nil, 1},
+		{"commit", false, nil, 1}, {"commit", true, errors.New("ambiguous commit"), 2},
+		{"read", false, nil, 1}, {"snapshot", false, nil, 1},
+	} {
+		name := c.stage
+		if c.previous {
+			name += "/previous"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newReplaceThermalFixture(t)
+			staged := &stageThermalHub{replaceThermalHub: f.hub, entered: make(chan struct{}, 1), release: make(chan struct{})}
+			if err := f.acquired.AdmitChecked(0x31, 0x36, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.acquired.BindBoilerThermal(0x31, 0x36, staged, first, replaceThermalQualification(t, first, "binding:first", 0x31)); err != nil {
+				t.Fatal(err)
+			}
+			if c.previous {
+				f.readback(800)
+				f.assertFlow("binding:first", "32315", 50)
+			}
+			generation := f.acquired.BoilerThermalAdmission()
+			staged.stage, staged.commitErr = c.stage, c.commitErr
+			published := make(chan struct{})
+			go func() { f.readback(816); close(published) }()
+			<-staged.entered
+			fenced := make(chan context.Context, 1)
+			go func() { fenced <- f.acquired.SuspendForFence() }()
+			select {
+			case got := <-fenced:
+				if got != generation || generation.Err() == nil {
+					t.Fatalf("the fence canceled %v, want the generation of the binding", got)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the fence waited for the host")
+			}
+			close(staged.release)
+			<-published
+			if staged.commits != c.wantCommit {
+				t.Fatalf("host committed %d upserts, want %d", staged.commits, c.wantCommit)
+			}
+			publisher := f.poller.boilerThermal
+			if status := f.state.BoilerStatus(); status != nil && status.State.FlowTemperatureC != nil {
+				t.Fatalf("an ended Celsius value %g is presented", *status.State.FlowTemperatureC)
+			}
+			if c.wantCommit != 0 && publisher.published == nil || c.wantCommit == 0 && publisher.published != nil {
+				t.Fatalf("published candidate known = %v with %d commits", publisher.published != nil, staged.commits)
+			}
+			if c.stage != "commit" && c.stage != "read" && c.stage != "snapshot" && staged.aborts == 0 {
+				t.Fatal("the uncommitted transaction was not aborted")
+			}
+			staged.commitErr = nil
+			applied, err := f.acquired.WithdrawBoundBoilerThermal(generation)
+			if c.wantCommit != 0 && (!applied || err != nil) {
+				t.Fatalf("cleanup of the fenced generation = %v, %v", applied, err)
+			}
+			f.assertFlow("", "", 0)
+		})
+	}
+}
+
+// The fence returns the exact generation it canceled, captured with the suspension, and an already ended
+// binding only while no admission is active; it never names an admission bound afterwards.
+func TestAcquisitionSuspendForFenceReturnsTheCanceledGeneration(t *testing.T) {
+	acquired := NewAcquisition(Config{}, Substrate{})
+	if got := acquired.SuspendForFence(); got != nil {
+		t.Fatalf("fence without any admission returned %v", got)
+	}
+	acquired.Admit(0x31, 0x36)
+	active := acquired.admission
+	if got := acquired.SuspendForFence(); got != active || active.Err() == nil || acquired.admission != nil {
+		t.Fatalf("fence returned %v, canceled %v", got, active.Err())
+	}
+	acquired.Admit(0x33, 0x36)
+	if next := acquired.admission; next == active || next.Err() != nil {
+		t.Fatal("a later admission was identified by an earlier fence")
+	}
+}

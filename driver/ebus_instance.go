@@ -301,9 +301,12 @@ func (i *instance) fence(queue bool) *fenceCleanupTarget {
 	if i.cancel == nil {
 		return nil
 	}
-	acquired, admission := i.acquired, i.acquired.BoilerThermalAdmission()
+	acquired := i.acquired
 	i.fenceTransport()
-	i.acquired.Suspend()
+	// The owner captures the admission it cancels and suspends in one step, after the transport fence, so
+	// an admission that bound while the transport was being fenced is the one that ends, and the
+	// cleanup targets exactly it.
+	admission := acquired.SuspendForFence()
 	i.acquired.History().ResetForRestart()
 	i.admissionState = ""
 	if i.substrate.Lent {

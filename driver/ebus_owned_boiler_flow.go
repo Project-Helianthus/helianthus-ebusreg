@@ -46,7 +46,11 @@ import (
 // tracked cleanup worker of the instance, for the exact admission the fence ended; repeated fences of one
 // admission make one withdrawal, and Stop waits for it within its own timeout. A stalled hub therefore
 // delays the withdrawal alone, never the fence or the supervisor that issued it, and a host admission or
-// withdrawal does not hold the instance lock while it calls the hub.
+// withdrawal does not hold the instance lock while it calls the hub. The fence cancels exactly one
+// admission, captured and suspended together after the transport fence; a fresh reading that waits in the
+// host's Begin or Apply at that moment is aborted and commits nothing, and no Celsius value of the ended
+// admission is presented. A host Commit that was already entered cannot be recalled: the candidate stays
+// known for the cleanup, which withdraws it.
 //
 // Fence callback contract. The declare function passed to Bind receives the fence callback of the
 // current binding as its last argument, and the poller declares again before every publication. The host

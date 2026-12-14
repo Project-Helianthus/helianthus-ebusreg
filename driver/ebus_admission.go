@@ -52,7 +52,8 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	acquired, unbound := built.acquired, !built.substrate.Lent
 	built.mu.Unlock()
 	// An owning instance's every admission begins without a boiler flow binding.
-	if err := acquired.AdmitChecked(source, companion, unbound); err != nil {
+	generation, err := acquired.AdmitGeneration(source, companion, unbound)
+	if err != nil {
 		return fmt.Errorf("instance %q admission: %w", built.key, err)
 	}
 	built.mu.Lock()
@@ -60,6 +61,12 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 	if built.cancel == nil {
 		// A stop overlapped the admission; its own withdrawal ends the admission that was just bound.
 		return fmt.Errorf("instance %q is not running", built.key)
+	}
+	if unbound && generation != nil && generation.Err() != nil {
+		// A fence ended the generation that was just bound, before this call could mark it active: it
+		// is neither active nor a reason to start address or revalidation work for it. An admission
+		// bound after the fence is a different generation and proceeds.
+		return fmt.Errorf("instance %q admission was ended by a fence", built.key)
 	}
 	built.admissionState = "active"
 	built.startAddressTableLocked(source, companion)

@@ -623,3 +623,122 @@ func TestOwnedBoilerFlowFenceRejectionStaysRetryable(t *testing.T) {
 	}
 	x.assertSettled(t)
 }
+
+// stagedFlowTx holds the host's Apply or Commit (host.stage) until the stage gate is released. A Commit
+// that was held lands in the hub and then returns the error the host was armed with, which is the
+// outcome of a commit whose result the owner cannot tell.
+type stagedFlowTx struct {
+	*lentFlowTx
+	host      *ownedFlowHost
+	commitErr error
+}
+
+func (tx *stagedFlowTx) Apply(batch semreg.PublicationBatch, mono semreg.MonotonicPoint) error {
+	if tx.host.stage == "apply" {
+		tx.host.stageGate.entered <- struct{}{}
+		<-tx.host.stageGate.release
+	}
+	return tx.lentFlowTx.Apply(batch, mono)
+}
+
+func (tx *stagedFlowTx) Commit() error {
+	if tx.host.stage == "commit" {
+		tx.host.stageGate.entered <- struct{}{}
+		<-tx.host.stageGate.release
+	}
+	return errors.Join(tx.lentFlowTx.Commit(), tx.commitErr)
+}
+
+// A fresh reading that waits inside the host's Begin, Apply or Commit when the owner is fenced commits
+// no upsert once the host is released and presents no Celsius value, and the instance fence returns at
+// once. A Commit that was entered cannot be recalled: it lands and reports an error the owner cannot
+// judge, so the candidate stays known and the serialized cleanup withdraws it.
+func TestOwnedBoilerFlowFenceStopsAFreshReadingInTheHost(t *testing.T) {
+	for _, c := range []struct {
+		stage      string
+		commitErr  error
+		wantBatch  int
+		wantFactAt bool
+	}{{"begin", nil, 0, false}, {"apply", nil, 0, false}, {"commit", errors.New("ambiguous commit"), 2, true}} {
+		t.Run(c.stage, func(t *testing.T) {
+			factory := newOwnedFlowFactory(t)
+			run := factory.start("fence-fresh-" + c.stage)
+			built, wire := run.built, factory.wire(0)
+			handle := ownedFlowHandle("epoch:first", "1")
+			host := newOwnedFlowHost(handle)
+			assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+			wire.drainRequests()
+			flow := openOwnedFlow(t, run)
+			wire.replyMode.Store(2)
+			if err := host.bind(flow, 0x31, 0, handle, lentFlowQualification(handle, "binding:first", 0x31)); err != nil {
+				t.Fatal(err)
+			}
+			var gate *ownedFlowGate
+			if c.stage == "begin" {
+				gate = host.armBeginGate()
+			} else {
+				host.stage, host.commitErr = c.stage, c.commitErr
+				gate = &ownedFlowGate{entered: make(chan struct{}, 16), release: make(chan struct{})}
+				host.stageGate = gate
+			}
+			t.Cleanup(gate.open)
+			stepped := make(chan error, 1)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
+				defer cancel()
+				stepped <- built.RunRefreshStep(ctx, "boiler_fast")
+			}()
+			receiveWithin(t, gate.entered, "the reading reaching the host")
+			within(t, "FenceWithdrawal", built.FenceWithdrawal)
+			gate.open()
+			_ = receiveWithin(t, stepped, "the reading finishing")
+			built.waitFenceCleanups()
+			if got := len(host.hub.batches); got != c.wantBatch {
+				t.Fatalf("host committed %d batches, want %d: %+v", got, c.wantBatch, host.hub.batches)
+			}
+			if c.wantBatch != 0 && !equalCandidates(host.hub.batches[1].FactWithdrawals, "candidate:boiler-flow:binding:first") {
+				t.Fatalf("the cleanup did not withdraw the landed candidate: %+v", host.hub.batches)
+			}
+			assertLentFlowAbsent(t, built, host.hub)
+		})
+	}
+}
+
+// An admission that binds while the transport is being fenced, before the owner is suspended, is the
+// generation the fence cancels and its cleanup targets; the admission, which returns only after the
+// fence, cannot mark that canceled generation active or start address work for it. An admission that
+// binds after the suspension is a successor (TestOwnedBoilerFlowFenceDoesNotWaitBehindAnAdmissionInTheHub).
+func TestOwnedBoilerFlowFenceCancelsAnAdmissionBoundDuringTransportFencing(t *testing.T) {
+	x := newOwnedFlowStoppedFixture(t, "fence-during-transport")
+	built, host := x.run.built, x.host
+	gate := host.armBeginGate()
+	t.Cleanup(gate.open)
+	admitted := make(chan error, 1)
+	go func() { admitted <- built.factory.Admit(built.key, 0x33, 0x36) }()
+	receiveWithin(t, gate.entered, "the admission reaching the hub")
+
+	var bound context.Context
+	x.factory.mu.Lock()
+	x.factory.fenceHook = func() {
+		gate.open()
+		deadline := time.Now().Add(30 * time.Second)
+		for bound = built.acquired.BoilerThermalAdmission(); bound == x.admission && time.Now().Before(deadline); bound = built.acquired.BoilerThermalAdmission() {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	x.factory.mu.Unlock()
+	target := built.fence(false)
+	if target == nil || bound == nil || bound == x.admission || target.admission != bound || bound.Err() == nil {
+		t.Fatalf("fence target %+v, admission bound during the fence %v (earlier %v)", target, bound, x.admission)
+	}
+	if err := receiveWithin(t, admitted, "the admission finishing"); err == nil {
+		t.Fatal("an admission canceled by a fence reported success")
+	}
+	built.mu.Lock()
+	state := built.admissionState
+	built.mu.Unlock()
+	if state != "" {
+		t.Fatalf("admission state %q for a generation the fence canceled", state)
+	}
+	assertAdmissionBlocksDiscovery(t, built, nil)
+}

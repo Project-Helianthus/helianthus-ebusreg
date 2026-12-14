@@ -148,14 +148,17 @@ func (o *vaillantSemanticPublication) publishBoilerStatusView(snapshot *vaillant
 	}
 
 	current := output.BoilerStatusFromSnapshot((*output.NativeBoilerSnapshot)(snapshot))
+	// The store hands back the status as it published it, so the notification never presents a flow
+	// value whose admission ended before the store.
+	var published *output.BoilerStatus
 	switch source {
 	case semanticSnapshotSourceCache:
-		o.state.SetBoilerStatusFromCache(current)
+		published = o.state.storeBoilerStatus(current, semanticDataSourceCache, "boiler_cache_update")
 	default:
-		o.state.SetBoilerStatus(current)
+		published = o.state.storeBoilerStatus(current, semanticDataSourceLive, "boiler_live_update")
 	}
-	if o.events != nil && !output.BoilerStatusEquals(previous, current) {
-		o.events.PublishBoilerStatusUpdate(current)
+	if o.events != nil && !output.BoilerStatusEquals(previous, published) {
+		o.events.PublishBoilerStatusUpdate(published)
 	}
 	return true
 }

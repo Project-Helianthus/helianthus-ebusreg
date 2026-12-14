@@ -742,3 +742,65 @@ func TestOwnedBoilerFlowFenceCancelsAnAdmissionBoundDuringTransportFencing(t *te
 	}
 	assertAdmissionBlocksDiscovery(t, built, nil)
 }
+
+// A lent instance's admission that binds and is then fenced before the admission call relocks is a
+// canceled generation too: the call cannot mark it active or start address work for it. The
+// replacement of a rejected withdrawal stays admitted (TestLentAdmitBindsReplacementWhileTheHubRejectsTheWithdrawal).
+func TestLentAdmitFenceCancelsAnAdmissionBoundBeforeItIsMarkedActive(t *testing.T) {
+	built, wire, clock := newLentBoilerFlowFixture(t)
+	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
+	hub := &lentFlowHub{current: first}
+	gate := &ownedFlowGate{entered: make(chan struct{}, 16), release: make(chan struct{})}
+	t.Cleanup(gate.open)
+	var armed atomic.Bool
+	begin := func(handle any, asset semreg.AssetID) (any, error) {
+		if armed.Load() {
+			gate.entered <- struct{}{}
+			<-gate.release
+		}
+		return hub.begin(handle, asset)
+	}
+	wire.replyMode.Store(1)
+	if err := built.factory.AdmitLentBoilerFlow(built.key, 0x31, 0x15, first, lentFlowQualification(first, "binding:first", 0x31), hub.declare, begin, hub.readAdmitted, hub.snapshot); err != nil {
+		t.Fatal(err)
+	}
+	assertSteppedRefresh(t, built.RunRefreshStep, "discovery")
+	wire.drainRequests()
+	clock.Add(int64(time.Hour))
+	wire.replyMode.Store(2)
+	assertLentFlowRead(t, built, wire)
+	assertLentFlowFact(t, built, hub, first, "binding:first", 50, "32315")
+	earlier := built.acquired.BoilerThermalAdmission()
+
+	armed.Store(true)
+	admitted := make(chan error, 1)
+	go func() { admitted <- built.factory.Admit(built.key, 0x33, 0x36) }()
+	receiveWithin(t, gate.entered, "the admission withdrawing the earlier fact in the hub")
+
+	// The admission binds its generation while the instance lock is held by the fence of the owner, so
+	// the admission call can only relock after the generation was canceled.
+	built.mu.Lock()
+	gate.open()
+	var bound context.Context
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if bound = built.acquired.BoilerThermalAdmission(); bound != earlier {
+			break
+		}
+	}
+	ended := built.acquired.SuspendForFence()
+	built.admissionState = ""
+	built.mu.Unlock()
+	if bound == earlier || ended != bound || bound.Err() == nil {
+		t.Fatalf("fence canceled %v, admission bound during the call %v (earlier %v)", ended, bound, earlier)
+	}
+	if err := receiveWithin(t, admitted, "the admission finishing"); err == nil {
+		t.Fatal("a lent admission canceled by a fence reported success")
+	}
+	built.mu.Lock()
+	state := built.admissionState
+	built.mu.Unlock()
+	if state != "" {
+		t.Fatalf("admission state %q for a generation the fence canceled", state)
+	}
+	assertAdmissionBlocksDiscovery(t, built, nil)
+}

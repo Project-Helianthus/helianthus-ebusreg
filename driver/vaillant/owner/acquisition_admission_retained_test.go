@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
 // A Commit that was entered and failed with an error the owner cannot judge may have landed whether the
@@ -164,9 +168,8 @@ func TestAcquisitionRetainedFlowEndsWithItsAdmissionBeforeCleanup(t *testing.T) 
 	f.poller.mu.Unlock()
 	f.readback(800)
 	f.assertFlow("binding:first", "32315", 50)
-	// Re-storing the status that was read, as the catalogue overlay does, keeps the flow's lifetime.
-	status := f.state.BoilerStatus()
-	f.state.SetBoilerStatus(status)
+	// The catalogue overlay merges into the stored status and keeps the flow's lifetime.
+	overlayBoilerCatalogue(f.poller, []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}, nil)
 	if !retainedFlowPath(t, f.state) {
 		t.Fatal("the live flow is missing from the inventory")
 	}
@@ -176,7 +179,7 @@ func TestAcquisitionRetainedFlowEndsWithItsAdmissionBeforeCleanup(t *testing.T) 
 	if got := f.acquired.SuspendForFence(); got != generation {
 		t.Fatalf("the fence canceled %v", got)
 	}
-	status = f.state.BoilerStatus()
+	status := f.state.BoilerStatus()
 	if status == nil || status.State.FlowTemperatureC != nil || status.State.CentralHeatingPumpActive == nil || !*status.State.CentralHeatingPumpActive {
 		t.Fatalf("retained read after the fence = %+v, want the other fields without the flow", status)
 	}
@@ -213,5 +216,350 @@ func TestAcquisitionRetainedFlowEndsWithItsAdmissionBeforeCleanup(t *testing.T) 
 	f.assertFlow("binding:second", "32415", 51)
 	if !retainedFlowPath(t, f.state) {
 		t.Fatal("the successor's flow is hidden by the predecessor's end")
+	}
+}
+
+// boilerSinkRecorder is a host sink that records the boiler statuses it is handed, whatever their source.
+type boilerSinkRecorder struct {
+	HostSink
+	mu       sync.Mutex
+	statuses []*output.BoilerStatus
+}
+
+func (r *boilerSinkRecorder) SetBoilerStatus(s *output.BoilerStatus)          { r.record(s) }
+func (r *boilerSinkRecorder) SetBoilerStatusFromCache(s *output.BoilerStatus) { r.record(s) }
+
+func (r *boilerSinkRecorder) record(s *output.BoilerStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statuses = append(r.statuses, s)
+}
+
+func (r *boilerSinkRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.statuses)
+}
+
+func (r *boilerSinkRecorder) last() *output.BoilerStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.statuses) == 0 {
+		return nil
+	}
+	return r.statuses[len(r.statuses)-1]
+}
+
+// boundFlowFixture is a fixture whose first admission is bound, with a recording host sink and
+// notification recorder, and whose boiler snapshot carries a pump field the flow must never take along.
+type boundFlowFixture struct {
+	*replaceThermalFixture
+	sink   *boilerSinkRecorder
+	events *boilerEventRecorder
+}
+
+func newBoundFlowFixture(t *testing.T) *boundFlowFixture {
+	t.Helper()
+	f := &boundFlowFixture{replaceThermalFixture: newReplaceThermalFixture(t), sink: &boilerSinkRecorder{}, events: &boilerEventRecorder{}}
+	f.state.hostSink = &hostSinkDelivery{sink: f.sink}
+	f.poller.publication.(*hookedPublication).events = f.events
+	f.bind("binding:first", "epoch:first", "1", 0x31)
+	pump := true
+	f.poller.mu.Lock()
+	f.poller.boiler = &vaillantBoilerSnapshot{CentralHeatingPumpActive: &pump}
+	f.poller.mu.Unlock()
+	return f
+}
+
+func (f *boundFlowFixture) bind(binding string, epoch semreg.SourceEpochID, generation semreg.Uint64, source byte) context.Context {
+	f.t.Helper()
+	handle := recordingThermalHandle{source: "source:synthetic-boiler", epoch: epoch, generation: generation}
+	f.source = source
+	if err := f.acquired.AdmitChecked(source, 0x36, true); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.acquired.BindBoilerThermal(source, 0x36, f.hub, handle, replaceThermalQualification(f.t, handle, semreg.NativeBindingID(binding), source)); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.acquired.BoilerThermalAdmission()
+}
+
+// stageFlow is the first half of a publication: the read is retained and the flow merged into the
+// snapshot, which stages the lifetime of the value the next store will hold.
+func (f *boundFlowFixture) stageFlow(sixteenths uint16) {
+	f.t.Helper()
+	f.tick++
+	request := protocol.Frame{FrameType: protocol.FrameTypeInitiatorTarget, Source: f.source, Target: 0x08, Primary: 0xb5, Secondary: 9, Data: []byte{0x0d, 0x18, 0}}
+	f.poller.retainBoilerThermalRead(request, &protocol.Frame{Data: []byte{0x0d, 0x18, 0, byte(sixteenths), byte(sixteenths >> 8)}}, nil)
+	f.poller.mergePublishedBoilerFlow()
+}
+
+// storeStaged is the second half: the store and notification of the snapshot the first half built.
+func (f *boundFlowFixture) storeStaged() {
+	f.t.Helper()
+	f.poller.mu.Lock()
+	snapshot := cloneBoilerSnapshot(f.poller.boiler)
+	f.poller.mu.Unlock()
+	if !f.poller.publication.publishBoilerStatusView(snapshot, semanticSnapshotSourceLive) {
+		f.t.Fatal("the boiler status was not published")
+	}
+}
+
+func assertBoilerStatusWithoutFlow(t *testing.T, what string, status *output.BoilerStatus) {
+	t.Helper()
+	if status == nil || status.State.FlowTemperatureC != nil || status.State.CentralHeatingPumpActive == nil || !*status.State.CentralHeatingPumpActive {
+		t.Fatalf("%s = %+v, want the other fields without the flow", what, status)
+	}
+}
+
+func assertBoilerStatusFlow(t *testing.T, what string, status *output.BoilerStatus, celsius float64) {
+	t.Helper()
+	if status == nil || status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != celsius || status.State.CentralHeatingPumpActive == nil {
+		t.Fatalf("%s = %+v, want %g C with the other fields", what, status, celsius)
+	}
+}
+
+// A qualified flow whose admission ends between the read that staged it and the store reaches no
+// consumer: the host sink, the notification, the retained read and the inventory all present the
+// status without the flow and with every other field, and the caller's own status is not changed. The
+// store keeps the real value for the cleanup, which still delivers the removal, and a fresh successor's
+// flow is delivered at once. An update without a staged lifetime is the legacy one and stays as it was.
+func TestBoilerFlowStoreNeverPresentsAnEndedFlowToTheHost(t *testing.T) {
+	f := newBoundFlowFixture(t)
+	f.readback(800)
+	f.assertFlow("binding:first", "32315", 50)
+	assertBoilerStatusFlow(t, "sink while live", f.sink.last(), 50)
+	assertBoilerStatusFlow(t, "notification while live", f.events.last(), 50)
+	generation := f.acquired.BoilerThermalAdmission()
+
+	f.stageFlow(800)
+	if f.state.stagedFlowLife == nil {
+		t.Fatal("the read staged no lifetime")
+	}
+	if got := f.acquired.SuspendForFence(); got != generation {
+		t.Fatalf("the fence canceled %v", got)
+	}
+	sinks, events := f.sink.count(), f.events.count()
+	f.storeStaged()
+	if f.sink.count() != sinks+1 {
+		t.Fatalf("the store reached the sink %d times", f.sink.count()-sinks)
+	}
+	assertBoilerStatusWithoutFlow(t, "sink after the cancellation", f.sink.last())
+	// The first publication's equal re-store may or may not notify; whatever was notified omits the flow.
+	if f.events.count() > events {
+		assertBoilerStatusWithoutFlow(t, "notification after the cancellation", f.events.last())
+	}
+	assertBoilerStatusWithoutFlow(t, "retained read", f.state.BoilerStatus())
+	if retainedFlowPath(t, f.state) {
+		t.Fatal("the inventory presents the flow of an ended admission")
+	}
+
+	// The cleanup still removes the real value and tells the host.
+	sinks, events = f.sink.count(), f.events.count()
+	if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+		t.Fatalf("cleanup = %v, %v", applied, err)
+	}
+	if f.sink.count() != sinks+1 || f.events.count() != events+1 {
+		t.Fatalf("the removal reached the sink %d and the notification %d times", f.sink.count()-sinks, f.events.count()-events)
+	}
+	assertBoilerStatusWithoutFlow(t, "sink removal", f.sink.last())
+	assertBoilerStatusWithoutFlow(t, "notification removal", f.events.last())
+	f.assertFlow("", "", 0)
+
+	// A fresh successor's own flow is delivered at once.
+	f.bind("binding:second", "epoch:second", "2", 0x33)
+	f.readback(816)
+	f.assertFlow("binding:second", "32415", 51)
+	assertBoilerStatusFlow(t, "sink of the successor", f.sink.last(), 51)
+	assertBoilerStatusFlow(t, "notification of the successor", f.events.last(), 51)
+}
+
+func TestBoilerFlowStoreKeepsTheCallersStatusAndLegacyUpdates(t *testing.T) {
+	f := newBoundFlowFixture(t)
+	f.bind("binding:first", "epoch:third", "3", 0x31)
+	status := &output.BoilerStatus{State: output.BoilerState{FlowTemperatureC: new(float64)}}
+	*status.State.FlowTemperatureC = 50
+	f.state.stageBoilerFlowLife(func() bool { return true })
+	f.state.SetBoilerStatus(status)
+	if status.State.FlowTemperatureC == nil || *status.State.FlowTemperatureC != 50 {
+		t.Fatalf("the store changed the caller's status: %+v", status.State)
+	}
+	if got := f.sink.last(); got == nil || got.State.FlowTemperatureC != nil {
+		t.Fatalf("the sink received %+v for an ended flow", got)
+	}
+	if got := f.sink.last(); got == status {
+		t.Fatal("the sink received the caller's own status")
+	}
+
+	// A legacy update without any lifetime is delivered, stored and read exactly as given.
+	f.state.SetBoilerStatus(status)
+	if got := f.sink.last(); got != status {
+		t.Fatalf("the legacy update reached the sink as %+v", got)
+	}
+	assertFlowOnly := f.state.BoilerStatus()
+	if assertFlowOnly == nil || assertFlowOnly.State.FlowTemperatureC == nil || *assertFlowOnly.State.FlowTemperatureC != 50 {
+		t.Fatalf("the legacy flow is not presented: %+v", assertFlowOnly)
+	}
+}
+
+// The catalogue overlay merges only its selectors and operations into the status that is stored when it
+// runs. It cannot put back a flow that its admission ended, whether the cleanup ran or not and whether
+// a successor with the same or another temperature exists, it keeps the lifetime of a live flow, and it
+// leaves the lifetime staged for the next store alone.
+func TestBoilerCatalogueOverlayMergesOnlyItsOwnMetadata(t *testing.T) {
+	selectors := []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}
+	operations := []output.RawOperation{{Namespace: "ebusreg", Name: "special", Group: 2, Register: 7}}
+	assertMerged := func(t *testing.T, status *output.BoilerStatus) {
+		t.Helper()
+		if status == nil || len(status.Selectors) != 1 || status.Selectors[0].Name != "flow" || len(status.Operations) != 1 || status.Operations[0].Name != "special" {
+			t.Fatalf("the overlay metadata is missing: %+v", status)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		cleaned bool
+	}{{"after the fence before the cleanup", false}, {"after the cleanup", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newBoundFlowFixture(t)
+			f.readback(800)
+			generation := f.acquired.BoilerThermalAdmission()
+			f.acquired.SuspendForFence()
+			if c.cleaned {
+				if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+					t.Fatalf("cleanup = %v, %v", applied, err)
+				}
+			}
+			overlayBoilerCatalogue(f.poller, selectors, operations)
+			status := f.state.BoilerStatus()
+			assertBoilerStatusWithoutFlow(t, "retained read", status)
+			assertMerged(t, status)
+			assertBoilerStatusWithoutFlow(t, "sink", f.sink.last())
+			if retainedFlowPath(t, f.state) {
+				t.Fatal("the inventory presents the flow after the overlay")
+			}
+			if !c.cleaned {
+				// The real removal still happens, and tells the host, after the overlay.
+				events := f.events.count()
+				if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+					t.Fatalf("cleanup = %v, %v", applied, err)
+				}
+				if f.events.count() != events+1 {
+					t.Fatal("the overlay dropped the removal of the stored flow")
+				}
+			}
+			f.assertFlow("", "", 0)
+			assertMerged(t, f.state.BoilerStatus())
+		})
+	}
+	for _, c := range []struct {
+		name       string
+		sixteenths uint16
+		kelvin     string
+		celsius    float64
+	}{{"with a successor of the same temperature", 800, "32315", 50}, {"with a successor of another temperature", 816, "32415", 51}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newBoundFlowFixture(t)
+			f.readback(800)
+			generation := f.acquired.BoilerThermalAdmission()
+			f.acquired.SuspendForFence()
+			if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+				t.Fatalf("cleanup = %v, %v", applied, err)
+			}
+			successor := f.bind("binding:second", "epoch:second", "2", 0x33)
+			f.readback(c.sixteenths)
+			f.assertFlow("binding:second", c.kelvin, c.celsius)
+			overlayBoilerCatalogue(f.poller, selectors, operations)
+			status := f.state.BoilerStatus()
+			assertBoilerStatusFlow(t, "retained read", status, c.celsius)
+			assertMerged(t, status)
+			assertBoilerStatusFlow(t, "sink", f.sink.last(), c.celsius)
+			if !retainedFlowPath(t, f.state) {
+				t.Fatal("the overlay hid the successor's flow")
+			}
+			// The successor's flow kept its own lifetime through the overlay.
+			if got := f.acquired.SuspendForFence(); got != successor {
+				t.Fatalf("the fence canceled %v", got)
+			}
+			assertBoilerStatusWithoutFlow(t, "retained read after the successor ended", f.state.BoilerStatus())
+			if retainedFlowPath(t, f.state) {
+				t.Fatal("the successor's flow outlived its admission after the overlay")
+			}
+		})
+	}
+	t.Run("a staged lifetime is left for the next store", func(t *testing.T) {
+		f := newBoundFlowFixture(t)
+		f.stageFlow(800)
+		f.state.SetBoilerStatus(&output.BoilerStatus{})
+		f.stageFlow(800)
+		overlayBoilerCatalogue(f.poller, selectors, operations)
+		f.storeStaged()
+		f.assertFlow("binding:first", "32315", 50)
+		if f.acquired.SuspendForFence() == nil {
+			t.Fatal("no admission was fenced")
+		}
+		assertBoilerStatusWithoutFlow(t, "retained read after the fence", f.state.BoilerStatus())
+	})
+}
+
+// A catalogue overlay whose read of the stored status happens while the flow's admission is live and
+// whose store would happen only after that admission ended and its cleanup ran must not put the flow
+// back. The overlay reads the lifetime of the stored flow while it holds the status, which is where the
+// test holds it, so the fence and the whole cleanup land between that read and the store.
+func TestBoilerCatalogueOverlayCannotRestoreAFlowAfterCleanup(t *testing.T) {
+	f := newBoundFlowFixture(t)
+	f.readback(800)
+	generation := f.acquired.BoilerThermalAdmission()
+	live := f.state.boilerFlowLife
+	entered, release := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	armed.Store(true)
+	f.state.boilerFlowLife = func() bool {
+		if armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+			return false
+		}
+		return live()
+	}
+	overlaid, cleaned := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(overlaid)
+		overlayBoilerCatalogue(f.poller, []output.BoilerSelectorEvidence{{Selector: 0x18}}, nil)
+	}()
+	receiveOrFail(t, entered, "the overlay reading the lifetime of the stored flow")
+	f.acquired.SuspendForFence()
+	go func() {
+		defer close(cleaned)
+		if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
+			t.Errorf("cleanup = %v, %v", applied, err)
+		}
+	}()
+	// The cleanup is waiting for the provider before the overlay is let go.
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if !f.state.mu.TryRLock() {
+			break
+		}
+		f.state.mu.RUnlock()
+	}
+	close(release)
+	receiveOrFail(t, overlaid, "the overlay finishing")
+	receiveOrFail(t, cleaned, "the cleanup finishing")
+	status := f.state.BoilerStatus()
+	assertBoilerStatusWithoutFlow(t, "retained read", status)
+	if len(status.Selectors) != 1 {
+		t.Fatalf("the overlay metadata is lost: %+v", status)
+	}
+	if retainedFlowPath(t, f.state) {
+		t.Fatal("the inventory presents the flow the cleanup removed")
+	}
+	f.assertFlow("", "", 0)
+}
+
+func receiveOrFail(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not happen", what)
 	}
 }

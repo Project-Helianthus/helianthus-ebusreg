@@ -62,10 +62,11 @@ func (f *Factory) Admit(key semdriver.InstanceKey, source, companion byte) error
 		// A stop overlapped the admission; its own withdrawal ends the admission that was just bound.
 		return fmt.Errorf("instance %q is not running", built.key)
 	}
-	if unbound && generation != nil && generation.Err() != nil {
+	if generation != nil && generation.Err() != nil {
 		// A fence ended the generation that was just bound, before this call could mark it active: it
-		// is neither active nor a reason to start address or revalidation work for it. An admission
-		// bound after the fence is a different generation and proceeds.
+		// is neither active nor a reason to start address or revalidation work for it, whether the
+		// instance is lent or owns its bus. An admission bound after the fence is a different
+		// generation and proceeds.
 		return fmt.Errorf("instance %q admission was ended by a fence", built.key)
 	}
 	built.admissionState = "active"

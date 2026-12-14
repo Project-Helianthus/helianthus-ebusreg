@@ -54,8 +54,16 @@
   publisher the moment it begins, even while a concurrent admission still holds
   the drain back: a reading waiting in the host's Begin or Apply then commits
   nothing and no Celsius value is presented, and a Stop that times out leaves no
-  publication to commit later. The lent entry point, its guard
-  and a lent admission with a rejected withdrawal are unchanged.
+  publication to commit later. A status stored after its flow's admission ended
+  reaches the host sink, the notification stream, the retained read and the
+  inventory without that flow and with every other field, and the removal that
+  the cleanup delivers later is unchanged. The boiler catalogue overlay merges
+  only its selectors and operations into the status stored at that moment, so it
+  can neither put back a flow that ended or was removed nor take the lifetime
+  staged for the next store. An admission that a fence canceled before the
+  admission call could mark it active is refused for a lent instance as well. The
+  lent entry point, its guard and a lent admission with a rejected withdrawal
+  are unchanged.
   Closes #755.
 
 - Let hosts register a narrow startup selection observer for an eBUS instance

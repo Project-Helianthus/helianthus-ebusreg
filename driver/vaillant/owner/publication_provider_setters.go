@@ -236,49 +236,96 @@ func (provider *retainedSemanticState) stageBoilerFlowLife(ended func() bool) {
 }
 
 func (provider *retainedSemanticState) SetBoilerStatus(status *output.BoilerStatus) {
-	provider.setBoilerStatusWithSource(status, semanticDataSourceLive, "boiler_live_update")
+	provider.storeBoilerStatus(status, semanticDataSourceLive, "boiler_live_update")
 }
 
 func (provider *retainedSemanticState) SetBoilerStatusFromCache(status *output.BoilerStatus) {
-	provider.setBoilerStatusWithSource(status, semanticDataSourceCache, "boiler_cache_update")
+	provider.storeBoilerStatus(status, semanticDataSourceCache, "boiler_cache_update")
 }
 
-func (provider *retainedSemanticState) setBoilerStatusWithSource(status *output.BoilerStatus, source semanticDataSource, reason string) {
+// detachedBoilerStatus is a copy of status that shares nothing mutable with it.
+func detachedBoilerStatus(status *output.BoilerStatus) *output.BoilerStatus {
+	cp := *status
+	cp.State = cloneBoilerState(cp.State)
+	cp.Config = cloneBoilerConfig(cp.Config)
+	cp.Diagnostics = cloneBoilerDiagnostics(cp.Diagnostics)
+	return &cp
+}
+
+// boilerStatusAsPublished is the status every consumer of one store receives: the status itself while
+// the lifetime of its flow value lives, otherwise a detached copy without the flow value and with every
+// other field kept. The lifetime is read once, at the instant of the store, and the caller's status is
+// never changed.
+func boilerStatusAsPublished(status *output.BoilerStatus, life func() bool) *output.BoilerStatus {
+	if status == nil || status.State.FlowTemperatureC == nil || life == nil || !life() {
+		return status
+	}
+	masked := detachedBoilerStatus(status)
+	masked.State.FlowTemperatureC = nil
+	return masked
+}
+
+// storeBoilerStatus stores a whole boiler status together with the lifetime staged for its flow value. It
+// hands the host sink the status as published and returns that same status, so the notification the
+// caller emits never presents a flow value whose admission already ended. A store without a staged
+// lifetime is an ordinary legacy update and keeps nothing of an earlier lifetime.
+func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerStatus, source semanticDataSource, reason string) *output.BoilerStatus {
 	if provider == nil {
-		return
+		return nil
 	}
 	var transition *phaseTransitionLog
 	provider.mu.Lock()
 	life := provider.stagedFlowLife
 	provider.stagedFlowLife = nil
+	published := boilerStatusAsPublished(status, life)
 	if sink := provider.hostSink.active(); sink != nil {
 		if source == semanticDataSourceCache {
-			sink.SetBoilerStatusFromCache(status)
+			sink.SetBoilerStatusFromCache(published)
 		} else {
-			sink.SetBoilerStatus(status)
+			sink.SetBoilerStatus(published)
 		}
 	}
 	if status == nil {
 		provider.boiler, provider.boilerFlowLife = nil, nil
 		provider.mu.Unlock()
-		return
+		return nil
 	}
-	cp := *status
-	cp.State = cloneBoilerState(cp.State)
-	cp.Config = cloneBoilerConfig(cp.Config)
-	cp.Diagnostics = cloneBoilerDiagnostics(cp.Diagnostics)
-	if life == nil && provider.boiler != nil && cp.State.FlowTemperatureC != nil && provider.boiler.State.FlowTemperatureC != nil &&
-		*cp.State.FlowTemperatureC == *provider.boiler.State.FlowTemperatureC {
-		// A re-store of the very flow value already held, such as the catalogue overlay of a read
-		// status, is still that value and keeps its lifetime.
-		life = provider.boilerFlowLife
-	}
-	provider.boiler, provider.boilerFlowLife = &cp, life
+	provider.boiler, provider.boilerFlowLife = detachedBoilerStatus(status), life
 	provider.boilerPublished = true
 	if source == semanticDataSourceLive {
 		provider.boilerLiveSeen = true
 	}
 	transition = provider.recordEpochUpdateLocked(source, semanticStreamBoiler, reason)
+	provider.mu.Unlock()
+	provider.logPhaseTransition(transition)
+	return published
+}
+
+// overlayBoilerCatalogue merges the selector and operation catalogue into the status that is stored now.
+// The read, the merge and the store are one step under the provider lock, so only these two fields
+// change: every other field, the lifetime of the stored flow value and a lifetime staged for the next
+// store stay exactly as they are, and a status read earlier can never put a removed flow value back.
+// It takes no publication lock, as it also runs inside one. Nothing is stored before a status exists.
+func (provider *retainedSemanticState) overlayBoilerCatalogue(selectors []output.BoilerSelectorEvidence, operations []output.RawOperation) {
+	if provider == nil {
+		return
+	}
+	var transition *phaseTransitionLog
+	provider.mu.Lock()
+	if provider.boiler == nil {
+		provider.mu.Unlock()
+		return
+	}
+	merged := detachedBoilerStatus(provider.boiler)
+	merged.SetSelectors(selectors)
+	merged.SetOperations(operations)
+	published := boilerStatusAsPublished(merged, provider.boilerFlowLife)
+	if sink := provider.hostSink.active(); sink != nil {
+		sink.SetBoilerStatus(published)
+	}
+	provider.boiler = merged
+	provider.boilerPublished = true
+	transition = provider.recordEpochUpdateLocked(semanticDataSourceLive, semanticStreamBoiler, "boiler_live_update")
 	provider.mu.Unlock()
 	provider.logPhaseTransition(transition)
 }

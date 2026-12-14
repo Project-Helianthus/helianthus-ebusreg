@@ -66,7 +66,8 @@ const (
 // returned. Provenance, outcome and conflict take the StartupSelection*, StartupSelector* and
 // StartupConflict* values. Elapsed and finishedAt cover the selector run alone, so construction,
 // probing and admission delay are not included. Without a selector run elapsed is zero.
-// ProbeTargets is the number of probe targets the startup scan uses.
+// ProbeTargets is the target count of the selection decision. It is not a count of targets scanned:
+// discovery can be disabled while the decision still names targets.
 //
 // Calls are serialized per key and made from Start while the instance is locked. An implementation
 // must return promptly and must not call the factory or the instance, including SelectStartupSource,

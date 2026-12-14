@@ -691,3 +691,49 @@ func TestStartupSelectionObserverIsRefusedWhileStartLooksUpItsSession(t *testing
 		t.Fatalf("a refused observer received callbacks: %+v", events)
 	}
 }
+
+// pausingFailedAttempts pauses inside the failed-attempt report Start makes after a failed open.
+type pausingFailedAttempts struct {
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (p *pausingFailedAttempts) Started(int) {}
+func (p *pausingFailedAttempts) Failed(string, string, string, bool) {
+	p.once.Do(func() { close(p.entered) })
+	<-p.release
+}
+func (p *pausingFailedAttempts) Lost(string, int) {}
+
+func TestStartupSelectionObserverIsRefusedWhileStartReportsAFailedAttempt(t *testing.T) {
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		return owner.Substrate{}, errors.New("synthetic open failure")
+	})
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "failed", Enabled: true, Transport: json.RawMessage(`{"protocol":"tcp-plain","scan_source":49}`),
+		Options: json.RawMessage(`{"startup_probe_targets":[8]}`),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("Plan: %v, %v", plans, err)
+	}
+	attempts := &pausingFailedAttempts{entered: make(chan struct{}), release: make(chan struct{})}
+	if err := factory.AttachAttemptObserver("failed", attempts); err != nil {
+		t.Fatal(err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	done := make(chan error, 1)
+	go func() { done <- built.Start(context.Background(), newIndexedSession("failed")) }()
+	<-attempts.entered
+	observer := newRecordingStartupObserver()
+	refused := factory.AttachStartupSelectionObserver("failed", observer)
+	close(attempts.release)
+	if err := <-done; err == nil {
+		t.Fatal("start with a failing transport succeeded")
+	}
+	if refused == nil {
+		t.Fatal("an observer was accepted while Start was still reporting its failed attempt")
+	}
+	if err := factory.AttachStartupSelectionObserver("failed", observer); err != nil {
+		t.Fatalf("a returned failed start must leave the key open to registration: %v", err)
+	}
+}

@@ -60,7 +60,7 @@ type instance struct {
 }
 
 // markStarting refuses a startup selection observer for the key until the returned release runs,
-// wherever the start pauses (session lookup, transport open) before it selects.
+// wherever Start pauses (session lookup, transport open, the failed-attempt report) and until it returns.
 func (f *Factory) markStarting(key semdriver.InstanceKey) func() {
 	f.mu.Lock()
 	f.startingKeys[key]++
@@ -79,6 +79,7 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 	if i == nil {
 		return errors.New("nil instance")
 	}
+	defer i.factory.markStarting(i.key)()
 	i.startupUnits.begin()
 	i.attempts.begin()
 	err := i.startGeneration(ctx, session)
@@ -90,7 +91,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 
 func (i *instance) start(ctx context.Context, session semdriver.Session, run *instanceRun) error {
 	provider := i.factory.lentBusViewProvider(i.key)
-	defer i.factory.markStarting(i.key)()
 	i.mu.Lock()
 	if i.open == nil {
 		i.mu.Unlock()

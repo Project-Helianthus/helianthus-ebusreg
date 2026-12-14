@@ -52,7 +52,7 @@ func (s *enhShutdown) begin() {
 			s.beforeClose()
 		}
 		if s.gate != nil {
-			s.gate.retirement.retired.Store(true)
+			s.gate.retirement.retire()
 		}
 		go func() {
 			defer close(s.done)
@@ -98,6 +98,36 @@ func interruptibleENHEndpoint(protocol engine.TransportProtocol, address string)
 // not recalled.
 type enhRetirement struct {
 	retired atomic.Bool
+
+	mu   sync.Mutex
+	conn net.Conn
+}
+
+// retire sets the retirement and expires the write deadline of the dialed connection. A write that passed
+// the retirement check of the gated connection and has not yet reached the dialed connection then fails at
+// the dialed connection's own expired deadline before any byte is written, so it cannot reach the peer after
+// the fence returned. Only the deadline is set, which does not wait for the connection or for a pending
+// write; later deadline changes are refused by the gated connection.
+func (r *enhRetirement) retire() {
+	r.mu.Lock()
+	r.retired.Store(true)
+	conn := r.conn
+	r.mu.Unlock()
+	if conn != nil {
+		_ = conn.SetWriteDeadline(time.Unix(1, 0))
+	}
+}
+
+// track remembers the connection delivered by the latest dial; a connection dialed after the retirement
+// is expired at once.
+func (r *enhRetirement) track(conn net.Conn) {
+	r.mu.Lock()
+	r.conn = conn
+	retired := r.retired.Load()
+	r.mu.Unlock()
+	if retired {
+		_ = conn.SetWriteDeadline(time.Unix(1, 0))
+	}
 }
 
 // enhGatedConn is the connection delivered to the ENH transport. Until the retirement is set it is the
@@ -150,6 +180,7 @@ func (r *enhRetirement) gatedDial(dial func(context.Context, string, string, tim
 		if tcp, ok := conn.(*net.TCPConn); ok {
 			_ = tcp.SetNoDelay(true)
 		}
+		r.track(conn)
 		return &enhGatedConn{Conn: conn, retirement: r}, nil
 	}
 }

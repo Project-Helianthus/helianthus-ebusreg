@@ -115,6 +115,19 @@ type countingENHConn struct {
 	holdDeadline    atomic.Bool
 	deadlineEntered chan struct{}
 	deadlineRelease chan struct{}
+
+	// Armed by a test: the next Write signals writeEntered and waits for writeRelease before it reaches the peer.
+	holdWrite    atomic.Bool
+	writeEntered chan struct{}
+	writeRelease chan struct{}
+}
+
+func (c *countingENHConn) Write(payload []byte) (int, error) {
+	if c.holdWrite.CompareAndSwap(true, false) {
+		close(c.writeEntered)
+		<-c.writeRelease
+	}
+	return c.Conn.Write(payload)
 }
 
 func (c *countingENHConn) SetWriteDeadline(deadline time.Time) error {
@@ -523,6 +536,19 @@ func TestENHWithdrawalSuspendsAdmissionWhileTheCloseIsHeld(t *testing.T) {
 		c.gate, c.entered = release, make(chan struct{})
 	})
 	defer releaseClose()
+	// Release the held close, stop the instance and require the bus worker to end, so no run context outlives the test.
+	t.Cleanup(func() {
+		releaseClose()
+		report := fixture.built.Stop(context.Background())
+		if !report.Confirmed || report.Err != nil {
+			t.Errorf("cleanup Stop = %+v", report)
+		}
+		select {
+		case <-fixture.built.substrate.Bus.Done():
+		case <-time.After(2 * time.Second):
+			t.Error("bus did not finish after Stop")
+		}
+	})
 	fenced := make(chan struct{})
 	started := time.Now()
 	go func() {
@@ -612,6 +638,77 @@ func TestENHFenceRefusesAStartWaitingAtTheWriteDeadline(t *testing.T) {
 	}
 	if got := peer.starts.Load(); got != 0 {
 		t.Fatalf("arbitration requests that reached the peer after the fence = %d, want 0", got)
+	}
+}
+
+// A START that passed every retirement check and is paused just before it reaches the dialed connection must
+// not reach the peer once the fence has returned, even while the close of the connection is held.
+func TestENHFenceRefusesAStartPausedBeforeTheWire(t *testing.T) {
+	releaseClose := make(chan struct{})
+	releaseCloseOnce := sync.OnceFunc(func() { close(releaseClose) })
+	releaseWrite := make(chan struct{})
+	releaseWriteOnce := sync.OnceFunc(func() { close(releaseWrite) })
+	factory := NewFactory()
+	plans, err := factory.Plan(semdriver.Config{
+		Instance: "enh-shutdown", Enabled: true, Transport: []byte(enhShutdownDocument),
+	})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("Plan: %v, %v", plans, err)
+	}
+	built := constructHeld(t, factory, plans[0])
+	peer, host := newEnhShutdownPeer(t, false)
+	conn := &countingENHConn{
+		Conn: host, gate: releaseClose, entered: make(chan struct{}),
+		writeEntered: make(chan struct{}), writeRelease: releaseWrite,
+	}
+	defer releaseCloseOnce()
+	defer releaseWriteOnce()
+	built.cfg.TransportConfig.Dial = func(context.Context, string, string, time.Duration) (net.Conn, error) {
+		return conn, nil
+	}
+	if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
+		t.Fatal(err)
+	}
+	if peer.inits.Load() != 1 {
+		t.Fatalf("initialization requests = %d, want 1", peer.inits.Load())
+	}
+	conn.holdWrite.Store(true)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := built.substrate.Bus.Send(context.Background(), protocol.Frame{
+			Source: 0x31, Target: 0x08, Primary: 0xB5, Secondary: 0x09, Data: []byte{0x0D, 0x02, 0x00},
+		})
+		sent <- err
+	}()
+	waitStartupSignal(t, conn.writeEntered, "START paused before the wire")
+
+	fenced := make(chan struct{})
+	go func() {
+		built.FenceWithdrawal()
+		close(fenced)
+	}()
+	waitStartupSignal(t, conn.entered, "close of the connection")
+	waitStartupSignal(t, fenced, "fence return while the close is held")
+
+	releaseWriteOnce()
+	select {
+	case err := <-sent:
+		if err == nil {
+			t.Fatal("the paused START completed after the fence")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the paused START did not end after the fence")
+	}
+	if got := peer.starts.Load(); got != 0 {
+		t.Fatalf("arbitration requests that reached the peer after the fence = %d, want 0", got)
+	}
+	releaseCloseOnce()
+	requireConfirmedWithin(t, built.Stop(context.Background()), time.Now())
+	if got := peer.starts.Load(); got != 0 {
+		t.Fatalf("arbitration requests on the wire after stop = %d, want 0", got)
+	}
+	if conn.closes.Load() != 1 {
+		t.Fatalf("effective closes = %d, want 1", conn.closes.Load())
 	}
 }
 

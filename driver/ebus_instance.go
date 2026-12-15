@@ -137,6 +137,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.factory.mu.Lock()
 	planned := i.factory.planned[i.key]
 	i.factory.mu.Unlock()
+	ctx = i.factory.teardownFixture.withContext(ctx)
 	failure := &terminalFailure{done: make(chan struct{})}
 	adapter := &adapterOpen{carry: i.adapterCarry}
 	openCtx := failure.openContext(ctx, i.factory.ownedTransport)

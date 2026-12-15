@@ -39,6 +39,7 @@ type Factory struct {
 	ownedTransport   bool
 	lentBusViews     map[semdriver.InstanceKey]lentBusViewRegistration
 	startupClock     func() time.Time
+	teardownFixture  ownedTeardownFixture
 }
 
 type openFunc func(context.Context, owner.Config) (owner.Substrate, error)

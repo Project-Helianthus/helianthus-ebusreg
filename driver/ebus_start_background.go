@@ -60,6 +60,7 @@ func (scan discoveryScan) startBackgroundScan(ctx context.Context, path engine.T
 	scan.delayed.Add(1)
 	go func() {
 		defer scan.delayed.Done()
+		runOwnedTeardownTask(ctx)
 		scan.runBackgroundScanLoop(ctx, path, initialDelay, interval)
 	}()
 }

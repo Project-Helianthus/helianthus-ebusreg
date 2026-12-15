@@ -272,6 +272,82 @@ func TestAcquisitionIdleCleanupCurrentWithdrawalCancelsHeldDisable(t *testing.T)
 	}
 }
 
+// awaitWithdrawalOrdered waits, without a clock, until the withdrawal either
+// returned (done closed) or is blocked in the session manager on a lock. It
+// reports whether it returned.
+func awaitWithdrawalOrdered(t *testing.T, done <-chan struct{}) bool {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for {
+		select {
+		case <-done:
+			return true
+		default:
+		}
+		n := runtime.Stack(buf, true)
+		for _, goroutine := range strings.Split(string(buf[:n]), "\n\n") {
+			if strings.Contains(goroutine, "(*Manager).OnTransportDisconnect") && strings.Contains(goroutine, "(*Mutex).Lock") {
+				return false
+			}
+		}
+		runtime.Gosched()
+	}
+}
+
+// The production dispatcher holds the emission fence from admission through
+// bus.Send. A withdrawal of the current generation that arrives after the
+// ownerless idle disable was admitted, but before its send started, is ordered
+// against that interval: no send starts after the withdrawal returned, and the
+// send keeps its real outcome. A withdrawal of an earlier generation is inert
+// and returns without waiting.
+func TestAcquisitionIdleCleanupAdmittedSendOrdersAgainstWithdrawal(t *testing.T) {
+	for _, current := range []bool{true, false} {
+		name := "stale generation"
+		if current {
+			name = "current generation"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+			enableHistoryDispatchMonitor(t, ctx, acquired)
+			admitted, proceed := make(chan struct{}), make(chan struct{})
+			acquired.dispatcher.afterPendingEmission = func() {
+				close(admitted)
+				<-proceed
+			}
+			t.Cleanup(func() {
+				select {
+				case <-proceed:
+				default:
+					close(proceed)
+				}
+			})
+			expireHistoryIdleTimer(acquired)
+			awaitHistoryDispatch(t, ctx, admitted)
+			generation := uint64(1)
+			if current {
+				generation = 2
+			}
+			withdrawn := make(chan struct{})
+			go func() {
+				acquired.Runtime().EBusDriverWithdrawn(generation)
+				close(withdrawn)
+			}()
+			returnedEarly := awaitWithdrawalOrdered(t, withdrawn)
+			if returnedEarly == current {
+				t.Fatalf("withdrawal returned before the admitted send = %t, want %t", returnedEarly, !current)
+			}
+			close(proceed)
+			awaitHistoryDispatch(t, ctx, withdrawn)
+			cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+			if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || cleanup.LastErr != nil {
+				t.Fatalf("cleanup outcome = %+v, want the real emitted ACK of the entered send", cleanup)
+			}
+			enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+			assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
+		})
+	}
+}
+
 // An idle expiry deferred to a failing public read keeps the one disable the
 // timer owes, with the manager's cleanup budget and not the caller's deadline
 // or the request window. Without an elapsed timer the failing read triggers no

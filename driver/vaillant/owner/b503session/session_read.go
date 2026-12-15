@@ -248,8 +248,19 @@ func (m *Manager) LastRefreshTransportDown() bool {
 // held-owner state releases into internal Disabled with retained cleanup.
 // An ownerless state is unchanged, except that a cleanup disable which has not
 // entered the bus is cancelled: it belongs to the generation being withdrawn.
+// A cleanup disable already admitted for emission holds the emission fence
+// until its send returns; the withdrawal then orders itself after that send,
+// so no new send starts once the withdrawal has returned and the send keeps its
+// real outcome. The wait happens without stateMu, and only for that case: a
+// held-owner withdrawal never waits for a send.
 func (m *Manager) OnTransportDisconnect() {
 	m.stateMu.Lock()
+	if !m.mutexHeld && m.admittedCleanupSendLocked() {
+		m.stateMu.Unlock()
+		m.emissionMu.Lock()
+		defer m.emissionMu.Unlock()
+		m.stateMu.Lock()
+	}
 	defer m.stateMu.Unlock()
 	if !m.mutexHeld {
 		m.withdrawUnsentCleanupLocked()
@@ -278,6 +289,13 @@ func (m *Manager) OnTransportDisconnect() {
 	epoch := m.transport.TransportEpoch
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, sourceID)
+}
+
+// admittedCleanupSendLocked reports a cleanup disable that was admitted for
+// emission: its send is about to start or in progress under the emission fence.
+func (m *Manager) admittedCleanupSendLocked() bool {
+	pending := m.pendingOperation
+	return pending != nil && pending.cleanup && pending.Emitted
 }
 
 // withdrawUnsentCleanupLocked stops the ownerless cleanup disable of the

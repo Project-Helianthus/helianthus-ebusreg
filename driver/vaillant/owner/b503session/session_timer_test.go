@@ -3,7 +3,10 @@ package b503session
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -500,33 +503,48 @@ func TestOperationWithdrawalCancelsQueuedIdleCleanup(t *testing.T) {
 	}
 }
 
-// A withdrawal between the creation of the obligation and the registration of
-// its pending operation ends that attempt unsent, without calling the
-// dispatcher, and consumes the attempt once. An ownerless manager with no
-// obligation stays as it is.
+// A lifecycle event between the creation of the obligation and the registration
+// of its pending operation ends that attempt unsent, without calling the
+// dispatcher, and consumes the attempt once. A withdrawal of the generation and
+// an epoch advance with no owner both do so: the stale attempt is consumed for
+// its own old obligation and is never carried to the later generation. An
+// ownerless manager with no obligation stays as it is.
 func TestOperationWithdrawalBeforeCleanupAttemptRegisters(t *testing.T) {
-	calls := 0
-	manager := ackedActiveManager(t, func(context.Context, byte) DispatchOutcome {
-		calls++
-		return DispatchOutcome{Emitted: true, Native: NativeACK}
-	})
-	manager.stateMu.Lock()
-	epoch := manager.transport.TransportEpoch
-	manager.toDisabledLocked()
-	manager.createCleanupLocked(idleTimerOperationTarget, epoch, "gap")
-	manager.stateMu.Unlock()
-	if _, ok := manager.CleanupObligation(); !ok {
-		t.Fatal("no obligation to withdraw")
-	}
-	manager.OnTransportDisconnect()
-	manager.attemptCleanup(context.Background(), epoch)
-	manager.attemptCleanup(context.Background(), epoch)
-	cleanup, ok := manager.CleanupObligation()
-	if !ok || !cleanup.LastAttempted || cleanup.LastEmitted || !errors.Is(cleanup.LastErr, ErrTransportDown) || cleanup.LastAttemptEpoch != epoch {
-		t.Fatalf("obligation = %+v, %t, want one unsent ErrTransportDown attempt", cleanup, ok)
-	}
-	if calls != 0 {
-		t.Fatalf("cleanup dispatcher called %d times after withdrawal, want none", calls)
+	for _, tc := range []struct {
+		name      string
+		lifecycle func(*Manager)
+	}{
+		{"withdrawal", func(m *Manager) { m.OnTransportDisconnect() }},
+		{"epoch advance", func(m *Manager) { m.OnEpochAdvance(context.Background(), 2) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			manager := ackedActiveManager(t, func(context.Context, byte) DispatchOutcome {
+				calls++
+				return DispatchOutcome{Emitted: true, Native: NativeACK}
+			})
+			manager.stateMu.Lock()
+			epoch := manager.transport.TransportEpoch
+			manager.toDisabledLocked()
+			manager.createCleanupLocked(idleTimerOperationTarget, epoch, "gap")
+			manager.stateMu.Unlock()
+			if _, ok := manager.CleanupObligation(); !ok {
+				t.Fatal("no obligation to withdraw")
+			}
+			tc.lifecycle(manager)
+			manager.attemptCleanup(context.Background(), epoch)
+			manager.attemptCleanup(context.Background(), epoch)
+			cleanup, ok := manager.CleanupObligation()
+			if !ok || !cleanup.LastAttempted || cleanup.LastEmitted || !errors.Is(cleanup.LastErr, ErrTransportDown) || cleanup.LastAttemptEpoch != epoch {
+				t.Fatalf("obligation = %+v, %t, want one unsent ErrTransportDown attempt on epoch %d", cleanup, ok, epoch)
+			}
+			if calls != 0 {
+				t.Fatalf("cleanup dispatcher called %d times after the lifecycle event, want none", calls)
+			}
+			if pending, ok := manager.PendingOperation(); ok {
+				t.Fatalf("stale attempt left a pending operation: %+v", pending)
+			}
+		})
 	}
 
 	idle := New(TransportKey{}, 30*time.Second, nil)
@@ -534,5 +552,112 @@ func TestOperationWithdrawalBeforeCleanupAttemptRegisters(t *testing.T) {
 	idle.OnTransportDisconnect()
 	if _, ok := idle.CleanupObligation(); ok || idle.State() != Idle {
 		t.Fatalf("ownerless withdrawal left state %v, obligation=%t, want Idle without cleanup", idle.State(), ok)
+	}
+}
+
+// awaitWithdrawalOrdered waits, without a clock, until the withdrawal either
+// returned (done closed) or is blocked in OnTransportDisconnect on a lock. It
+// reports whether it returned.
+func awaitWithdrawalOrdered(t *testing.T, done <-chan struct{}) bool {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for {
+		select {
+		case <-done:
+			return true
+		default:
+		}
+		n := runtime.Stack(buf, true)
+		for _, goroutine := range strings.Split(string(buf[:n]), "\n\n") {
+			if strings.Contains(goroutine, "(*Manager).OnTransportDisconnect") && strings.Contains(goroutine, "(*Mutex).Lock") {
+				return false
+			}
+		}
+		runtime.Gosched()
+	}
+}
+
+// A cleanup disable that was admitted for emission holds the emission fence
+// until its send returns. A withdrawal of the current generation is ordered
+// against that interval: whichever wins, no send starts after the withdrawal
+// has returned, and a send already entered keeps its real outcome. A held-owner
+// withdrawal and the withdrawal of an earlier generation never wait for it.
+func TestOperationWithdrawalOrdersAgainstAdmittedCleanupSend(t *testing.T) {
+	var (
+		manager  *Manager
+		sends    atomic.Int32
+		admitted = make(chan struct{})
+		proceed  = make(chan struct{})
+	)
+	manager = ackedActiveManager(t, func(ctx context.Context, target byte) DispatchOutcome {
+		operationID, _ := PendingOperationIDFromContext(ctx)
+		release, ok := manager.BeginPendingEmission(operationID, target)
+		if !ok {
+			return DispatchOutcome{Err: ErrTransportDown}
+		}
+		defer release()
+		close(admitted) // emitted, the send not yet entered
+		<-proceed
+		sends.Add(1) // the send enters the bus
+		return DispatchOutcome{Emitted: true, Native: NativeACK}
+	})
+	timer := make(chan struct{})
+	go func() {
+		manager.idleTimerFired(idleTimerGeneration(manager))
+		close(timer)
+	}()
+	<-admitted
+	withdrawn := make(chan struct{})
+	go func() {
+		manager.OnTransportDisconnect()
+		close(withdrawn)
+	}()
+	returnedEarly := awaitWithdrawalOrdered(t, withdrawn)
+	sendsAtEarlyReturn := sends.Load()
+	close(proceed)
+	<-timer
+	<-withdrawn
+	if returnedEarly && sends.Load() != sendsAtEarlyReturn {
+		t.Fatalf("a send started after the withdrawal returned (%d sends when it returned, %d after)", sendsAtEarlyReturn, sends.Load())
+	}
+	if sends.Load() != 1 {
+		t.Fatalf("sends = %d, want the admitted disable to enter the bus once", sends.Load())
+	}
+	cleanup, ok := manager.CleanupObligation()
+	if !ok || !cleanup.LastAttempted || !cleanup.LastEmitted || cleanup.LastNative != NativeACK || cleanup.LastErr != nil {
+		t.Fatalf("obligation = %+v, %t, want the real emitted ACK of the entered send", cleanup, ok)
+	}
+}
+
+// The control of the ordering above: a held-owner withdrawal returns while the
+// enable's send is still in progress and retains the unknown fence.
+func TestOperationHeldOwnerWithdrawalDoesNotWaitForSend(t *testing.T) {
+	manager := New(TransportKey{}, 30*time.Second, nil)
+	t.Cleanup(func() { manager.ResetForRestart() })
+	manager.SetCleanupDispatcher(func(context.Context, byte) DispatchOutcome {
+		return DispatchOutcome{Emitted: true, Native: NativeACK}
+	})
+	inSend, finish := make(chan struct{}), make(chan struct{})
+	enabled := make(chan error, 1)
+	go func() {
+		_, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, func(ctx context.Context, target byte) DispatchOutcome {
+			operationID, _ := PendingOperationIDFromContext(ctx)
+			release, ok := manager.BeginPendingEmission(operationID, target)
+			if !ok {
+				return DispatchOutcome{Err: ErrTransportDown}
+			}
+			defer release()
+			close(inSend)
+			<-finish
+			return DispatchOutcome{Emitted: true, Native: NativeACK}
+		})
+		enabled <- err
+	}()
+	<-inSend
+	manager.OnTransportDisconnect() // must return while the send is in progress
+	close(finish)
+	<-enabled
+	if _, ok := manager.CleanupObligation(); !ok {
+		t.Fatal("held-owner withdrawal after emission lost the cleanup obligation")
 	}
 }

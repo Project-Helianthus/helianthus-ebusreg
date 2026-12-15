@@ -373,9 +373,16 @@ func (d *RawFrameDispatcher) settleSendOutcome(ctx, bsCtx context.Context, trans
 		case resp != nil:
 			native = b503session.NativeACK
 		}
+		// The observed bus error stays in the chain beside the stale completion,
+		// so the obligation keeps the real cleanup failure. No transport side
+		// effect runs here: the lifecycle advance already owns that.
+		staleErr := error(errRawFrameStaleEpoch)
+		if sendErr != nil {
+			staleErr = errors.Join(errRawFrameStaleEpoch, sendErr)
+		}
 		return B503DispatchOutcome{
 			Emitted: true, Native: native,
-			Err: errRawFrameStaleEpoch, Transport: transportAtIssue,
+			Err: staleErr, Transport: transportAtIssue,
 		}
 	}
 	if endEpoch != startEpoch {

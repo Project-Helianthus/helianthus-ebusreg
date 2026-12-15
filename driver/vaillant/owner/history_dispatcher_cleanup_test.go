@@ -40,6 +40,35 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 		}
 		assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
 	})
+	t.Run("autonomous idle disable bus error", func(t *testing.T) {
+		busErr := errors.New("synthetic bus failure of the disable")
+		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		enableHistoryDispatchMonitor(t, ctx, acquired)
+		realBus := acquired.dispatcher.bus
+		sends := 0
+		acquired.dispatcher.bus = historyDispatchSend(func(sendCtx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			sends++
+			if _, err := realBus.Send(sendCtx, frame); err != nil {
+				return nil, err
+			}
+			return nil, busErr
+		})
+		var once sync.Once
+		acquired.dispatcher.afterEmissionRelease = func() {
+			once.Do(func() { acquired.Runtime().EBusDriverActivated(3) })
+		}
+		expireHistoryIdleTimer(acquired)
+		cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+		if !cleanup.LastEmitted || cleanup.LastAttemptEpoch != 2 || !errors.Is(cleanup.LastErr, errRawFrameStaleEpoch) || !errors.Is(cleanup.LastErr, busErr) {
+			t.Fatalf("cleanup outcome = %+v, want the stale completion joined with the observed bus error of epoch 2", cleanup)
+		}
+		if acquired.History().IsOwned() || !acquired.History().TargetBlocked(historyDispatchTestTarget) {
+			t.Fatal("the obligation must stay retained with no owner after the rollover")
+		}
+		if sends != 1 {
+			t.Fatalf("disable sends = %d, want exactly one", sends)
+		}
+	})
 	t.Run("read of the old generation", func(t *testing.T) {
 		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
 		enableHistoryDispatchMonitor(t, ctx, acquired)

@@ -134,6 +134,10 @@ type pendingOperation struct {
 	cancel      context.CancelCauseFunc
 	invalidated bool
 	cleanup     bool
+	// autonomousIdle marks a cleanup disable that belongs to the idle timer.
+	// It is derived once, when the cleanup registers as pending. A cleanup that
+	// follows a caller's failed enable is synchronous work and never carries it.
+	autonomousIdle bool
 }
 
 // Manager is the single-owner live-monitor session FSM.

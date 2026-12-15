@@ -212,6 +212,12 @@ func TestAcquisitionDeferredIdleCleanupSurvivesHeldPollPastRequestWindow(t *test
 	awaitHistoryGate(t, ctx, acquired)
 	// The timer elapses while the read waits, so the expiry is deferred to it.
 	expireHistoryIdleTimer(acquired)
+	for !b503session.IdleExpiryPendingForTest(acquired.History()) {
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("idle timer did not elapse under the read: %v", err)
+		}
+		runtime.Gosched()
+	}
 	// Keep the read behind the gate past both the idle window and its own
 	// request window, so it fails without sending.
 	awaitHistoryDispatch(t, ctx, time.After(2*historyDispatchSemanticBudget))
@@ -382,6 +388,62 @@ func TestAcquisitionIdleCleanupAdmittedSendOrdersAgainstWithdrawal(t *testing.T)
 			assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
 		})
 	}
+}
+
+// The synchronous cleanup that follows a caller's failed enable is not the idle
+// timer's work. While its disable waits for the bus reply, a withdrawal of the
+// current generation returns at once and does not wait for that reply; the
+// entered send keeps its real native result, and nothing is sent afterwards.
+func TestAcquisitionFailedEnableCleanupDoesNotBlockWithdrawal(t *testing.T) {
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+	acquired.Runtime().EBusDriverActivated(2)
+	b503session.ReleaseRestartFenceForTest(acquired.History())
+
+	var sends atomic.Int32
+	inCleanup, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	t.Cleanup(release)
+	realBus := acquired.dispatcher.bus
+	acquired.dispatcher.bus = historyDispatchSend(func(sendCtx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		if sends.Add(1) == 1 {
+			return nil, errors.New("synthetic enable failure")
+		}
+		close(inCleanup)
+		<-proceed
+		return realBus.Send(sendCtx, frame)
+	})
+
+	enableDone := make(chan *B503ReadError, 1)
+	go func() {
+		_, err := acquired.LiveMonitor(ctx, "enable", "", historyDispatchTestTarget)
+		enableDone <- err
+	}()
+	// The failed enable's own cleanup disable is now inside the bus.
+	awaitHistoryDispatch(t, ctx, inCleanup)
+
+	withdrawn := make(chan struct{})
+	go func() {
+		acquired.Runtime().EBusDriverWithdrawn(2)
+		close(withdrawn)
+	}()
+	if !awaitWithdrawalOrdered(t, withdrawn) {
+		t.Fatal("current-generation withdrawal waited for the reply of a failed enable's synchronous cleanup")
+	}
+	if cleanup, ok := acquired.History().CleanupObligation(); !ok || cleanup.LastEmitted {
+		t.Fatalf("obligation before the reply = %+v (present=%t), want it retained with no outcome yet", cleanup, ok)
+	}
+	release()
+	if err := awaitHistoryDispatch(t, ctx, enableDone); err == nil || !strings.Contains(err.Message, "synthetic enable failure") {
+		t.Fatalf("enable result = %v, want the original failure", err)
+	}
+	cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+	if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || !cleanup.OriginEmitted {
+		t.Fatalf("cleanup outcome = %+v, want the real emitted ACK of the entered send", cleanup)
+	}
+	if got := sends.Load(); got != 2 {
+		t.Fatalf("bus sends = %d, want the failed enable and its one cleanup disable", got)
+	}
+	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}})
 }
 
 // An idle expiry deferred to a failing public read keeps the one disable the

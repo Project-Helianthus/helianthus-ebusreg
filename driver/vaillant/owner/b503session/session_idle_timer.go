@@ -418,11 +418,12 @@ func (m *Manager) attemptCleanupFor(origin context.Context, epoch uint64, expect
 	// rejected, acknowledged or not, is the caller's synchronous work and never
 	// carries the idle-expiry mark.
 	autonomous := !m.cleanup.OriginEmitted || m.cleanup.sourceOperationID == idleExpirySource
-	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
+	autonomous = autonomous || (origin != nil && IsAutonomousIdleCleanup(origin))
+	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true, autonomousIdle: autonomous}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()
 	cleanupBase := context.Background()
-	if autonomous || (origin != nil && IsAutonomousIdleCleanup(origin)) {
+	if autonomous {
 		cleanupBase = withAutonomousIdleCleanup(cleanupBase)
 	}
 	cleanupCtx, timeout := context.WithTimeout(cleanupBase, cleanupBudget)

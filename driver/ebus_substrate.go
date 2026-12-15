@@ -86,7 +86,7 @@ func openSubstrateTransport(ctx context.Context, cfg *engine.Config, options own
 	openConfig := *cfg
 	if interruptibleENHEndpoint(cfg.TransportConfig.Protocol, options.TransportConfig.Address) {
 		retirement = &enhRetirement{}
-		wrap = retirement.wrap
+		wrap = ownedTeardownENHWrapper(ctx, retirement)
 		openConfig.TransportConfig.Address = options.TransportConfig.Address
 	}
 	raw, closeTransport, err := engine.OpenTransportWithENHConnWrapper(ctx, openConfig, wrap)

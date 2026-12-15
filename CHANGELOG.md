@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the `owned_teardown_fixture` synthetic test surface for observing a joined
+  background scan task and decorating an owned ENH connection below its
+  retirement wrapper. The fixture is excluded from release builds.
 - Add `Factory.BusSnapshot(key)`, which returns the running owned instance's bus
   summary, retained messages and periodicity entries as one JSON document taken
   from a single call to the acquisition's snapshot, so a host reading the

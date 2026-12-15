@@ -358,11 +358,13 @@ func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
 	m.cleanup.LastAttempted = true
 	m.cleanup.TransportEpoch = epoch
 	dispatch := m.cleanupDispatch
-	if m.cleanup.withdrawn || m.transport.TransportEpoch != epoch {
+	if m.cleanup.withdrawn || m.transport.TransportEpoch != epoch || m.observedEpoch > epoch {
 		// The generation was withdrawn, or the transport advanced to a later
 		// epoch, before this attempt registered its pending operation: the
 		// attempt is consumed unsent for its own obligation and is never
-		// carried to the later generation.
+		// carried to the later generation. A surviving owner keeps its bound
+		// transport epoch until its explicit refresh, so the latest observed
+		// epoch is the authority for a generation that already moved on.
 		m.stateMu.Unlock()
 		m.recordCleanupOutcome(attemptID, epoch, DispatchOutcome{Err: ErrTransportDown})
 		return

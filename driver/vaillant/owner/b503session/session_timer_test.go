@@ -661,3 +661,73 @@ func TestOperationHeldOwnerWithdrawalDoesNotWaitForSend(t *testing.T) {
 		t.Fatal("held-owner withdrawal after emission lost the cleanup obligation")
 	}
 }
+
+// An idle expiry deferred to an admitted read must not dispatch its cleanup
+// into an older owner generation when the transport epoch advanced while the
+// read was in flight: the surviving owner stays bound to the old epoch until
+// its explicit refresh, so only the latest observed epoch reveals the move.
+func TestOperationDeferredIdleExpiryNeverDispatchesIntoAdvancedEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		advance     bool
+		wantSends   int
+		wantEmitted bool
+	}{
+		{"epoch advanced during the read", true, 0, false},
+		{"same generation control", false, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := newIdleTimerTestManager(t)
+			var cleanupSends atomic.Int32
+			manager.SetCleanupDispatcher(func(context.Context, byte) DispatchOutcome {
+				cleanupSends.Add(1)
+				return DispatchOutcome{Emitted: true, Native: NativeACK}
+			})
+			ack := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: NativeACK}
+			}
+			if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			manager.stateMu.Lock()
+			ownerEpoch := manager.transport.TransportEpoch
+			manager.stateMu.Unlock()
+			readEntered := make(chan struct{})
+			releaseRead := make(chan struct{})
+			readDone := make(chan error, 1)
+			go func() {
+				_, err := manager.ReadOperation(context.Background(), idleTimerOperationTarget, func(context.Context, byte) DispatchOutcome {
+					close(readEntered)
+					<-releaseRead
+					return DispatchOutcome{Err: errors.New("read response failed"), Emitted: true, Native: NativeAmbiguous}
+				})
+				readDone <- err
+			}()
+			<-readEntered
+			manager.idleTimerFired(idleTimerGeneration(manager))
+			if tc.advance {
+				manager.OnEpochAdvance(context.Background(), ownerEpoch+1)
+			}
+			close(releaseRead)
+			if err := <-readDone; err == nil {
+				t.Fatal("read completion = nil, want the failure")
+			}
+			if got := int(cleanupSends.Load()); got != tc.wantSends {
+				t.Fatalf("cleanup sends = %d, want %d", got, tc.wantSends)
+			}
+			cleanup, ok := manager.CleanupObligation()
+			if !ok || !cleanup.LastAttempted || cleanup.LastEmitted != tc.wantEmitted || cleanup.LastAttemptEpoch != ownerEpoch {
+				t.Fatalf("obligation = %+v, %t, want an attempt on epoch %d with emitted=%t", cleanup, ok, ownerEpoch, tc.wantEmitted)
+			}
+			if !tc.advance {
+				return
+			}
+			if !errors.Is(cleanup.LastErr, ErrTransportDown) {
+				t.Fatalf("unsent attempt error = %v, want ErrTransportDown", cleanup.LastErr)
+			}
+			if pending, ok := manager.PendingOperation(); ok {
+				t.Fatalf("stale attempt left a pending operation: %+v", pending)
+			}
+		})
+	}
+}

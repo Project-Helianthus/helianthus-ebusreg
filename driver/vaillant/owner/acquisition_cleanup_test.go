@@ -20,13 +20,15 @@ func enableHistoryDispatchMonitor(t *testing.T, ctx context.Context, acquired *A
 	}
 }
 
-// awaitHistoryCleanupAttempt waits until the manager records the attempt of the
-// autonomous disable and returns the obligation it retained.
+// awaitHistoryCleanupAttempt waits until the manager has recorded the outcome of
+// the autonomous disable and returns the obligation it retained. The outcome
+// is read from the one obligation snapshot, so a recorded attempt whose outcome
+// is not stored yet is never mistaken for a settled one.
 func awaitHistoryCleanupAttempt(t *testing.T, ctx context.Context, acquired *Acquisition) b503session.CleanupObligationSnapshot {
 	t.Helper()
 	for {
 		cleanup, ok := acquired.History().CleanupObligation()
-		if _, pending := acquired.History().PendingOperation(); ok && cleanup.LastAttempted && !pending {
+		if ok && cleanup.LastAttempted && (cleanup.LastEmitted || cleanup.LastErr != nil || cleanup.LastNative != 0) {
 			return cleanup
 		}
 		select {

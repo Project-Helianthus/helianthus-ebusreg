@@ -14,6 +14,20 @@ import (
 // wait for the shared exchange gate.
 const cleanupBudget = 5 * time.Second
 
+type autonomousCleanupKey struct{}
+
+// IsAutonomousIdleCleanup reports whether ctx belongs to the disable the idle
+// timer sends on its own. A disable that follows a failed enable or a failed
+// read is synchronous work of a caller and does not carry the mark.
+func IsAutonomousIdleCleanup(ctx context.Context) bool {
+	marked, _ := ctx.Value(autonomousCleanupKey{}).(bool)
+	return marked
+}
+
+func withAutonomousIdleCleanup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autonomousCleanupKey{}, true)
+}
+
 // ArmIdleExpiryForTest sets the idle window of m and arms the real timer, so a
 // synthetic test reaches the manager's own timer callback from another package.
 // It is not a runtime control.
@@ -85,7 +99,7 @@ func (m *Manager) idleTimerFired(gen uint64) {
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, attemptID)
 	m.stateMu.Unlock()
-	m.attemptCleanup(context.Background(), epoch)
+	m.attemptCleanup(withAutonomousIdleCleanup(context.Background()), epoch)
 }
 
 // idleRefreshAndDisable gives an expired owner the same one-shot rebind fence
@@ -132,7 +146,7 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 		m.stateMu.Unlock()
 		return
 	}
-	budgetCtx, budget := context.WithTimeout(context.Background(), cleanupBudget)
+	budgetCtx, budget := context.WithTimeout(withAutonomousIdleCleanup(context.Background()), cleanupBudget)
 	defer budget()
 	ctx, cancel := m.bindPendingContext(budgetCtx, pending)
 	defer cancel(nil)
@@ -316,7 +330,7 @@ func (m *Manager) clearCleanupForOperationLocked(operationID string) {
 	}
 }
 
-func (m *Manager) attemptCleanup(_ context.Context, epoch uint64) {
+func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
 	m.stateMu.Lock()
 	if m.cleanup == nil || m.restarted || (m.cleanup.LastAttempted && m.cleanup.LastAttemptEpoch == epoch) || m.cleanupDispatch == nil {
 		m.stateMu.Unlock()
@@ -331,7 +345,11 @@ func (m *Manager) attemptCleanup(_ context.Context, epoch uint64) {
 	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()
-	cleanupCtx, timeout := context.WithTimeout(context.Background(), cleanupBudget)
+	cleanupBase := context.Background()
+	if origin != nil && IsAutonomousIdleCleanup(origin) {
+		cleanupBase = withAutonomousIdleCleanup(cleanupBase)
+	}
+	cleanupCtx, timeout := context.WithTimeout(cleanupBase, cleanupBudget)
 	defer timeout()
 	operationCtx, cancel := m.bindPendingContext(cleanupCtx, pending)
 	defer cancel(nil)

@@ -348,3 +348,46 @@ func TestOperationIdleCleanupDispatchCarriesCleanupBudget(t *testing.T) {
 		})
 	}
 }
+
+// Only the idle timer's own disable is marked autonomous. The disable that
+// follows a failed enable is synchronous work of its caller and must stay on
+// the ordinary request path of the dispatcher.
+func TestCleanupDispatchMarksOnlyTheIdleTimerDisable(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		name := "after failed enable"
+		if idle {
+			name = "after idle expiry"
+		}
+		t.Run(name, func(t *testing.T) {
+			manager := New(TransportKey{}, 30*time.Second, nil)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			marks := make(chan bool, 1)
+			manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+				marks <- IsAutonomousIdleCleanup(ctx)
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			})
+			native := NativeACK
+			if !idle {
+				native = NativeNAK
+			}
+			dispatch := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: native, Transport: TransportKey{}}
+			}
+			_, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, dispatch)
+			if idle {
+				if err != nil {
+					t.Fatalf("enable: %v", err)
+				}
+				manager.idleTimerFired(idleTimerGeneration(manager))
+			}
+			select {
+			case marked := <-marks:
+				if marked != idle {
+					t.Fatalf("autonomous mark = %v, want %v", marked, idle)
+				}
+			default:
+				t.Fatal("no cleanup was dispatched")
+			}
+		})
+	}
+}

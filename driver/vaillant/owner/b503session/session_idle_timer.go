@@ -342,11 +342,15 @@ func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
 	m.cleanup.LastAttempted = true
 	m.cleanup.TransportEpoch = epoch
 	dispatch := m.cleanupDispatch
+	// A session whose enable was cleanly acknowledged only reaches cleanup when
+	// the idle timer expires it, directly or through an expiry deferred to a
+	// failed read; a failed or ambiguous enable is the caller's own cleanup.
+	autonomous := !m.cleanup.OriginEmitted || (m.cleanup.OriginNative == NativeACK && m.cleanup.OriginErr == nil)
 	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()
 	cleanupBase := context.Background()
-	if origin != nil && IsAutonomousIdleCleanup(origin) {
+	if autonomous || (origin != nil && IsAutonomousIdleCleanup(origin)) {
 		cleanupBase = withAutonomousIdleCleanup(cleanupBase)
 	}
 	cleanupCtx, timeout := context.WithTimeout(cleanupBase, cleanupBudget)

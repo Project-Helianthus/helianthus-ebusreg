@@ -2,6 +2,8 @@ package owner
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,4 +126,61 @@ func TestAutomaticCleanupDispatchNotEmittedAfterCancellation(t *testing.T) {
 		}
 		assertHistoryWireRequests(t, ctx, bus, wire, nil)
 	}
+}
+
+// delayedGate wraps the dispatcher's lock so the nth acquisition meets a gate
+// that stays held for a fixed time, as a poll exchange that starts first.
+type delayedGate struct {
+	inner   sync.Locker
+	n       atomic.Int32
+	delayAt int32
+	delay   time.Duration
+}
+
+func (g *delayedGate) Lock() {
+	if g.n.Add(1) == g.delayAt {
+		time.Sleep(g.delay)
+	}
+	g.inner.Lock()
+}
+
+func (g *delayedGate) Unlock() { g.inner.Unlock() }
+
+// An idle expiry deferred to a failing monitor read still sends its one
+// disable with the cleanup budget: a poll that holds the gate past the ordinary
+// request window when that disable starts must not consume the attempt unsent.
+func TestAcquisitionDeferredIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	// Acquisitions of the gate: the enable, the read, then the disable.
+	acquired.dispatcher.readMu = &delayedGate{inner: acquired.gate, delayAt: 3, delay: 3 * historyDispatchSemanticBudget}
+	enableHistoryDispatchMonitor(t, ctx, acquired)
+	acquired.LockDispatcher()
+	released := false
+	defer func() {
+		if !released {
+			acquired.UnlockDispatcher()
+		}
+	}()
+	readDone := make(chan *B503ReadError, 1)
+	go func() {
+		_, err := acquired.LiveMonitor(ctx, "read", "", historyDispatchTestTarget)
+		readDone <- err
+	}()
+	awaitHistoryGate(t, ctx, acquired)
+	// The timer elapses while the read waits, so the expiry is deferred to it.
+	expireHistoryIdleTimer(acquired)
+	// Keep the read behind the gate past both the idle window and its own
+	// request window, so it fails without sending.
+	awaitHistoryDispatch(t, ctx, time.After(2*historyDispatchSemanticBudget))
+	acquired.UnlockDispatcher()
+	released = true
+	if err := awaitHistoryDispatch(t, ctx, readDone); err == nil {
+		t.Fatal("read past its request window succeeded, want a failure")
+	}
+	cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+	if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || cleanup.LastErr != nil {
+		t.Fatalf("deferred cleanup outcome = %+v, want emitted ACK without error", cleanup)
+	}
+	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
 }

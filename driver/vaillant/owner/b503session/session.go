@@ -196,6 +196,9 @@ type Manager struct {
 	qualified        map[byte]struct{}
 	restarted        bool
 	restartFences    map[byte]struct{}
+	// cleanupWG tracks the autonomous disable a failed read hands to the idle
+	// timer's obligation, so it runs without holding that read's caller.
+	cleanupWG sync.WaitGroup
 }
 
 // StatusSnapshot is one coherent, public observation of the live-monitor

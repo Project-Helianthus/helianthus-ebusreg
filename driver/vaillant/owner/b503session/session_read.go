@@ -38,26 +38,26 @@ func (m *Manager) ReadOperation(ctx context.Context, target byte, dispatch Dispa
 			m.stateMu.Unlock()
 			return nil, outcome.Err
 		}
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, outcome.Err
 	}
 	if outcome.Native != NativeACK {
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, ErrTransportDown
 	}
 	if m.state != Active || m.transport != pending.Transport || m.activeTarget != target {
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, ErrTransportDown
 	}
@@ -437,17 +437,18 @@ func (m *Manager) toIdleLocked() {
 // consumeIdleExpiryAfterReadLocked turns a timer that elapsed under a pending
 // read into one cleanup only when the read did not successfully extend the
 // still-current owner. Caller must hold stateMu after removing that read from
-// pendingOperation.
-func (m *Manager) consumeIdleExpiryAfterReadLocked(target byte, sourceOperationID string) (uint64, bool) {
+// pendingOperation. It returns the attempt identity of the obligation it
+// created, so the detached disable can only ever act on that obligation.
+func (m *Manager) consumeIdleExpiryAfterReadLocked(target byte, sourceOperationID string) (uint64, string, bool) {
 	if !m.idleExpiryPending {
-		return 0, false
+		return 0, "", false
 	}
 	m.idleExpiryPending = false
 	if m.state != Active || !m.mutexHeld || m.activeTarget != target {
-		return 0, false
+		return 0, "", false
 	}
 	epoch := m.transport.TransportEpoch
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, sourceOperationID)
-	return epoch, true
+	return epoch, m.cleanup.GatewayCleanupAttemptID, true
 }

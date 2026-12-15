@@ -346,8 +346,38 @@ func (m *Manager) clearCleanupForOperationLocked(operationID string) {
 	}
 }
 
+// detachIdleCleanup hands the timer's disable for a failed read to a
+// manager-tracked goroutine, so the read's caller receives its original error
+// without waiting for the shared exchange gate. The obligation and the owner
+// release are already visible; the attempt acts only on the obligation named by
+// attemptID.
+func (m *Manager) detachIdleCleanup(epoch uint64, attemptID string) {
+	m.cleanupWG.Add(1)
+	go func() {
+		defer m.cleanupWG.Done()
+		m.attemptCleanupFor(withAutonomousIdleCleanup(context.Background()), epoch, attemptID)
+	}()
+}
+
+// AwaitDetachedCleanupForTest returns once every disable detached from a failed
+// read has recorded its outcome. It is not a runtime control.
+func AwaitDetachedCleanupForTest(m *Manager) {
+	m.cleanupWG.Wait()
+}
+
 func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
+	m.attemptCleanupFor(origin, epoch, "")
+}
+
+// attemptCleanupFor sends the one disable of the current obligation. A non-empty
+// expectedID names the obligation the attempt was created for; the attempt ends
+// untouched when the current obligation is another one.
+func (m *Manager) attemptCleanupFor(origin context.Context, epoch uint64, expectedID string) {
 	m.stateMu.Lock()
+	if m.cleanup != nil && expectedID != "" && m.cleanup.GatewayCleanupAttemptID != expectedID {
+		m.stateMu.Unlock()
+		return
+	}
 	if m.cleanup == nil || m.restarted || (m.cleanup.LastAttempted && m.cleanup.LastAttemptEpoch == epoch) || m.cleanupDispatch == nil {
 		m.stateMu.Unlock()
 		return

@@ -443,21 +443,25 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 			} else {
 				releaseRead()
 			}
+			// The read's outcome is final once the timer's disable is owed, so its
+			// caller receives that result before the disable can leave the gate:
+			// the disable is held at the shared gate here, and the read must not
+			// wait behind it, whatever window the read itself had.
+			readErr := awaitHistoryDispatch(t, ctx, readDone)
+			if readErr == nil || readErr.Code != "UPSTREAM_RPC_FAILED" || !strings.Contains(readErr.Message, tc.readText) {
+				t.Fatalf("read result = %v, want UPSTREAM_RPC_FAILED containing %q", readErr, tc.readText)
+			}
 			if tc.timer {
-				// The failing read performs the timer's disable before it returns, so
-				// the disable waits for the gate past every window of the read.
 				awaitHistoryDispatch(t, ctx, gate.entered)
-				if cleanup, _ := acquired.History().CleanupObligation(); cleanup.LastEmitted {
-					t.Fatalf("cleanup emitted while the gate was held: %+v", cleanup)
+				if cleanup, ok := acquired.History().CleanupObligation(); !ok || cleanup.LastEmitted || acquired.History().IsOwned() {
+					t.Fatalf("obligation while the disable waits = %+v (present=%t) owned=%t, want a visible unsent obligation and a released owner",
+						cleanup, ok, acquired.History().IsOwned())
 				}
 				if tc.caller == 0 && !tc.emitted {
 					awaitHistoryDispatch(t, ctx, time.After(2*tc.configured))
 				}
 				gate.release()
-			}
-			readErr := awaitHistoryDispatch(t, ctx, readDone)
-			if readErr == nil || readErr.Code != "UPSTREAM_RPC_FAILED" || !strings.Contains(readErr.Message, tc.readText) {
-				t.Fatalf("read result = %v, want UPSTREAM_RPC_FAILED containing %q", readErr, tc.readText)
+				b503session.AwaitDetachedCleanupForTest(acquired.History())
 			}
 			wantSends := [][]byte(nil)
 			if tc.emitted {

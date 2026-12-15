@@ -99,6 +99,10 @@ type CleanupObligationSnapshot struct {
 type cleanupObligation struct {
 	CleanupObligationSnapshot
 	sourceOperationID string
+	// withdrawn records that the current generation was withdrawn after the
+	// obligation was created and before its first attempt registered a pending
+	// operation. That attempt then ends unsent instead of reaching the bus.
+	withdrawn bool
 }
 
 // OperationKind identifies the native lifecycle operation currently admitted
@@ -130,6 +134,10 @@ type pendingOperation struct {
 	cancel      context.CancelCauseFunc
 	invalidated bool
 	cleanup     bool
+	// autonomousIdle marks a cleanup disable that belongs to the idle timer.
+	// It is derived once, when the cleanup registers as pending. A cleanup that
+	// follows a caller's failed enable is synchronous work and never carries it.
+	autonomousIdle bool
 }
 
 // Manager is the single-owner live-monitor session FSM.
@@ -192,6 +200,9 @@ type Manager struct {
 	qualified        map[byte]struct{}
 	restarted        bool
 	restartFences    map[byte]struct{}
+	// cleanupWG tracks the autonomous disable a failed read hands to the idle
+	// timer's obligation, so it runs without holding that read's caller.
+	cleanupWG sync.WaitGroup
 }
 
 // StatusSnapshot is one coherent, public observation of the live-monitor

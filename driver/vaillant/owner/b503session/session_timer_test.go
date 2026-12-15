@@ -292,6 +292,7 @@ func TestOperationIdleExpiryAfterAdmittedReadFailureRunsOneCleanup(t *testing.T)
 	if err := readErr; !errors.Is(err, readFailure) {
 		t.Fatalf("read completion = %v, want exact read failure", err)
 	}
+	AwaitDetachedCleanupForTest(manager)
 	select {
 	case <-cleanupStarted:
 	default:
@@ -301,5 +302,180 @@ func TestOperationIdleExpiryAfterAdmittedReadFailureRunsOneCleanup(t *testing.T)
 	case <-cleanupStarted:
 		t.Fatal("expired pending read failure ran more than one cleanup")
 	default:
+	}
+}
+
+// Both autonomous disables carry the manager's cleanup budget: the direct one
+// and the one that first rebinds an owner whose transport advanced.
+func TestOperationIdleCleanupDispatchCarriesCleanupBudget(t *testing.T) {
+	for _, refreshed := range []bool{false, true} {
+		name := "direct"
+		if refreshed {
+			name = "after rebind"
+		}
+		t.Run(name, func(t *testing.T) {
+			refresh := func(context.Context) (TransportKey, error) { return TransportKey{TransportEpoch: 2}, nil }
+			manager := New(TransportKey{}, 30*time.Second, refresh)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			deadlines := make(chan time.Time, 1)
+			manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					deadline = time.Time{}
+				}
+				deadlines <- deadline
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 2}}
+			})
+			ack := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			}
+			if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			if refreshed {
+				manager.OnEpochAdvance(context.Background(), 2)
+			}
+			before := time.Now()
+			manager.idleTimerFired(idleTimerGeneration(manager))
+			after := time.Now()
+			select {
+			case deadline := <-deadlines:
+				if deadline.Before(before.Add(cleanupBudget)) || deadline.After(after.Add(cleanupBudget)) {
+					t.Fatalf("cleanup deadline = %v, want within [%v, %v] (start + cleanup budget)", deadline, before.Add(cleanupBudget), after.Add(cleanupBudget))
+				}
+			default:
+				t.Fatal("idle expiry sent no cleanup")
+			}
+		})
+	}
+}
+
+// Only the idle timer's own disable is marked autonomous. The disable that
+// follows a failed enable is synchronous work of its caller and must stay on
+// the ordinary request path of the dispatcher.
+func TestCleanupDispatchMarksOnlyTheIdleTimerDisable(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		name := "after failed enable"
+		if idle {
+			name = "after idle expiry"
+		}
+		t.Run(name, func(t *testing.T) {
+			manager := New(TransportKey{}, 30*time.Second, nil)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			marks := make(chan bool, 1)
+			manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+				marks <- IsAutonomousIdleCleanup(ctx)
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			})
+			native := NativeACK
+			if !idle {
+				native = NativeNAK
+			}
+			dispatch := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: native, Transport: TransportKey{}}
+			}
+			_, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, dispatch)
+			if idle {
+				if err != nil {
+					t.Fatalf("enable: %v", err)
+				}
+				manager.idleTimerFired(idleTimerGeneration(manager))
+			}
+			select {
+			case marked := <-marks:
+				if marked != idle {
+					t.Fatalf("autonomous mark = %v, want %v", marked, idle)
+				}
+			default:
+				t.Fatal("no cleanup was dispatched")
+			}
+		})
+	}
+}
+
+// An enable whose ACK was classified before the transport epoch advanced is
+// rejected by the manager and cleaned up synchronously for its caller. That
+// disable is not an idle expiry and must not carry the autonomous mark, which
+// would let it outlive the request deadline on the new epoch.
+func TestCleanupDispatchAfterAckedEnableEpochAdvanceIsNotMarkedAutonomous(t *testing.T) {
+	manager := New(TransportKey{TransportEpoch: 1}, 30*time.Second, nil)
+	t.Cleanup(func() { manager.ResetForRestart() })
+	marks := make(chan bool, 2)
+	manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+		marks <- IsAutonomousIdleCleanup(ctx)
+		return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 2}}
+	})
+	_, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, func(ctx context.Context, target byte) DispatchOutcome {
+		operationID, ok := PendingOperationIDFromContext(ctx)
+		if !ok || !manager.AdmitPendingEmission(operationID, target) {
+			t.Error("pending enable was not admitted")
+		}
+		manager.OnEpochAdvance(context.Background(), 2)
+		return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 1}}
+	})
+	if err == nil {
+		t.Fatal("epoch-crossed enable must be rejected")
+	}
+	select {
+	case marked := <-marks:
+		if marked {
+			t.Fatal("synchronous cleanup of a rejected acknowledged enable carries the idle-expiry mark")
+		}
+	default:
+		t.Fatal("no cleanup was dispatched")
+	}
+}
+
+// An autonomous disable that entered the bus after a successful rebind keeps
+// its send epoch and native result when the epoch advances before the manager
+// records the outcome. The obligation itself moves to the later epoch.
+func TestIdleDisableAfterRebindKeepsOutcomeWhenEpochAdvancesAfterSend(t *testing.T) {
+	ambiguous := errors.New("disable reply lost")
+	for _, tc := range []struct {
+		name   string
+		native NativeResult
+		err    error
+	}{
+		{"ack", NativeACK, nil},
+		{"nak", NativeNAK, nil},
+		{"ambiguous", NativeAmbiguous, ambiguous},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			refresh := func(context.Context) (TransportKey, error) { return TransportKey{TransportEpoch: 2}, nil }
+			manager := New(TransportKey{}, 30*time.Second, refresh)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			manager.SetCleanupDispatcher(func(ctx context.Context, target byte) DispatchOutcome {
+				operationID, ok := PendingOperationIDFromContext(ctx)
+				if !ok {
+					t.Error("cleanup dispatch has no pending operation")
+					return DispatchOutcome{Err: ErrTransportDown}
+				}
+				release, admitted := manager.BeginPendingEmission(operationID, target)
+				if !admitted {
+					t.Error("disable was not admitted before the rollover")
+					return DispatchOutcome{Err: ErrTransportDown}
+				}
+				release()
+				manager.OnEpochAdvance(context.Background(), 3)
+				return DispatchOutcome{Emitted: true, Native: tc.native, Err: tc.err, Transport: TransportKey{TransportEpoch: 2}}
+			})
+			ack := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			}
+			if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			manager.OnEpochAdvance(context.Background(), 2)
+			manager.idleTimerFired(idleTimerGeneration(manager))
+			cleanup, ok := manager.CleanupObligation()
+			if !ok || cleanup.Target != idleTimerOperationTarget || cleanup.TransportEpoch != 3 ||
+				!cleanup.LastAttempted || cleanup.LastAttemptEpoch != 2 || !cleanup.LastEmitted ||
+				cleanup.LastNative != tc.native || !errors.Is(cleanup.LastErr, tc.err) {
+				t.Fatalf("retained idle disable = %+v, present=%v", cleanup, ok)
+			}
+			if got := manager.TransportKey(); got.TransportEpoch != 3 {
+				t.Fatalf("transport after rollover = %+v, want epoch 3", got)
+			}
+		})
 	}
 }

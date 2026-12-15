@@ -114,6 +114,10 @@ type RawFrameDispatcher struct {
 	// nil; it runs while the Manager's emission fence is held and before
 	// bus.Send enters the generation-bound substrate.
 	afterPendingEmission func()
+	// afterEmissionRelease is a deterministic test seam. Production leaves it
+	// nil; it runs after the emission fence is released and before the reply is
+	// classified, so a test can advance the epoch exactly at that boundary.
+	afterEmissionRelease func()
 }
 
 // NewRawFrameDispatcher constructs a production dispatcher.
@@ -186,6 +190,19 @@ func (d *RawFrameDispatcher) Invoke(ctx context.Context, target byte, payload []
 }
 
 func (d *RawFrameDispatcher) invokeB503Outcome(ctx context.Context, target byte, payload []byte) B503DispatchOutcome {
+	return d.dispatchB503(ctx, target, payload, true)
+}
+
+// invokeAutomaticCleanup sends the session manager's autonomous disable. It
+// shares the lock, source, lifecycle and pre-send checks of every request, but
+// its time limit is the manager's cleanup budget carried by ctx, not the
+// ordinary request timeout: a short request window must not expire while the
+// shared gate is held and so consume the per-epoch cleanup attempt unsent.
+func (d *RawFrameDispatcher) invokeAutomaticCleanup(ctx context.Context, target byte, payload []byte) B503DispatchOutcome {
+	return d.dispatchB503(ctx, target, payload, false)
+}
+
+func (d *RawFrameDispatcher) dispatchB503(ctx context.Context, target byte, payload []byte, applyRequestTimeout bool) B503DispatchOutcome {
 	if d == nil || d.bus == nil || d.mgr == nil {
 		return B503DispatchOutcome{Err: errRawFrameMisconfigured}
 	}
@@ -235,7 +252,7 @@ func (d *RawFrameDispatcher) invokeB503Outcome(ctx context.Context, target byte,
 	// regardless — whichever fires first wins.
 	bsCtx := ctx
 	var cancel context.CancelFunc
-	if d.requestTimeout > 0 {
+	if applyRequestTimeout && d.requestTimeout > 0 {
 		bsCtx, cancel = context.WithTimeout(ctx, d.requestTimeout)
 		defer cancel()
 	}
@@ -310,20 +327,31 @@ func (d *RawFrameDispatcher) invokeB503Outcome(ctx context.Context, target byte,
 	}
 	var resp *protocol.Frame
 	var sendErr error
-	if releaseEmission != nil {
+	// fencedEpoch is the epoch observed inside the emission fence, when the
+	// reply has just been received. A lifecycle advance takes that fence first,
+	// so a reply received here belongs to the generation that sent it even when
+	// the advance completes immediately afterwards. Only a stateMu read happens
+	// under the fence.
+	var fencedEpoch uint64
+	fenced := releaseEmission != nil
+	if fenced {
 		func() {
 			defer releaseEmission()
 			resp, sendErr = d.bus.Send(bsCtx, frame)
+			fencedEpoch = d.mgr.DispatchEpoch()
 		}()
+		if d.afterEmissionRelease != nil {
+			d.afterEmissionRelease()
+		}
 	} else {
 		resp, sendErr = d.bus.Send(bsCtx, frame)
 	}
 	unlockReadMu()
 
-	return d.settleSendOutcome(ctx, bsCtx, transportAtIssue, startEpoch, resp, sendErr)
+	return d.settleSendOutcome(ctx, bsCtx, transportAtIssue, startEpoch, fenced, fencedEpoch, resp, sendErr)
 }
 
-func (d *RawFrameDispatcher) settleSendOutcome(ctx, bsCtx context.Context, transportAtIssue b503session.TransportKey, startEpoch uint64, resp *protocol.Frame, sendErr error) B503DispatchOutcome {
+func (d *RawFrameDispatcher) settleSendOutcome(ctx, bsCtx context.Context, transportAtIssue b503session.TransportKey, startEpoch uint64, fenced bool, fencedEpoch uint64, resp *protocol.Frame, sendErr error) B503DispatchOutcome {
 	// Stale-epoch discipline (§12.7): re-check the Manager's current
 	// epoch against the captured startEpoch BEFORE classifying or
 	// returning. A rollover during the Send window means this reply
@@ -331,6 +359,34 @@ func (d *RawFrameDispatcher) settleSendOutcome(ctx, bsCtx context.Context, trans
 	// deliberately do not consult the Manager's other state for this
 	// decision — the stored epoch alone is sufficient.
 	endEpoch := d.mgr.DispatchEpoch()
+	if endEpoch != startEpoch && fenced && fencedEpoch == startEpoch {
+		// The reply was received inside the emission fence, before the epoch
+		// advanced. Its exact native result is evidence for the obligation that
+		// sent it; the caller still sees a stale completion with no data, so it
+		// authorizes nothing in the new generation.
+		native := b503session.NativeAmbiguous
+		switch {
+		case sendErr != nil:
+			if errors.Is(sendErr, ebuserrors.ErrNACK) {
+				native = b503session.NativeNAK
+			}
+		case resp != nil:
+			native = b503session.NativeACK
+		}
+		// Only the idle timer's own disable keeps the observed bus error in the
+		// chain beside the stale completion, so its obligation keeps the real
+		// cleanup failure. An ordinary request sees the stale completion alone,
+		// which keeps its public classification and message unchanged. No
+		// transport side effect runs here: the lifecycle advance already owns that.
+		staleErr := error(errRawFrameStaleEpoch)
+		if sendErr != nil && b503session.IsAutonomousIdleCleanup(ctx) {
+			staleErr = errors.Join(errRawFrameStaleEpoch, sendErr)
+		}
+		return B503DispatchOutcome{
+			Emitted: true, Native: native,
+			Err: staleErr, Transport: transportAtIssue,
+		}
+	}
 	if endEpoch != startEpoch {
 		// Discard regardless of success/error. The waiter (Invoke
 		// caller) sees errRawFrameStaleEpoch; consumer code path treats

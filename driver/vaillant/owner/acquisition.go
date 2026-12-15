@@ -19,9 +19,8 @@ const (
 	// ConfiguredMonitorTarget is the configured live-monitor target fenced at startup.
 	ConfiguredMonitorTarget byte = 0x08
 
-	acquisitionAdapterID   = "ebus"
-	historySessionIdle     = 30 * time.Second
-	historyDispatchTimeout = 2 * time.Second
+	acquisitionAdapterID = "ebus"
+	historySessionIdle   = 30 * time.Second
 )
 
 // Acquisition is one Vaillant acquisition owner tied to its own history session.
@@ -99,9 +98,19 @@ func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	}
 	acquired.manager = newHistorySession(acquired)
 	acquired.gate = &dispatcherGate{mu: &acquired.poller.readMu}
-	acquired.dispatcher = newHistoryDispatcher(substrate, acquired.poller, acquired.manager, acquired.gate)
+	acquired.dispatcher = newHistoryDispatcher(cfg, substrate, acquired.poller, acquired.manager, acquired.gate)
 	acquired.manager.SetCleanupDispatcher(func(ctx context.Context, target byte) b503session.DispatchOutcome {
-		return InvokeB503Operation(ctx, acquired.dispatcher, target, b503.EncodeLiveMonitorMain())
+		// Only the idle timer's own disable keeps the manager's cleanup budget
+		// instead of the ordinary request timeout; cleanup that follows a failed
+		// enable or read stays on the ordinary request path.
+		if !b503session.IsAutonomousIdleCleanup(ctx) {
+			return InvokeB503Operation(ctx, acquired.dispatcher, target, b503.EncodeLiveMonitorMain())
+		}
+		outcome := acquired.dispatcher.invokeAutomaticCleanup(ctx, target, b503.EncodeLiveMonitorMain())
+		return b503session.DispatchOutcome{
+			Response: outcome.Response, Emitted: outcome.Emitted, Native: outcome.Native,
+			Err: outcome.Err, Transport: outcome.Transport,
+		}
 	})
 	return acquired
 }
@@ -119,7 +128,7 @@ func newHistorySession(acquired *Acquisition) *b503session.Manager {
 	return manager
 }
 
-func newHistoryDispatcher(substrate Substrate, poller *vaillantSemanticPoller, manager *b503session.Manager, gate sync.Locker) *RawFrameDispatcher {
+func newHistoryDispatcher(cfg Config, substrate Substrate, poller *vaillantSemanticPoller, manager *b503session.Manager, gate sync.Locker) *RawFrameDispatcher {
 	var bus b503Bus
 	if substrate.Bus != nil {
 		bus = substrate.Bus
@@ -127,7 +136,7 @@ func newHistoryDispatcher(substrate Substrate, poller *vaillantSemanticPoller, m
 	return NewRawFrameDispatcherWithSourceProvider(bus, func() (byte, bool) {
 		source, _ := poller.sourceAndCompanion()
 		return source, source != 0
-	}, gate, manager, historyDispatchTimeout)
+	}, gate, manager, cfg.SemanticRequestTimeout)
 }
 
 // Runtime returns the lifecycle runtime shared by the owner and its dispatcher.

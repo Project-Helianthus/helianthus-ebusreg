@@ -10,6 +10,46 @@ import (
 	"time"
 )
 
+// cleanupBudget is the time limit of one autonomous disable, including the
+// wait for the shared exchange gate.
+const cleanupBudget = 5 * time.Second
+
+// idleExpirySource names the cleanup obligation whose disable the idle timer
+// owns because its expiry was deferred to an admitted read.
+const idleExpirySource = "idle-expiry"
+
+type autonomousCleanupKey struct{}
+
+// IsAutonomousIdleCleanup reports whether ctx belongs to the disable the idle
+// timer sends on its own. A disable that follows a failed enable or a failed
+// read is synchronous work of a caller and does not carry the mark.
+func IsAutonomousIdleCleanup(ctx context.Context) bool {
+	marked, _ := ctx.Value(autonomousCleanupKey{}).(bool)
+	return marked
+}
+
+func withAutonomousIdleCleanup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autonomousCleanupKey{}, true)
+}
+
+// ArmIdleExpiryForTest sets the idle window of m and arms the real timer, so a
+// synthetic test reaches the manager's own timer callback from another package.
+// It is not a runtime control.
+func ArmIdleExpiryForTest(m *Manager, window time.Duration) {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	m.idleTimeout = window
+	m.armIdleTimerLocked()
+}
+
+// IdleExpiryPendingForTest reports whether the timer elapsed under an admitted
+// read and left its expiry to that read. It is not a runtime control.
+func IdleExpiryPendingForTest(m *Manager) bool {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	return m.idleExpiryPending
+}
+
 // armIdleTimerLocked (re)starts the idle-timeout timer. Safe to call
 // repeatedly; any previously-running timer is stopped first. Each call
 // increments idleTimerGen so an in-flight stale callback (stopped timer
@@ -49,6 +89,10 @@ func (m *Manager) idleTimerFired(gen uint64) {
 		// re-arm on ACK or perform one conservative cleanup on failure.
 		if pending.Kind == OperationRead {
 			m.idleExpiryPending = true
+			if m.cleanup != nil {
+				// The disable this read may trigger belongs to the expired timer.
+				m.cleanup.sourceOperationID = idleExpirySource
+			}
 		}
 		m.stateMu.Unlock()
 		return
@@ -71,7 +115,7 @@ func (m *Manager) idleTimerFired(gen uint64) {
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, attemptID)
 	m.stateMu.Unlock()
-	m.attemptCleanup(context.Background(), epoch)
+	m.attemptCleanup(withAutonomousIdleCleanup(context.Background()), epoch)
 }
 
 // idleRefreshAndDisable gives an expired owner the same one-shot rebind fence
@@ -118,7 +162,9 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 		m.stateMu.Unlock()
 		return
 	}
-	ctx, cancel := m.bindPendingContext(context.Background(), pending)
+	budgetCtx, budget := context.WithTimeout(withAutonomousIdleCleanup(context.Background()), cleanupBudget)
+	defer budget()
+	ctx, cancel := m.bindPendingContext(budgetCtx, pending)
 	defer cancel(nil)
 	outcome := dispatchOnce(withPendingOperation(ctx, pending.OperationID), pending.Target, dispatch)
 	m.stateMu.Lock()
@@ -134,6 +180,13 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 		m.createCleanupLocked(pending.Target, m.observedEpoch, pending.OperationID)
 		if m.cleanup != nil {
 			m.cleanup.TransportEpoch = m.observedEpoch
+			// A disable that entered the bus before the rollover keeps its send
+			// epoch and native result on the owner's obligation. One that never
+			// reached the bus stays unattempted, and evidence an earlier attempt
+			// already recorded is never overwritten.
+			if (pending.Emitted || outcome.Emitted) && !m.cleanup.LastAttempted && m.cleanup.Target == pending.Target {
+				m.recordIdleDispatchLocked(transport.TransportEpoch, outcome)
+			}
 		}
 		m.stateMu.Unlock()
 		return
@@ -142,12 +195,18 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 	m.releaseOwnerLocked()
 	m.state = Disabled
 	m.createCleanupLocked(pending.Target, transport.TransportEpoch, pending.OperationID)
+	m.recordIdleDispatchLocked(transport.TransportEpoch, outcome)
+	m.stateMu.Unlock()
+}
+
+// recordIdleDispatchLocked retains the autonomous disable's send epoch and exact
+// native evidence on the current obligation. Caller holds stateMu.
+func (m *Manager) recordIdleDispatchLocked(sendEpoch uint64, outcome DispatchOutcome) {
 	m.cleanup.LastAttempted = true
-	m.cleanup.LastAttemptEpoch = transport.TransportEpoch
+	m.cleanup.LastAttemptEpoch = sendEpoch
 	m.cleanup.LastEmitted = outcome.Emitted
 	m.cleanup.LastNative = outcome.Native
 	m.cleanup.LastErr = outcome.Err
-	m.stateMu.Unlock()
 }
 
 func (m *Manager) beginOwnerOperation(ctx context.Context, target byte, key *SessionKey, kind OperationKind) (*pendingOperation, error) {
@@ -300,8 +359,38 @@ func (m *Manager) clearCleanupForOperationLocked(operationID string) {
 	}
 }
 
-func (m *Manager) attemptCleanup(_ context.Context, epoch uint64) {
+// detachIdleCleanup hands the timer's disable for a failed read to a
+// manager-tracked goroutine, so the read's caller receives its original error
+// without waiting for the shared exchange gate. The obligation and the owner
+// release are already visible; the attempt acts only on the obligation named by
+// attemptID.
+func (m *Manager) detachIdleCleanup(epoch uint64, attemptID string) {
+	m.cleanupWG.Add(1)
+	go func() {
+		defer m.cleanupWG.Done()
+		m.attemptCleanupFor(withAutonomousIdleCleanup(context.Background()), epoch, attemptID)
+	}()
+}
+
+// AwaitDetachedCleanupForTest returns once every disable detached from a failed
+// read has recorded its outcome. It is not a runtime control.
+func AwaitDetachedCleanupForTest(m *Manager) {
+	m.cleanupWG.Wait()
+}
+
+func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
+	m.attemptCleanupFor(origin, epoch, "")
+}
+
+// attemptCleanupFor sends the one disable of the current obligation. A non-empty
+// expectedID names the obligation the attempt was created for; the attempt ends
+// untouched when the current obligation is another one.
+func (m *Manager) attemptCleanupFor(origin context.Context, epoch uint64, expectedID string) {
 	m.stateMu.Lock()
+	if m.cleanup != nil && expectedID != "" && m.cleanup.GatewayCleanupAttemptID != expectedID {
+		m.stateMu.Unlock()
+		return
+	}
 	if m.cleanup == nil || m.restarted || (m.cleanup.LastAttempted && m.cleanup.LastAttemptEpoch == epoch) || m.cleanupDispatch == nil {
 		m.stateMu.Unlock()
 		return
@@ -312,10 +401,32 @@ func (m *Manager) attemptCleanup(_ context.Context, epoch uint64) {
 	m.cleanup.LastAttempted = true
 	m.cleanup.TransportEpoch = epoch
 	dispatch := m.cleanupDispatch
-	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
+	if m.cleanup.withdrawn || m.transport.TransportEpoch != epoch || m.observedEpoch > epoch {
+		// The generation was withdrawn, or the transport advanced to a later
+		// epoch, before this attempt registered its pending operation: the
+		// attempt is consumed unsent for its own obligation and is never
+		// carried to the later generation. A surviving owner keeps its bound
+		// transport epoch until its explicit refresh, so the latest observed
+		// epoch is the authority for a generation that already moved on.
+		m.stateMu.Unlock()
+		m.recordCleanupOutcome(attemptID, epoch, DispatchOutcome{Err: ErrTransportDown})
+		return
+	}
+	// A disable is the idle timer's own when no emitted caller operation
+	// produced the obligation, or when the timer deferred its expiry to a
+	// failed read. A cleanup that follows an emitted enable the manager
+	// rejected, acknowledged or not, is the caller's synchronous work and never
+	// carries the idle-expiry mark.
+	autonomous := !m.cleanup.OriginEmitted || m.cleanup.sourceOperationID == idleExpirySource
+	autonomous = autonomous || (origin != nil && IsAutonomousIdleCleanup(origin))
+	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true, autonomousIdle: autonomous}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()
-	cleanupCtx, timeout := context.WithTimeout(context.Background(), 5*time.Second)
+	cleanupBase := context.Background()
+	if autonomous {
+		cleanupBase = withAutonomousIdleCleanup(cleanupBase)
+	}
+	cleanupCtx, timeout := context.WithTimeout(cleanupBase, cleanupBudget)
 	defer timeout()
 	operationCtx, cancel := m.bindPendingContext(cleanupCtx, pending)
 	defer cancel(nil)

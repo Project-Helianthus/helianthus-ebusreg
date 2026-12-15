@@ -38,26 +38,26 @@ func (m *Manager) ReadOperation(ctx context.Context, target byte, dispatch Dispa
 			m.stateMu.Unlock()
 			return nil, outcome.Err
 		}
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, outcome.Err
 	}
 	if outcome.Native != NativeACK {
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, ErrTransportDown
 	}
 	if m.state != Active || m.transport != pending.Transport || m.activeTarget != target {
-		epoch, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
+		epoch, attemptID, cleanup := m.consumeIdleExpiryAfterReadLocked(target, pending.OperationID)
 		m.stateMu.Unlock()
 		if cleanup {
-			m.attemptCleanup(context.Background(), epoch)
+			m.detachIdleCleanup(epoch, attemptID)
 		}
 		return nil, ErrTransportDown
 	}
@@ -246,11 +246,26 @@ func (m *Manager) LastRefreshTransportDown() bool {
 // OnTransportDisconnect performs owner-conditional cleanup (spec §7.4).
 // A pre-emission Enable returns directly to Idle without cleanup. Every other
 // held-owner state releases into internal Disabled with retained cleanup.
-// An ownerless state is unchanged.
+// An ownerless state is unchanged, except that a cleanup disable which has not
+// entered the bus is cancelled: it belongs to the generation being withdrawn.
+// An autonomous idle cleanup disable already admitted for emission holds the
+// emission fence until its send returns; the withdrawal then orders itself
+// after that send, so no new send starts once the withdrawal has returned and
+// the send keeps its real outcome. The wait happens without stateMu, and only
+// for that case: a held-owner withdrawal never waits for a send, and neither
+// does a withdrawal that meets the synchronous cleanup of a caller's failed
+// enable.
 func (m *Manager) OnTransportDisconnect() {
 	m.stateMu.Lock()
+	if !m.mutexHeld && m.admittedCleanupSendLocked() {
+		m.stateMu.Unlock()
+		m.emissionMu.Lock()
+		defer m.emissionMu.Unlock()
+		m.stateMu.Lock()
+	}
 	defer m.stateMu.Unlock()
 	if !m.mutexHeld {
+		m.withdrawUnsentCleanupLocked()
 		return
 	}
 	if pending := m.pendingOperation; pending != nil {
@@ -276,6 +291,35 @@ func (m *Manager) OnTransportDisconnect() {
 	epoch := m.transport.TransportEpoch
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, sourceID)
+}
+
+// admittedCleanupSendLocked reports an autonomous idle cleanup disable that was
+// admitted for emission: its send is about to start or in progress under the
+// emission fence. The synchronous cleanup of a failed enable is not included.
+func (m *Manager) admittedCleanupSendLocked() bool {
+	pending := m.pendingOperation
+	return pending != nil && pending.cleanup && pending.autonomousIdle && pending.Emitted
+}
+
+// withdrawUnsentCleanupLocked stops the ownerless cleanup disable of the
+// withdrawn generation before it reaches the bus. A queued disable is
+// invalidated like any pending operation; an obligation whose attempt has not
+// yet registered its pending operation is marked so that attempt ends unsent.
+// A disable that already entered the bus keeps its outcome, and the obligation
+// itself is retained either way.
+func (m *Manager) withdrawUnsentCleanupLocked() {
+	if pending := m.pendingOperation; pending != nil {
+		if pending.cleanup && !pending.Emitted {
+			pending.invalidated = true
+			if pending.cancel != nil {
+				pending.cancel(ErrTransportDown)
+			}
+		}
+		return
+	}
+	if m.cleanup != nil && !m.cleanup.LastAttempted {
+		m.cleanup.withdrawn = true
+	}
 }
 
 // OnEpochAdvance records the latest transport epoch. A surviving owner is
@@ -396,17 +440,18 @@ func (m *Manager) toIdleLocked() {
 // consumeIdleExpiryAfterReadLocked turns a timer that elapsed under a pending
 // read into one cleanup only when the read did not successfully extend the
 // still-current owner. Caller must hold stateMu after removing that read from
-// pendingOperation.
-func (m *Manager) consumeIdleExpiryAfterReadLocked(target byte, sourceOperationID string) (uint64, bool) {
+// pendingOperation. It returns the attempt identity of the obligation it
+// created, so the detached disable can only ever act on that obligation.
+func (m *Manager) consumeIdleExpiryAfterReadLocked(target byte, sourceOperationID string) (uint64, string, bool) {
 	if !m.idleExpiryPending {
-		return 0, false
+		return 0, "", false
 	}
 	m.idleExpiryPending = false
 	if m.state != Active || !m.mutexHeld || m.activeTarget != target {
-		return 0, false
+		return 0, "", false
 	}
 	epoch := m.transport.TransportEpoch
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, sourceOperationID)
-	return epoch, true
+	return epoch, m.cleanup.GatewayCleanupAttemptID, true
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
@@ -80,6 +81,35 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 			t.Fatalf("read of the old generation returned %+v, want the stale completion", reply)
 		}
 		assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
+	})
+	// A NAK received inside the fence of an ordinary read, with the epoch
+	// advancing before the reply is classified, is the stale completion alone:
+	// the raw bus error never reaches the public code or message, and no reply
+	// body is returned.
+	t.Run("read of the old generation with a negative acknowledgement", func(t *testing.T) {
+		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		enableHistoryDispatchMonitor(t, ctx, acquired)
+		realBus := acquired.dispatcher.bus
+		acquired.dispatcher.bus = historyDispatchSend(func(sendCtx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			if _, err := realBus.Send(sendCtx, frame); err != nil {
+				return nil, err
+			}
+			return nil, ebuserrors.ErrNACK
+		})
+		var once sync.Once
+		acquired.dispatcher.afterEmissionRelease = func() {
+			once.Do(func() { acquired.Runtime().EBusDriverActivated(3) })
+		}
+		reply, readErr := acquired.LiveMonitor(ctx, "read", "", historyDispatchTestTarget)
+		if readErr == nil {
+			t.Fatalf("read of the old generation returned %+v, want the stale completion", reply)
+		}
+		if readErr.Code != "UPSTREAM_RPC_FAILED" || readErr.Message != "b503mcp: UPSTREAM_RPC_FAILED: "+errRawFrameStaleEpoch.Error() {
+			t.Fatalf("public error = %q / %q, want the stale-epoch message alone", readErr.Code, readErr.Message)
+		}
+		if reply.RawHex != "" {
+			t.Fatalf("reply = %+v, want no data", reply)
+		}
 	})
 }
 

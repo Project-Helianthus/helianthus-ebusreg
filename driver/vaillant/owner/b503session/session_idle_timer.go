@@ -14,6 +14,10 @@ import (
 // wait for the shared exchange gate.
 const cleanupBudget = 5 * time.Second
 
+// idleExpirySource names the cleanup obligation whose disable the idle timer
+// owns because its expiry was deferred to an admitted read.
+const idleExpirySource = "idle-expiry"
+
 type autonomousCleanupKey struct{}
 
 // IsAutonomousIdleCleanup reports whether ctx belongs to the disable the idle
@@ -77,6 +81,10 @@ func (m *Manager) idleTimerFired(gen uint64) {
 		// re-arm on ACK or perform one conservative cleanup on failure.
 		if pending.Kind == OperationRead {
 			m.idleExpiryPending = true
+			if m.cleanup != nil {
+				// The disable this read may trigger belongs to the expired timer.
+				m.cleanup.sourceOperationID = idleExpirySource
+			}
 		}
 		m.stateMu.Unlock()
 		return
@@ -342,10 +350,12 @@ func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
 	m.cleanup.LastAttempted = true
 	m.cleanup.TransportEpoch = epoch
 	dispatch := m.cleanupDispatch
-	// A session whose enable was cleanly acknowledged only reaches cleanup when
-	// the idle timer expires it, directly or through an expiry deferred to a
-	// failed read; a failed or ambiguous enable is the caller's own cleanup.
-	autonomous := !m.cleanup.OriginEmitted || (m.cleanup.OriginNative == NativeACK && m.cleanup.OriginErr == nil)
+	// A disable is the idle timer's own when no emitted caller operation
+	// produced the obligation, or when the timer deferred its expiry to a
+	// failed read. A cleanup that follows an emitted enable the manager
+	// rejected, acknowledged or not, is the caller's synchronous work and never
+	// carries the idle-expiry mark.
+	autonomous := !m.cleanup.OriginEmitted || m.cleanup.sourceOperationID == idleExpirySource
 	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()

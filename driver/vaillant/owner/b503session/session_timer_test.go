@@ -391,3 +391,36 @@ func TestCleanupDispatchMarksOnlyTheIdleTimerDisable(t *testing.T) {
 		})
 	}
 }
+
+// An enable whose ACK was classified before the transport epoch advanced is
+// rejected by the manager and cleaned up synchronously for its caller. That
+// disable is not an idle expiry and must not carry the autonomous mark, which
+// would let it outlive the request deadline on the new epoch.
+func TestCleanupDispatchAfterAckedEnableEpochAdvanceIsNotMarkedAutonomous(t *testing.T) {
+	manager := New(TransportKey{TransportEpoch: 1}, 30*time.Second, nil)
+	t.Cleanup(func() { manager.ResetForRestart() })
+	marks := make(chan bool, 2)
+	manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+		marks <- IsAutonomousIdleCleanup(ctx)
+		return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 2}}
+	})
+	_, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, func(ctx context.Context, target byte) DispatchOutcome {
+		operationID, ok := PendingOperationIDFromContext(ctx)
+		if !ok || !manager.AdmitPendingEmission(operationID, target) {
+			t.Error("pending enable was not admitted")
+		}
+		manager.OnEpochAdvance(context.Background(), 2)
+		return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 1}}
+	})
+	if err == nil {
+		t.Fatal("epoch-crossed enable must be rejected")
+	}
+	select {
+	case marked := <-marks:
+		if marked {
+			t.Fatal("synchronous cleanup of a rejected acknowledged enable carries the idle-expiry mark")
+		}
+	default:
+		t.Fatal("no cleanup was dispatched")
+	}
+}

@@ -49,7 +49,7 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 				name = tc.name + "/lent"
 			}
 			t.Run(name, func(t *testing.T) {
-				ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.timeout, lent)
+				_, acquired, _, _ := newHistoryDispatchAcquisition(t, tc.timeout, lent)
 				if got := acquired.dispatcher.requestTimeout; got != tc.timeout {
 					t.Errorf("dispatcher request timeout = %v, want configured %v", got, tc.timeout)
 				}
@@ -63,12 +63,16 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 				}
 				defer cancel()
 				callerDeadline, hasCaller := caller.Deadline()
+				// The deadline is observed at the send boundary of a recording bus that
+				// answers at once, so no real bus round trip has to fit in the window.
 				var deadlines []time.Time
 				var present []bool
+				var requests [][]byte
 				acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 					got, ok := ctx.Deadline()
 					deadlines, present = append(deadlines, got), append(present, ok)
-					return bus.Send(ctx, frame)
+					requests = append(requests, slices.Clone(frame.Data))
+					return &protocol.Frame{Data: historyBody(0, 41)}, nil
 				})
 				before := time.Now()
 				_, err := acquired.ErrorHistory(caller, historyDispatchTestTarget)
@@ -94,7 +98,9 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 						t.Errorf("bus deadline = %v, %v, want within [%v, %v] (start + %v)", got, ok, before.Add(tc.want), after.Add(tc.want), tc.want)
 					}
 				}
-				assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 1, 1}})
+				if !slices.EqualFunc(requests, [][]byte{{1, 1}}, bytes.Equal) {
+					t.Errorf("bus requests = %x, want one initial history read", requests)
+				}
 			})
 		}
 	}

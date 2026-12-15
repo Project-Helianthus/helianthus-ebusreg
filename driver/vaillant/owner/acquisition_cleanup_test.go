@@ -1,0 +1,125 @@
+package owner
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
+)
+
+// enableHistoryDispatchMonitor admits the live monitor on the acquisition and
+// returns once the single enable frame is on the wire.
+func enableHistoryDispatchMonitor(t *testing.T, ctx context.Context, acquired *Acquisition) {
+	t.Helper()
+	acquired.Runtime().EBusDriverActivated(2)
+	b503session.ReleaseRestartFenceForTest(acquired.History())
+	enabled, err := acquired.LiveMonitor(ctx, "enable", "", historyDispatchTestTarget)
+	if err != nil || enabled.IssuerToken == "" {
+		t.Fatalf("enable = %+v, %v", enabled, err)
+	}
+}
+
+// awaitHistoryCleanupAttempt waits until the manager records the attempt of the
+// autonomous disable and returns the obligation it retained.
+func awaitHistoryCleanupAttempt(t *testing.T, ctx context.Context, acquired *Acquisition) b503session.CleanupObligationSnapshot {
+	t.Helper()
+	for {
+		cleanup, ok := acquired.History().CleanupObligation()
+		if _, pending := acquired.History().PendingOperation(); ok && cleanup.LastAttempted && !pending {
+			return cleanup
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("cleanup attempt did not settle: %v", ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// expireHistoryIdleTimer lets the manager's own timer callback drive the cleanup.
+func expireHistoryIdleTimer(acquired *Acquisition) {
+	b503session.ArmIdleExpiryForTest(acquired.History(), time.Millisecond)
+}
+
+// A poll that holds the shared gate past the ordinary request window must not
+// consume the autonomous disable: the one disable goes out when the gate opens,
+// and the recorded outcome is the actual one.
+func TestAcquisitionIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	enableHistoryDispatchMonitor(t, ctx, acquired)
+	acquired.LockDispatcher()
+	released := false
+	defer func() {
+		if !released {
+			acquired.UnlockDispatcher()
+		}
+	}()
+	expireHistoryIdleTimer(acquired)
+	awaitHistoryGate(t, ctx, acquired)
+	// Hold the gate until the ordinary request window is long over, still far
+	// inside the manager's cleanup budget.
+	awaitHistoryDispatch(t, ctx, time.After(3*historyDispatchSemanticBudget))
+	if cleanup, _ := acquired.History().CleanupObligation(); cleanup.LastEmitted {
+		t.Fatalf("cleanup emitted while the gate was held: %+v", cleanup)
+	}
+	acquired.UnlockDispatcher()
+	released = true
+	cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+	if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || cleanup.LastErr != nil {
+		t.Fatalf("cleanup outcome = %+v, want emitted ACK without error", cleanup)
+	}
+	if acquired.History().IsOwned() {
+		t.Fatal("session still owned after the autonomous disable")
+	}
+	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+	disable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, disable})
+}
+
+// A transport rollover while the disable waits for the gate cancels it: the
+// obligation stays retained and nothing is sent when the gate opens.
+func TestAcquisitionIdleCleanupDoesNotEmitLateAfterTransportRollover(t *testing.T) {
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	enableHistoryDispatchMonitor(t, ctx, acquired)
+	acquired.LockDispatcher()
+	released := false
+	defer func() {
+		if !released {
+			acquired.UnlockDispatcher()
+		}
+	}()
+	expireHistoryIdleTimer(acquired)
+	awaitHistoryGate(t, ctx, acquired)
+	acquired.Runtime().EBusDriverActivated(3)
+	acquired.UnlockDispatcher()
+	released = true
+	cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+	if cleanup.LastEmitted {
+		t.Fatalf("cleanup after transport loss = %+v, want no emission", cleanup)
+	}
+	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable})
+}
+
+// The cleanup budget cancelling a disable that still waits for the gate leaves
+// nothing to send when the gate opens, whatever the ordinary request timeout.
+func TestAutomaticCleanupDispatchNotEmittedAfterCancellation(t *testing.T) {
+	for _, timeout := range []time.Duration{0, historyDispatchSemanticBudget} {
+		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, timeout, false)
+		acquired.LockDispatcher()
+		cleanupCtx, cancel := context.WithCancel(ctx)
+		done := make(chan B503DispatchOutcome, 1)
+		go func() {
+			done <- acquired.dispatcher.invokeAutomaticCleanup(cleanupCtx, historyDispatchTestTarget, []byte{0, 3})
+		}()
+		awaitHistoryGate(t, ctx, acquired)
+		cancel()
+		acquired.UnlockDispatcher()
+		outcome := awaitHistoryDispatch(t, ctx, done)
+		if outcome.Emitted || outcome.Err == nil {
+			t.Fatalf("timeout %v: outcome after cancellation = %+v, want an unsent error", timeout, outcome)
+		}
+		assertHistoryWireRequests(t, ctx, bus, wire, nil)
+	}
+}

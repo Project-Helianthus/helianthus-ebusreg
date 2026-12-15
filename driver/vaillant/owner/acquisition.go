@@ -100,7 +100,13 @@ func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	acquired.gate = &dispatcherGate{mu: &acquired.poller.readMu}
 	acquired.dispatcher = newHistoryDispatcher(cfg, substrate, acquired.poller, acquired.manager, acquired.gate)
 	acquired.manager.SetCleanupDispatcher(func(ctx context.Context, target byte) b503session.DispatchOutcome {
-		return InvokeB503Operation(ctx, acquired.dispatcher, target, b503.EncodeLiveMonitorMain())
+		// Automatic cleanup is separate from the public branch: it keeps the
+		// manager's own cleanup budget instead of the ordinary request timeout.
+		outcome := acquired.dispatcher.invokeAutomaticCleanup(ctx, target, b503.EncodeLiveMonitorMain())
+		return b503session.DispatchOutcome{
+			Response: outcome.Response, Emitted: outcome.Emitted, Native: outcome.Native,
+			Err: outcome.Err, Transport: outcome.Transport,
+		}
 	})
 	return acquired
 }

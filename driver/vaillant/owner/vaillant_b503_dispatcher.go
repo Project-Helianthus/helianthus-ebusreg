@@ -186,6 +186,19 @@ func (d *RawFrameDispatcher) Invoke(ctx context.Context, target byte, payload []
 }
 
 func (d *RawFrameDispatcher) invokeB503Outcome(ctx context.Context, target byte, payload []byte) B503DispatchOutcome {
+	return d.dispatchB503(ctx, target, payload, true)
+}
+
+// invokeAutomaticCleanup sends the session manager's autonomous disable. It
+// shares the lock, source, lifecycle and pre-send checks of every request, but
+// its time limit is the manager's cleanup budget carried by ctx, not the
+// ordinary request timeout: a short request window must not expire while the
+// shared gate is held and so consume the per-epoch cleanup attempt unsent.
+func (d *RawFrameDispatcher) invokeAutomaticCleanup(ctx context.Context, target byte, payload []byte) B503DispatchOutcome {
+	return d.dispatchB503(ctx, target, payload, false)
+}
+
+func (d *RawFrameDispatcher) dispatchB503(ctx context.Context, target byte, payload []byte, applyRequestTimeout bool) B503DispatchOutcome {
 	if d == nil || d.bus == nil || d.mgr == nil {
 		return B503DispatchOutcome{Err: errRawFrameMisconfigured}
 	}
@@ -235,7 +248,7 @@ func (d *RawFrameDispatcher) invokeB503Outcome(ctx context.Context, target byte,
 	// regardless — whichever fires first wins.
 	bsCtx := ctx
 	var cancel context.CancelFunc
-	if d.requestTimeout > 0 {
+	if applyRequestTimeout && d.requestTimeout > 0 {
 		bsCtx, cancel = context.WithTimeout(ctx, d.requestTimeout)
 		defer cancel()
 	}

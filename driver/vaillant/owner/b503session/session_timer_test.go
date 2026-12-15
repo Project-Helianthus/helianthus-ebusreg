@@ -303,3 +303,48 @@ func TestOperationIdleExpiryAfterAdmittedReadFailureRunsOneCleanup(t *testing.T)
 	default:
 	}
 }
+
+// Both autonomous disables carry the manager's cleanup budget: the direct one
+// and the one that first rebinds an owner whose transport advanced.
+func TestOperationIdleCleanupDispatchCarriesCleanupBudget(t *testing.T) {
+	for _, refreshed := range []bool{false, true} {
+		name := "direct"
+		if refreshed {
+			name = "after rebind"
+		}
+		t.Run(name, func(t *testing.T) {
+			refresh := func(context.Context) (TransportKey, error) { return TransportKey{TransportEpoch: 2}, nil }
+			manager := New(TransportKey{}, 30*time.Second, refresh)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			deadlines := make(chan time.Time, 1)
+			manager.SetCleanupDispatcher(func(ctx context.Context, _ byte) DispatchOutcome {
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					deadline = time.Time{}
+				}
+				deadlines <- deadline
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{TransportEpoch: 2}}
+			})
+			ack := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			}
+			if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			if refreshed {
+				manager.OnEpochAdvance(context.Background(), 2)
+			}
+			before := time.Now()
+			manager.idleTimerFired(idleTimerGeneration(manager))
+			after := time.Now()
+			select {
+			case deadline := <-deadlines:
+				if deadline.Before(before.Add(cleanupBudget)) || deadline.After(after.Add(cleanupBudget)) {
+					t.Fatalf("cleanup deadline = %v, want within [%v, %v] (start + cleanup budget)", deadline, before.Add(cleanupBudget), after.Add(cleanupBudget))
+				}
+			default:
+				t.Fatal("idle expiry sent no cleanup")
+			}
+		})
+	}
+}

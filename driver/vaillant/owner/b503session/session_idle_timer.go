@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+// cleanupBudget is the time limit of one autonomous disable, including the
+// wait for the shared exchange gate.
+const cleanupBudget = 5 * time.Second
+
+// ArmIdleExpiryForTest sets the idle window of m and arms the real timer, so a
+// synthetic test reaches the manager's own timer callback from another package.
+// It is not a runtime control.
+func ArmIdleExpiryForTest(m *Manager, window time.Duration) {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	m.idleTimeout = window
+	m.armIdleTimerLocked()
+}
+
 // armIdleTimerLocked (re)starts the idle-timeout timer. Safe to call
 // repeatedly; any previously-running timer is stopped first. Each call
 // increments idleTimerGen so an in-flight stale callback (stopped timer
@@ -118,7 +132,9 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 		m.stateMu.Unlock()
 		return
 	}
-	ctx, cancel := m.bindPendingContext(context.Background(), pending)
+	budgetCtx, budget := context.WithTimeout(context.Background(), cleanupBudget)
+	defer budget()
+	ctx, cancel := m.bindPendingContext(budgetCtx, pending)
 	defer cancel(nil)
 	outcome := dispatchOnce(withPendingOperation(ctx, pending.OperationID), pending.Target, dispatch)
 	m.stateMu.Lock()
@@ -315,7 +331,7 @@ func (m *Manager) attemptCleanup(_ context.Context, epoch uint64) {
 	pending := &pendingOperation{PendingOperationSnapshot: PendingOperationSnapshot{OperationID: newCleanupAttemptID(), Kind: OperationDisable, Target: target, Transport: m.transport}, cleanup: true}
 	m.pendingOperation = pending
 	m.stateMu.Unlock()
-	cleanupCtx, timeout := context.WithTimeout(context.Background(), 5*time.Second)
+	cleanupCtx, timeout := context.WithTimeout(context.Background(), cleanupBudget)
 	defer timeout()
 	operationCtx, cancel := m.bindPendingContext(cleanupCtx, pending)
 	defer cancel(nil)

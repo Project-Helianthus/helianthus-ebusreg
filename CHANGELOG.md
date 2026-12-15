@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add `Factory.BusSnapshot(key)`, which returns the running owned instance's bus
+  summary, retained messages and periodicity entries as one JSON document taken
+  from a single call to the acquisition's snapshot, so a host reading the
+  summary counts and the unfiltered lists sees one coherent state while
+  observations arrive. It follows the unknown, not-running and lent-substrate
+  behavior of the existing bus reads, adds no collector and no bus traffic, and
+  leaves the individual reads and the identification, specimen and metrics
+  surfaces unchanged.
 - Let the driver interrupt a pending ENH read when it withdraws or stops an
   instance that owns its connection. A bus worker blocked in an arbitration
   request whose reply a silent adapter withholds no longer holds the stop for the

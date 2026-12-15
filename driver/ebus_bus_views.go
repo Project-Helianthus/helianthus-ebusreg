@@ -8,6 +8,26 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// BusSnapshot returns the running instance's bus summary, retained messages and
+// periodicity entries as one JSON document taken from a single call to the
+// acquisition's BusSnapshot, so the summary counts, the message list and the
+// periodicity entries describe the same moment even while observations arrive.
+// The document is the JSON encoding of the engine snapshot: an object with the
+// fields "summary", "messages" and "periodicity", whose values are encoded as
+// BusSummary, BusMessages and BusPeriodicity encode them, except that the
+// engine omits "messages" and "periodicity" when they are empty. The bytes are
+// owned by the caller and never change after the call returns. The same errors
+// as BusSummary are returned for an unknown key, an instance that is not
+// running and an instance on a lent substrate. The call adds no bus traffic and
+// no collector; identification evidence, specimens and metrics stay separate.
+func (f *Factory) BusSnapshot(key string) ([]byte, error) {
+	acquired, err := f.runningBusAcquisition(key)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(acquired.BusSnapshot())
+}
+
 // BusSummary returns the running instance's bus summary as JSON.
 func (f *Factory) BusSummary(key string) ([]byte, error) {
 	acquired, err := f.runningBusAcquisition(key)

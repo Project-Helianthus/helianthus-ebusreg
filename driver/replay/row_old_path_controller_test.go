@@ -252,14 +252,17 @@ func compareViewShape(t *testing.T, path string, shape semdriver.ViewType, got, 
 	if got != nil {
 		current = decodeJSON[map[string]json.RawMessage](t, got)
 	}
+	// The view qualifies record names, while the field mapping and Member.Local use local names.
+	localRecord := strings.TrimPrefix(shape.Name, "ebusreg_")
+	recordFields := fields[localRecord]
 	compared := 0
-	names := make([]string, 0, len(fields[shape.Name]))
-	for name := range fields[shape.Name] {
+	names := make([]string, 0, len(recordFields))
+	for name := range recordFields {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		oldField, paired := old[fields[shape.Name][name]]
+		oldField, paired := old[recordFields[name]]
 		if !paired {
 			continue
 		}
@@ -271,7 +274,7 @@ func compareViewShape(t *testing.T, path string, shape semdriver.ViewType, got, 
 				continue
 			}
 		}
-		compareViewShape(t, childPath, types[semdriver.MemberID(shape.Name+"."+name)], current[name], oldField, types, fields, result)
+		compareViewShape(t, childPath, types[semdriver.MemberID(localRecord+"."+name)], current[name], oldField, types, fields, result)
 	}
 	if got != nil && compared == 0 {
 		t.Errorf("%s compared zero paired fields", path)

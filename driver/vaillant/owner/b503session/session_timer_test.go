@@ -424,3 +424,115 @@ func TestCleanupDispatchAfterAckedEnableEpochAdvanceIsNotMarkedAutonomous(t *tes
 		t.Fatal("no cleanup was dispatched")
 	}
 }
+
+// ackedActiveManager returns a manager whose enable was acknowledged, so it
+// holds an owner and a retained obligation, with the given cleanup dispatcher.
+func ackedActiveManager(t *testing.T, cleanup DispatchFunc) *Manager {
+	t.Helper()
+	manager := New(TransportKey{}, 30*time.Second, nil)
+	t.Cleanup(func() { manager.ResetForRestart() })
+	manager.SetCleanupDispatcher(cleanup)
+	ack := func(context.Context, byte) DispatchOutcome {
+		return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+	}
+	if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	return manager
+}
+
+// A withdrawal of the current generation cancels the ownerless idle disable
+// that is queued but not emitted, and the obligation keeps the unsent outcome.
+// A disable that already entered the bus keeps its emitted outcome.
+func TestOperationWithdrawalCancelsQueuedIdleCleanup(t *testing.T) {
+	for _, emitted := range []bool{false, true} {
+		name := "queued disable"
+		if emitted {
+			name = "disable already emitted"
+		}
+		t.Run(name, func(t *testing.T) {
+			queued, release := make(chan struct{}), make(chan struct{})
+			var manager *Manager
+			var sent int
+			manager = ackedActiveManager(t, func(ctx context.Context, target byte) DispatchOutcome {
+				close(queued)
+				<-release
+				operationID, _ := PendingOperationIDFromContext(ctx)
+				if err := ctx.Err(); err != nil {
+					return DispatchOutcome{Err: context.Cause(ctx)}
+				}
+				if !manager.AdmitPendingEmission(operationID, target) {
+					return DispatchOutcome{Err: ErrTransportDown}
+				}
+				sent++
+				return DispatchOutcome{Emitted: true, Native: NativeACK}
+			})
+			done := make(chan struct{})
+			go func() {
+				manager.idleTimerFired(idleTimerGeneration(manager))
+				close(done)
+			}()
+			<-queued
+			if emitted {
+				// Entering the bus first: the later withdrawal must not rewrite it.
+				pending, ok := manager.PendingOperation()
+				if !ok || !manager.AdmitPendingEmission(pending.OperationID, pending.Target) {
+					t.Fatalf("queued disable was not admitted: %+v, %t", pending, ok)
+				}
+			}
+			manager.OnTransportDisconnect()
+			close(release)
+			<-done
+			cleanup, ok := manager.CleanupObligation()
+			if !ok || !cleanup.LastAttempted {
+				t.Fatalf("obligation = %+v, %t, want a retained attempted obligation", cleanup, ok)
+			}
+			if emitted {
+				if !cleanup.LastEmitted || cleanup.LastNative != NativeACK || cleanup.LastErr != nil {
+					t.Fatalf("outcome = %+v, want the emitted ACK retained", cleanup)
+				}
+				return
+			}
+			if sent != 0 || cleanup.LastEmitted || !errors.Is(cleanup.LastErr, ErrTransportDown) {
+				t.Fatalf("outcome = %+v after %d sends, want unsent ErrTransportDown", cleanup, sent)
+			}
+		})
+	}
+}
+
+// A withdrawal between the creation of the obligation and the registration of
+// its pending operation ends that attempt unsent, without calling the
+// dispatcher, and consumes the attempt once. An ownerless manager with no
+// obligation stays as it is.
+func TestOperationWithdrawalBeforeCleanupAttemptRegisters(t *testing.T) {
+	calls := 0
+	manager := ackedActiveManager(t, func(context.Context, byte) DispatchOutcome {
+		calls++
+		return DispatchOutcome{Emitted: true, Native: NativeACK}
+	})
+	manager.stateMu.Lock()
+	epoch := manager.transport.TransportEpoch
+	manager.toDisabledLocked()
+	manager.createCleanupLocked(idleTimerOperationTarget, epoch, "gap")
+	manager.stateMu.Unlock()
+	if _, ok := manager.CleanupObligation(); !ok {
+		t.Fatal("no obligation to withdraw")
+	}
+	manager.OnTransportDisconnect()
+	manager.attemptCleanup(context.Background(), epoch)
+	manager.attemptCleanup(context.Background(), epoch)
+	cleanup, ok := manager.CleanupObligation()
+	if !ok || !cleanup.LastAttempted || cleanup.LastEmitted || !errors.Is(cleanup.LastErr, ErrTransportDown) || cleanup.LastAttemptEpoch != epoch {
+		t.Fatalf("obligation = %+v, %t, want one unsent ErrTransportDown attempt", cleanup, ok)
+	}
+	if calls != 0 {
+		t.Fatalf("cleanup dispatcher called %d times after withdrawal, want none", calls)
+	}
+
+	idle := New(TransportKey{}, 30*time.Second, nil)
+	t.Cleanup(func() { idle.ResetForRestart() })
+	idle.OnTransportDisconnect()
+	if _, ok := idle.CleanupObligation(); ok || idle.State() != Idle {
+		t.Fatalf("ownerless withdrawal left state %v, obligation=%t, want Idle without cleanup", idle.State(), ok)
+	}
+}

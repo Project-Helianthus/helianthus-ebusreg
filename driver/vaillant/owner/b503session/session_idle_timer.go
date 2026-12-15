@@ -42,6 +42,14 @@ func ArmIdleExpiryForTest(m *Manager, window time.Duration) {
 	m.armIdleTimerLocked()
 }
 
+// IdleExpiryPendingForTest reports whether the timer elapsed under an admitted
+// read and left its expiry to that read. It is not a runtime control.
+func IdleExpiryPendingForTest(m *Manager) bool {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	return m.idleExpiryPending
+}
+
 // armIdleTimerLocked (re)starts the idle-timeout timer. Safe to call
 // repeatedly; any previously-running timer is stopped first. Each call
 // increments idleTimerGen so an in-flight stale callback (stopped timer
@@ -350,6 +358,13 @@ func (m *Manager) attemptCleanup(origin context.Context, epoch uint64) {
 	m.cleanup.LastAttempted = true
 	m.cleanup.TransportEpoch = epoch
 	dispatch := m.cleanupDispatch
+	if m.cleanup.withdrawn {
+		// The generation was withdrawn before this attempt registered its
+		// pending operation: the attempt is consumed unsent.
+		m.stateMu.Unlock()
+		m.recordCleanupOutcome(attemptID, epoch, DispatchOutcome{Err: ErrTransportDown})
+		return
+	}
 	// A disable is the idle timer's own when no emitted caller operation
 	// produced the obligation, or when the timer deferred its expiry to a
 	// failed read. A cleanup that follows an emitted enable the manager

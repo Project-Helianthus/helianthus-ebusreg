@@ -1,11 +1,18 @@
 package owner
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 )
@@ -183,4 +190,231 @@ func TestAcquisitionDeferredIdleCleanupSurvivesHeldPollPastRequestWindow(t *test
 	}
 	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
 	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
+}
+
+// heldGate makes the nth acquisition of the dispatcher lock report itself and
+// wait for an explicit release before it contends for the shared gate.
+type heldGate struct {
+	inner   sync.Locker
+	n       atomic.Int32
+	holdAt  int32
+	entered chan struct{}
+	release func()
+	wait    chan struct{}
+}
+
+func newHeldGate(t *testing.T, inner sync.Locker, holdAt int32) *heldGate {
+	t.Helper()
+	g := &heldGate{inner: inner, holdAt: holdAt, entered: make(chan struct{}), wait: make(chan struct{})}
+	g.release = sync.OnceFunc(func() { close(g.wait) })
+	t.Cleanup(g.release)
+	return g
+}
+
+func (g *heldGate) Lock() {
+	if g.n.Add(1) == g.holdAt {
+		close(g.entered)
+		<-g.wait
+	}
+	g.inner.Lock()
+}
+
+func (g *heldGate) Unlock() { g.inner.Unlock() }
+
+// A withdrawal of the current generation cancels the ownerless idle disable that
+// still waits behind the poll lock, with no further activation: the lock opening
+// later sends nothing and the obligation stays retained. A withdrawal of an
+// earlier generation leaves it alone and the disable goes out.
+func TestAcquisitionIdleCleanupCurrentWithdrawalCancelsHeldDisable(t *testing.T) {
+	for _, current := range []bool{true, false} {
+		name := "stale generation"
+		if current {
+			name = "current generation"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+			enableHistoryDispatchMonitor(t, ctx, acquired)
+			acquired.LockDispatcher()
+			released := false
+			defer func() {
+				if !released {
+					acquired.UnlockDispatcher()
+				}
+			}()
+			expireHistoryIdleTimer(acquired)
+			awaitHistoryGate(t, ctx, acquired)
+			if current {
+				acquired.Runtime().EBusDriverWithdrawn(2)
+			} else {
+				acquired.Runtime().EBusDriverWithdrawn(1)
+			}
+			// Hold the lock past the ordinary request window, as a long poll exchange.
+			awaitHistoryDispatch(t, ctx, time.After(2*historyDispatchSemanticBudget))
+			acquired.UnlockDispatcher()
+			released = true
+			cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+			enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+			if !current {
+				if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || cleanup.LastErr != nil {
+					t.Fatalf("cleanup after stale withdrawal = %+v, want emitted ACK", cleanup)
+				}
+				assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
+				return
+			}
+			if cleanup.LastEmitted || cleanup.LastErr == nil || cleanup.Target != historyDispatchTestTarget {
+				t.Fatalf("cleanup after current withdrawal = %+v, want an unsent attempt on the retained obligation", cleanup)
+			}
+			if acquired.History().IsOwned() {
+				t.Fatal("session owned after withdrawal")
+			}
+			assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable})
+		})
+	}
+}
+
+// An idle expiry deferred to a failing public read keeps the one disable the
+// timer owes, with the manager's cleanup budget and not the caller's deadline
+// or the request window. Without an elapsed timer the failing read triggers no
+// disable. The read result, the frames on the wire and the retained outcome are
+// asserted exactly; the gate is held by events, not long sleeps.
+func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
+	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
+	for _, tc := range []struct {
+		name       string
+		configured time.Duration
+		caller     time.Duration // 0: the test context
+		emitted    bool          // the read reaches the bus and fails there
+		timer      bool          // the idle timer elapsed under the read
+		readText   string
+	}{
+		{name: "unsent read past the caller deadline", configured: historyDispatchGenerousBudget, caller: 50 * time.Millisecond, timer: true, readText: "context deadline exceeded"},
+		{name: "unsent read past the registered timeout", configured: historyDispatchSemanticBudget, timer: true, readText: "context deadline exceeded"},
+		{name: "emitted read failure", configured: historyDispatchGenerousBudget, emitted: true, timer: true, readText: "synthetic read failure"},
+		{name: "unsent read past the caller deadline, no elapsed timer", configured: historyDispatchGenerousBudget, caller: 50 * time.Millisecond, readText: "context deadline exceeded"},
+		{name: "emitted read failure, no elapsed timer", configured: historyDispatchGenerousBudget, emitted: true, readText: "synthetic read failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.configured, false)
+			gate := newHeldGate(t, acquired.gate, 3) // enable, read, then the disable
+			acquired.dispatcher.readMu = gate
+			enableHistoryDispatchMonitor(t, ctx, acquired)
+
+			var mu sync.Mutex
+			var sends [][]byte
+			inSend, proceed := make(chan struct{}), make(chan struct{})
+			releaseRead := sync.OnceFunc(func() { close(proceed) })
+			t.Cleanup(releaseRead)
+			realBus := acquired.dispatcher.bus
+			acquired.dispatcher.bus = historyDispatchSend(func(sendCtx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				mu.Lock()
+				sends = append(sends, append([]byte{frame.Source, frame.Target, frame.Primary, frame.Secondary, byte(len(frame.Data))}, frame.Data...))
+				first := len(sends) == 1
+				mu.Unlock()
+				if tc.emitted && first {
+					close(inSend)
+					<-proceed
+					return nil, errors.New("synthetic read failure")
+				}
+				return realBus.Send(sendCtx, frame)
+			})
+
+			caller, cancel := ctx, context.CancelFunc(func() {})
+			if tc.caller != 0 {
+				caller, cancel = context.WithTimeout(ctx, tc.caller)
+			}
+			defer cancel()
+			if tc.caller != 0 && tc.caller >= tc.configured {
+				t.Fatalf("caller deadline %v must expire before the registered timeout %v", tc.caller, tc.configured)
+			}
+			readDone := make(chan *B503ReadError, 1)
+			if !tc.emitted {
+				acquired.LockDispatcher()
+			}
+			released := tc.emitted
+			defer func() {
+				if !released {
+					acquired.UnlockDispatcher()
+				}
+			}()
+			go func() {
+				_, err := acquired.LiveMonitor(caller, "read", "", historyDispatchTestTarget)
+				readDone <- err
+			}()
+			if tc.emitted {
+				awaitHistoryDispatch(t, ctx, inSend)
+			} else {
+				awaitHistoryGate(t, ctx, acquired)
+			}
+			if tc.timer {
+				expireHistoryIdleTimer(acquired)
+				for !b503session.IdleExpiryPendingForTest(acquired.History()) {
+					if err := ctx.Err(); err != nil {
+						t.Fatalf("idle timer did not elapse under the read: %v", err)
+					}
+					runtime.Gosched()
+				}
+			}
+			if !tc.emitted {
+				// The read waits behind the held gate until the window that bounds it is
+				// over: the caller deadline, or the registered timeout.
+				if tc.caller != 0 {
+					awaitHistoryDispatch(t, ctx, caller.Done())
+				} else {
+					awaitHistoryDispatch(t, ctx, time.After(2*tc.configured))
+				}
+				acquired.UnlockDispatcher()
+				released = true
+			} else {
+				releaseRead()
+			}
+			if tc.timer {
+				// The failing read performs the timer's disable before it returns, so
+				// the disable waits for the gate past every window of the read.
+				awaitHistoryDispatch(t, ctx, gate.entered)
+				if cleanup, _ := acquired.History().CleanupObligation(); cleanup.LastEmitted {
+					t.Fatalf("cleanup emitted while the gate was held: %+v", cleanup)
+				}
+				if tc.caller == 0 && !tc.emitted {
+					awaitHistoryDispatch(t, ctx, time.After(2*tc.configured))
+				}
+				gate.release()
+			}
+			readErr := awaitHistoryDispatch(t, ctx, readDone)
+			if readErr == nil || readErr.Code != "UPSTREAM_RPC_FAILED" || !strings.Contains(readErr.Message, tc.readText) {
+				t.Fatalf("read result = %v, want UPSTREAM_RPC_FAILED containing %q", readErr, tc.readText)
+			}
+			wantSends := [][]byte(nil)
+			if tc.emitted {
+				wantSends = append(wantSends, enable)
+			}
+			if !tc.timer {
+				cleanup, ok := acquired.History().CleanupObligation()
+				if !ok || cleanup.LastAttempted || !acquired.History().IsOwned() || acquired.History().State() != b503session.Active {
+					t.Fatalf("session after a failing read without an elapsed timer = %+v (present=%t) state %v, want the owner and its obligation untouched",
+						cleanup, ok, acquired.History().State())
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if !slices.EqualFunc(sends, wantSends, bytes.Equal) {
+					t.Fatalf("dispatcher sends = %x, want %x", sends, wantSends)
+				}
+				assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable})
+				return
+			}
+			cleanup := awaitHistoryCleanupAttempt(t, ctx, acquired)
+			if !cleanup.LastEmitted || cleanup.LastNative != b503session.NativeACK || cleanup.LastErr != nil || !cleanup.OriginEmitted {
+				t.Fatalf("deferred cleanup outcome = %+v, want emitted ACK without error", cleanup)
+			}
+			if acquired.History().IsOwned() {
+				t.Fatal("session still owned after the deferred disable")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			wantSends = append(wantSends, enable)
+			if !slices.EqualFunc(sends, wantSends, bytes.Equal) {
+				t.Fatalf("dispatcher sends = %x, want %x", sends, wantSends)
+			}
+			assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, enable})
+		})
+	}
 }

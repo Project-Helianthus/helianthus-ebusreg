@@ -246,11 +246,13 @@ func (m *Manager) LastRefreshTransportDown() bool {
 // OnTransportDisconnect performs owner-conditional cleanup (spec §7.4).
 // A pre-emission Enable returns directly to Idle without cleanup. Every other
 // held-owner state releases into internal Disabled with retained cleanup.
-// An ownerless state is unchanged.
+// An ownerless state is unchanged, except that a cleanup disable which has not
+// entered the bus is cancelled: it belongs to the generation being withdrawn.
 func (m *Manager) OnTransportDisconnect() {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	if !m.mutexHeld {
+		m.withdrawUnsentCleanupLocked()
 		return
 	}
 	if pending := m.pendingOperation; pending != nil {
@@ -276,6 +278,27 @@ func (m *Manager) OnTransportDisconnect() {
 	epoch := m.transport.TransportEpoch
 	m.toDisabledLocked()
 	m.createCleanupLocked(target, epoch, sourceID)
+}
+
+// withdrawUnsentCleanupLocked stops the ownerless cleanup disable of the
+// withdrawn generation before it reaches the bus. A queued disable is
+// invalidated like any pending operation; an obligation whose attempt has not
+// yet registered its pending operation is marked so that attempt ends unsent.
+// A disable that already entered the bus keeps its outcome, and the obligation
+// itself is retained either way.
+func (m *Manager) withdrawUnsentCleanupLocked() {
+	if pending := m.pendingOperation; pending != nil {
+		if pending.cleanup && !pending.Emitted {
+			pending.invalidated = true
+			if pending.cancel != nil {
+				pending.cancel(ErrTransportDown)
+			}
+		}
+		return
+	}
+	if m.cleanup != nil && !m.cleanup.LastAttempted {
+		m.cleanup.withdrawn = true
+	}
 }
 
 // OnEpochAdvance records the latest transport epoch. A surviving owner is

@@ -99,6 +99,10 @@ type CleanupObligationSnapshot struct {
 type cleanupObligation struct {
 	CleanupObligationSnapshot
 	sourceOperationID string
+	// withdrawn records that the current generation was withdrawn after the
+	// obligation was created and before its first attempt registered a pending
+	// operation. That attempt then ends unsent instead of reaching the bus.
+	withdrawn bool
 }
 
 // OperationKind identifies the native lifecycle operation currently admitted

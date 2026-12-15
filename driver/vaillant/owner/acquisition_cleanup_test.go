@@ -88,6 +88,42 @@ func TestAcquisitionIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
 	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{enable, disable})
 }
 
+// The autonomous disable reaches the bus with the manager's cleanup budget as
+// its deadline, whatever shorter request window is configured, so a poll that
+// releases the gate later than that window cannot consume it unsent. The
+// deadline is read at the send boundary, with no wait on a real-time hold.
+func TestAcquisitionIdleCleanupBusDeadlineIsCleanupBudget(t *testing.T) {
+	const cleanupBudget = 5 * time.Second // b503session cleanup budget
+	for _, lent := range []bool{false, true} {
+		name := "owned"
+		if lent {
+			name = "lent"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, lent)
+			enableHistoryDispatchMonitor(t, ctx, acquired)
+			deadlines := make(chan time.Time, 1)
+			acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				got, ok := ctx.Deadline()
+				if !ok {
+					got = time.Time{}
+				}
+				deadlines <- got
+				return &protocol.Frame{Data: []byte{1, 0}}, nil
+			})
+			before := time.Now()
+			expireHistoryIdleTimer(acquired)
+			got := awaitHistoryDispatch(t, ctx, deadlines)
+			after := time.Now()
+			if got.Before(before.Add(cleanupBudget)) || got.After(after.Add(cleanupBudget)) {
+				t.Fatalf("cleanup bus deadline = %v, want within [%v, %v] (start + cleanup budget, not the %v request window)",
+					got, before.Add(cleanupBudget), after.Add(cleanupBudget), historyDispatchSemanticBudget)
+			}
+			awaitHistoryCleanupAttempt(t, ctx, acquired)
+		})
+	}
+}
+
 // A transport rollover while the disable waits for the gate cancels it: the
 // obligation stays retained and nothing is sent when the gate opens.
 func TestAcquisitionIdleCleanupDoesNotEmitLateAfterTransportRollover(t *testing.T) {

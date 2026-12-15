@@ -180,6 +180,13 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 		m.createCleanupLocked(pending.Target, m.observedEpoch, pending.OperationID)
 		if m.cleanup != nil {
 			m.cleanup.TransportEpoch = m.observedEpoch
+			// A disable that entered the bus before the rollover keeps its send
+			// epoch and native result on the owner's obligation. One that never
+			// reached the bus stays unattempted, and evidence an earlier attempt
+			// already recorded is never overwritten.
+			if (pending.Emitted || outcome.Emitted) && !m.cleanup.LastAttempted && m.cleanup.Target == pending.Target {
+				m.recordIdleDispatchLocked(transport.TransportEpoch, outcome)
+			}
 		}
 		m.stateMu.Unlock()
 		return
@@ -188,12 +195,18 @@ func (m *Manager) idleRefreshAndDisable(pending *pendingOperation, attemptedEpoc
 	m.releaseOwnerLocked()
 	m.state = Disabled
 	m.createCleanupLocked(pending.Target, transport.TransportEpoch, pending.OperationID)
+	m.recordIdleDispatchLocked(transport.TransportEpoch, outcome)
+	m.stateMu.Unlock()
+}
+
+// recordIdleDispatchLocked retains the autonomous disable's send epoch and exact
+// native evidence on the current obligation. Caller holds stateMu.
+func (m *Manager) recordIdleDispatchLocked(sendEpoch uint64, outcome DispatchOutcome) {
 	m.cleanup.LastAttempted = true
-	m.cleanup.LastAttemptEpoch = transport.TransportEpoch
+	m.cleanup.LastAttemptEpoch = sendEpoch
 	m.cleanup.LastEmitted = outcome.Emitted
 	m.cleanup.LastNative = outcome.Native
 	m.cleanup.LastErr = outcome.Err
-	m.stateMu.Unlock()
 }
 
 func (m *Manager) beginOwnerOperation(ctx context.Context, target byte, key *SessionKey, kind OperationKind) (*pendingOperation, error) {

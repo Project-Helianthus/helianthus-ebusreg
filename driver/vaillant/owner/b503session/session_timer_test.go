@@ -425,3 +425,57 @@ func TestCleanupDispatchAfterAckedEnableEpochAdvanceIsNotMarkedAutonomous(t *tes
 		t.Fatal("no cleanup was dispatched")
 	}
 }
+
+// An autonomous disable that entered the bus after a successful rebind keeps
+// its send epoch and native result when the epoch advances before the manager
+// records the outcome. The obligation itself moves to the later epoch.
+func TestIdleDisableAfterRebindKeepsOutcomeWhenEpochAdvancesAfterSend(t *testing.T) {
+	ambiguous := errors.New("disable reply lost")
+	for _, tc := range []struct {
+		name   string
+		native NativeResult
+		err    error
+	}{
+		{"ack", NativeACK, nil},
+		{"nak", NativeNAK, nil},
+		{"ambiguous", NativeAmbiguous, ambiguous},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			refresh := func(context.Context) (TransportKey, error) { return TransportKey{TransportEpoch: 2}, nil }
+			manager := New(TransportKey{}, 30*time.Second, refresh)
+			t.Cleanup(func() { manager.ResetForRestart() })
+			manager.SetCleanupDispatcher(func(ctx context.Context, target byte) DispatchOutcome {
+				operationID, ok := PendingOperationIDFromContext(ctx)
+				if !ok {
+					t.Error("cleanup dispatch has no pending operation")
+					return DispatchOutcome{Err: ErrTransportDown}
+				}
+				release, admitted := manager.BeginPendingEmission(operationID, target)
+				if !admitted {
+					t.Error("disable was not admitted before the rollover")
+					return DispatchOutcome{Err: ErrTransportDown}
+				}
+				release()
+				manager.OnEpochAdvance(context.Background(), 3)
+				return DispatchOutcome{Emitted: true, Native: tc.native, Err: tc.err, Transport: TransportKey{TransportEpoch: 2}}
+			})
+			ack := func(context.Context, byte) DispatchOutcome {
+				return DispatchOutcome{Emitted: true, Native: NativeACK, Transport: TransportKey{}}
+			}
+			if _, err := manager.EnableOperation(context.Background(), idleTimerOperationTarget, ack); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			manager.OnEpochAdvance(context.Background(), 2)
+			manager.idleTimerFired(idleTimerGeneration(manager))
+			cleanup, ok := manager.CleanupObligation()
+			if !ok || cleanup.Target != idleTimerOperationTarget || cleanup.TransportEpoch != 3 ||
+				!cleanup.LastAttempted || cleanup.LastAttemptEpoch != 2 || !cleanup.LastEmitted ||
+				cleanup.LastNative != tc.native || !errors.Is(cleanup.LastErr, tc.err) {
+				t.Fatalf("retained idle disable = %+v, present=%v", cleanup, ok)
+			}
+			if got := manager.TransportKey(); got.TransportEpoch != 3 {
+				t.Fatalf("transport after rollover = %+v, want epoch 3", got)
+			}
+		})
+	}
+}

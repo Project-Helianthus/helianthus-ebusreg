@@ -17,11 +17,11 @@ import (
 )
 
 type sweepSample struct {
-	read      native.RegisterRead
-	raw       []byte
-	at        time.Time
-	freshness engine.WatchFreshnessProfile
-	witness   registry.QualifiedIdentityWitness
+	read       native.RegisterRead
+	raw        []byte
+	at         time.Time
+	freshness  engine.WatchFreshnessProfile
+	continuity registry.QualifiedIdentityContinuity
 }
 
 type sweepKey struct {
@@ -56,15 +56,15 @@ func (s *registerSweepState) markScheduled(key string) {
 }
 
 func (s *registerSweepState) snapshot(target byte) []native.RetainedRegister {
-	return s.snapshotForWitness(target, nil)
+	return s.snapshotForContinuity(target, nil)
 }
 
-func (s *registerSweepState) snapshotForWitness(target byte, witness *registry.QualifiedIdentityWitness) []native.RetainedRegister {
+func (s *registerSweepState) snapshotForContinuity(target byte, continuity *registry.QualifiedIdentityContinuity) []native.RetainedRegister {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var entries []native.RetainedRegister
 	for key, sample := range s.samples {
-		if key.target == target && (witness == nil || *witness == sample.witness) {
+		if key.target == target && (continuity == nil || *continuity == sample.continuity) {
 			entries = append(entries, sample.read.Retain(sample.raw, sample.at))
 		}
 	}
@@ -294,10 +294,10 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		return nil, fmt.Errorf("register sweep: missing matching reply")
 	})
 	if err == nil && !receivedAt.IsZero() {
-		if current := p.nativeDeviceWitness(key.target); current != witness {
-			witness = registry.QualifiedIdentityWitness{}
+		sample := sweepSample{read: read, raw: value, at: receivedAt, freshness: freshness}
+		if !p.storeQualifiedSweepSample(key, witness, sample) {
+			s.storeSample(key, sample)
 		}
-		s.storeSample(key, sweepSample{read: read, raw: value, at: receivedAt, freshness: freshness, witness: witness})
 	}
 	return true
 }

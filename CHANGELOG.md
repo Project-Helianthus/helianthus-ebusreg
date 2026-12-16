@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep retained register observations, including boiler flow temperature and
+  its age, readable across uninterrupted direct confirmation of the same
+  qualified device. Retained replies keep their original observation time and
+  expiry. A break in identity continuity requires a fresh register reply.
 - Add the `owned_teardown_fixture` synthetic test surface for observing a joined
   background scan task and decorating an owned ENH connection below its
   retirement wrapper. The fixture is excluded from release builds.

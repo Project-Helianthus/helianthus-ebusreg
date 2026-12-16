@@ -139,3 +139,40 @@ func TestScanDirected0704RejectsInvalidOrUnavailableResponsesWithoutConfirmation
 		})
 	}
 }
+
+func TestScanDirectedLossPreservesNewerEvidence(t *testing.T) {
+	const target, source = 0x08, 0x31
+	for _, tc := range []struct {
+		name string
+		note func(*DeviceRegistry, DeviceInfo)
+	}{
+		{"newer direct proof", func(r *DeviceRegistry, info DeviceInfo) { r.Register(info) }},
+		{"newer passive presence", func(r *DeviceRegistry, info DeviceInfo) {
+			r.MarkSlotPassiveObserved(info.Address, SlotRoleSlave, time.Now().Add(time.Second))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewDeviceRegistry(nil)
+			info := directQualifiedIdentity(target, "synthetic-identity")
+			r.Register(info)
+			var previous QualifiedIdentityContinuity
+			r.WithCurrentQualifiedIdentityContinuity(target, func(_ QualifiedIdentityWitness, interval QualifiedIdentityContinuity) {
+				previous = interval
+			})
+			bus := directedOutcomeBus(func(context.Context, protocol.Frame) (*protocol.Frame, error) {
+				tc.note(r, info)
+				return nil, ebuserrors.ErrNoSuchDevice
+			})
+			if outcome, err := ScanDirectedTarget(context.Background(), bus, r, source, target); err != nil || outcome != DirectedScanNoReply {
+				t.Fatalf("scan outcome = %v, %v", outcome, err)
+			}
+			if !r.WithCurrentQualifiedIdentityContinuity(target, func(_ QualifiedIdentityWitness, interval QualifiedIdentityContinuity) {
+				if interval != previous {
+					t.Fatal("the missed probe retired an interval with newer evidence")
+				}
+			}) {
+				t.Fatal("the missed probe retired continuity despite newer evidence")
+			}
+		})
+	}
+}

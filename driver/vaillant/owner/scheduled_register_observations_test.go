@@ -278,10 +278,7 @@ func (f *scheduledRegisterObservationFixture) checkIdentityChanges(t *testing.T)
 	if _, ok := f.read(true); !ok {
 		t.Fatal("foreground read failed during a direct identity re-observation")
 	}
-	f.checkAbsent(t, f.point)
-	if entries, err := f.device.Registers(); err != nil || len(entries) != 0 {
-		t.Fatalf("re-observed route inherited the in-flight reply: %+v, %v", entries, err)
-	}
+	f.checkRetained(t, false)
 
 	old := f.device
 	f.reply = func(ctx context.Context, request protocol.Frame) (*protocol.Frame, error) {

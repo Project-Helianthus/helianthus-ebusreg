@@ -288,7 +288,7 @@ func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acq
 		admission = i.busAdmissionSnapshot
 	}
 	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"], admission: admission}
-	return bus.roots()
+	return bus.roots(runCtx)
 }
 
 // FenceWithdrawal suspends the running owner without a supervisor callback.

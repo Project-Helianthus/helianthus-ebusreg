@@ -2,6 +2,7 @@ package driver
 
 import (
 	"cmp"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -197,21 +198,65 @@ type busViewSource struct {
 	admission func() busAdmissionTransition
 }
 
-func (s busViewSource) roots() []output.QueryViewRoot {
+type ownedBusViewSnapshot struct {
+	summary     *busSummary
+	messages    *busMessagesList
+	periodicity *busPeriodicityList
+}
+
+func (s busViewSource) roots(run context.Context) []output.QueryViewRoot {
 	observability, identification := s.acquired.BusViewAvailability()
+	readBus := retainedBusCapture(run, observability, func() *ownedBusViewSnapshot {
+		snapshot := s.acquired.BusSnapshot()
+		status := s.status(snapshot.Summary.Status)
+		return &ownedBusViewSnapshot{
+			summary:     busSummaryRecord(snapshot, status),
+			messages:    busMessagesRecord(snapshot, status),
+			periodicity: busPeriodicityRecord(snapshot, status),
+		}
+	})
+	readIdentification := retainedBusCapture(run, identification, s.identification)
 	return []output.QueryViewRoot{
-		output.BusQueryRoot("bus_summary", s.summary, nil, observability),
-		output.BusQueryRoot("bus_messages", s.messages, projectBusMessages, observability),
-		output.BusQueryRoot("bus_periodicity", s.periodicity, projectBusPeriodicity, observability),
-		output.BusQueryRoot("bus_identification_evidence", s.identification, projectBusIdentification, identification),
+		output.ContextualBusQueryRoot("bus_summary", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busSummary { return s.summary }), nil, true),
+		output.ContextualBusQueryRoot("bus_messages", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busMessagesList { return s.messages }), projectBusMessages, true),
+		output.ContextualBusQueryRoot("bus_periodicity", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busPeriodicityList { return s.periodicity }), projectBusPeriodicity, true),
+		output.ContextualBusQueryRoot("bus_identification_evidence", readIdentification, projectBusIdentification, false),
 	}
 }
 
-func (s busViewSource) summary() *busSummary {
-	native := s.acquired.BusSnapshot().Summary
+func retainedBusCapture[T any](run context.Context, available bool, read func() *T) func(context.Context) (*T, error) {
+	capture := semdriver.OncePerCapture(func(ctx context.Context) (*T, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !available {
+			return nil, nil
+		}
+		return read(), nil
+	})
+	return func(ctx context.Context) (*T, error) {
+		if run.Err() != nil {
+			return nil, nil
+		}
+		return capture(ctx)
+	}
+}
+
+func busCaptureField[T any](read func(context.Context) (*ownedBusViewSnapshot, error), field func(*ownedBusViewSnapshot) *T) func(context.Context) (*T, error) {
+	return func(ctx context.Context) (*T, error) {
+		snapshot, err := read(ctx)
+		if err != nil || snapshot == nil {
+			return nil, err
+		}
+		return field(snapshot), nil
+	}
+}
+
+func busSummaryRecord(snapshot engine.BusObservabilitySnapshot, status *busObservabilityStatus) *busSummary {
+	native := snapshot.Summary
 	result := &busSummary{
 		LastUpdatedAt: busViewTimePointer(native.LastUpdatedAt),
-		Status:        s.status(native.Status),
+		Status:        status,
 		Messages:      busBoundedListSummary{Count: native.Messages.Count, Capacity: native.Messages.Capacity},
 		Periodicity:   busBoundedListSummary{Count: native.Periodicity.Count, Capacity: native.Periodicity.Capacity},
 		Counters: busObservabilityCounters{
@@ -325,8 +370,7 @@ func (s busViewSource) admissionStatus() *busAdmission {
 	return &busAdmission{SourceSelection: selection}
 }
 
-func (s busViewSource) messages() *busMessagesList {
-	snapshot := s.acquired.BusSnapshot()
+func busMessagesRecord(snapshot engine.BusObservabilitySnapshot, status *busObservabilityStatus) *busMessagesList {
 	items := make([]busMessage, len(snapshot.Messages))
 	for i, item := range snapshot.Messages {
 		items[i] = busMessage{
@@ -335,11 +379,10 @@ func (s busViewSource) messages() *busMessagesList {
 			RequestLen: item.RequestLen, ResponseLen: item.ResponseLen,
 		}
 	}
-	return &busMessagesList{Count: snapshot.Summary.Messages.Count, Capacity: snapshot.Summary.Messages.Capacity, Status: s.status(snapshot.Summary.Status), Items: items}
+	return &busMessagesList{Count: snapshot.Summary.Messages.Count, Capacity: snapshot.Summary.Messages.Capacity, Status: status, Items: items}
 }
 
-func (s busViewSource) periodicity() *busPeriodicityList {
-	snapshot := s.acquired.BusSnapshot()
+func busPeriodicityRecord(snapshot engine.BusObservabilitySnapshot, status *busObservabilityStatus) *busPeriodicityList {
 	items := make([]busPeriodicityEntry, len(snapshot.Periodicity))
 	for i, entry := range snapshot.Periodicity {
 		items[i] = busPeriodicityEntry{
@@ -349,10 +392,10 @@ func (s busViewSource) periodicity() *busPeriodicityList {
 			MinInterval: busViewDuration(entry.MinInterval), MaxInterval: busViewDuration(entry.MaxInterval),
 		}
 	}
-	return &busPeriodicityList{Count: snapshot.Summary.Periodicity.Count, Capacity: snapshot.Summary.Periodicity.Capacity, Status: s.status(snapshot.Summary.Status), Items: items}
+	return &busPeriodicityList{Count: snapshot.Summary.Periodicity.Count, Capacity: snapshot.Summary.Periodicity.Capacity, Status: status, Items: items}
 }
 
-func (s busViewSource) identification() busIdentificationEvidence {
+func (s busViewSource) identification() *busIdentificationEvidence {
 	const notice = "Raw bytes of the directed 07 04 identification exchange as seen by the gateway bus observer. " +
 		"request_hex is QQ ZZ PB SB NN [data]; response_hex is NN [data]; CRC and ACK bytes are not retained. " +
 		"Nothing is decoded, normalised or qualified."
@@ -365,7 +408,7 @@ func (s busViewSource) identification() busIdentificationEvidence {
 			RequestHex: hex.EncodeToString(ex.Request), ResponseHex: hex.EncodeToString(ex.Response),
 		}
 	}
-	return busIdentificationEvidence{
+	return &busIdentificationEvidence{
 		EvidenceClass: "raw", Qualification: "none", Notice: notice,
 		SessionID: snapshot.SessionID, Count: len(items), Items: items,
 	}

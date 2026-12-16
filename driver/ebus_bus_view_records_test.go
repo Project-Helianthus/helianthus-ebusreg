@@ -78,7 +78,7 @@ func busQueryRegistry(t *testing.T, id semdriver.InstanceKey, cfg owner.Config, 
 	registry := newIndexedSession(id).registry.(*indexedRegistry)
 	acquired := owner.NewAcquisition(cfg, substrate)
 	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"]}
-	if err := registerFactoryIndex(registry, id, acquired, bus.roots()...); err != nil {
+	if err := registerFactoryIndex(registry, id, acquired, bus.roots(context.Background())...); err != nil {
 		t.Fatal(err)
 	}
 	return registry

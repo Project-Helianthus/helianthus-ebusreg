@@ -141,6 +141,61 @@ func revalidationReply(request protocol.Frame) *protocol.Frame {
 	}
 }
 
+func TestRuntimeRevalidationRenewsTheExactBoilerProof(t *testing.T) {
+	const source, target = 0x31, 0x08
+	devices := registry.NewDeviceRegistry(nil)
+	devices.Register(registry.DeviceInfo{
+		Address: target, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "synthetic",
+	})
+	binding := func() (registry.QualifiedIdentityWitness, registry.QualifiedIdentityContinuity) {
+		t.Helper()
+		var proof registry.QualifiedIdentityWitness
+		var continuity registry.QualifiedIdentityContinuity
+		if !devices.WithCurrentQualifiedIdentityContinuity(target, func(current registry.QualifiedIdentityWitness, interval registry.QualifiedIdentityContinuity) {
+			proof, continuity = current, interval
+		}) {
+			t.Fatal("expected current boiler continuity")
+		}
+		return proof, continuity
+	}
+	before, continuity := binding()
+	hook := &revalidationHookFixture{members: []KnownBusMember{{Addr: target}}}
+	sends := 0
+	cycle := runtimeRevalidation{hook: hook, registry: devices, source: source,
+		rotation: newRevalidationRotation(), blocklist: newEvictionBlocklist(),
+		bus: scanBusFunc(func(_ context.Context, request protocol.Frame) (*protocol.Frame, error) {
+			sends++
+			if request.Source != source || request.Target != target {
+				t.Fatalf("unexpected probe address: %+v", request)
+			}
+			reply := revalidationReply(request)
+			switch {
+			case sends == 1 && request.Primary == 7 && request.Secondary == 4 && len(request.Data) == 0:
+				reply.Data = []byte{0xb5, 'B', 'A', 'I', '0', '0', 1, 0, 1, 0}
+			case sends >= 2 && sends <= 5 && request.Primary == 0xb5 && request.Secondary == 9 &&
+				slices.Equal(request.Data, []byte{byte(0x24 + sends - 2)}):
+				var serial [32]byte
+				copy(serial[:], "synthetic")
+				offset := (sends - 2) * 8
+				reply.Data = append([]byte{0}, serial[offset:offset+8]...)
+			default:
+				t.Fatalf("unexpected request %d: %+v", sends, request)
+			}
+			return reply, nil
+		}),
+	}
+	cycle.revalidateRuntimeStateMembers(context.Background())
+	after, interval := binding()
+	if sends != 5 || after.RegistryProofGeneration != before.RegistryProofGeneration+1 ||
+		after.RegistryObservationGeneration <= before.RegistryObservationGeneration ||
+		after.IdentityAuthority != before.IdentityAuthority || interval != continuity {
+		t.Fatalf("startup revalidation after %d requests: %+v -> %+v", sends, before, after)
+	}
+	if len(hook.members) != 1 || hook.members[0].LastSource != runtimeSourceDirectedScan {
+		t.Fatalf("directed responder was not recorded: %+v", hook.members)
+	}
+}
+
 func TestRuntimeRevalidationReportsPresenceRespondersAndEvictions(t *testing.T) {
 	const source, responder, ghost, unseen = 0x31, 0x08, 0x15, 0x26
 	companion, unseenCompanion := byte(0x03), byte(0x21)

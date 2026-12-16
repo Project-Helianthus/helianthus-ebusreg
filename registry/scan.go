@@ -86,10 +86,29 @@ const (
 // ScanDirectedTarget runs the shared directed scan for one target and reports
 // whether it responded, failed to reply, or could not be assessed.
 func ScanDirectedTarget(ctx context.Context, bus ScanBus, registry *DeviceRegistry, source, target byte) (DirectedScanOutcome, error) {
+	var before qualifiedIdentityWitnessRecord
+	var lastSeen time.Time
+	if registry != nil {
+		registry.mu.RLock()
+		before = registry.qualifiedWitnesses[target]
+		if slot := registry.addressTable[target]; slot != nil {
+			lastSeen = slot.LastObservedAt
+		}
+		registry.mu.RUnlock()
+	}
 	var result directedScanResult
 	_, err := scan(ctx, bus, registry, source, []byte{target}, &result)
 	if err != nil {
 		return DirectedScanInconclusive, err
+	}
+	if result.outcome == DirectedScanNoReply && before.continuity.firstProof != 0 {
+		registry.mu.Lock()
+		slot := registry.addressTable[target]
+		if (ctx == nil || ctx.Err() == nil) && registry.qualifiedWitnesses[target] == before &&
+			slot != nil && slot.LastObservedAt.Equal(lastSeen) {
+			registry.qualifiedWitnesses[target].continuity = QualifiedIdentityContinuity{}
+		}
+		registry.mu.Unlock()
 	}
 	return result.outcome, nil
 }
@@ -252,7 +271,7 @@ func registerScanResponse(ctx context.Context, bus ScanBus, registry *DeviceRegi
 	if address != target {
 		alias := info
 		alias.Address = target
-		registry.Register(alias)
+		registry.register(alias, false)
 		// The scan response's source address is direct address-topology
 		// evidence for the probed target. Keep that explicit relation even
 		// before an identity read yields a qualified triple; Register only

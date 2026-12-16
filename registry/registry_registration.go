@@ -12,6 +12,10 @@ import "time"
 // that entry is returned unchanged; otherwise the slot is stamped as
 // actively confirmed.
 func (r *DeviceRegistry) Register(info DeviceInfo) DeviceEntry {
+	return r.register(info, true)
+}
+
+func (r *DeviceRegistry) register(info DeviceInfo, direct bool) DeviceEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -30,7 +34,13 @@ func (r *DeviceRegistry) Register(info DeviceInfo) DeviceEntry {
 	r.syncEntryFacesLocked(entry)
 	r.observationGeneration++
 	r.reconcileQualifiedIdentityWitnessesLocked()
-	r.recordDirectQualifiedIdentityWitnessLocked(info, entry)
+	if state == VerificationStateIdentityConfirmed {
+		r.recordDirectQualifiedIdentityWitnessLocked(info, entry)
+	}
+	if !direct || (state != VerificationStateIdentityConfirmed &&
+		(info.Manufacturer != "" || info.DeviceID != "" || info.SerialNumber != "")) {
+		r.qualifiedWitnesses[info.Address].continuity = QualifiedIdentityContinuity{}
+	}
 	return entry
 }
 
@@ -94,8 +104,14 @@ func (r *DeviceRegistry) registerLocked(info DeviceInfo) (*deviceEntry, bool) {
 	// Contradictory qualified evidence must not alter an address group already
 	// attached to the registry. In particular, do not re-stamp its provenance
 	// as if the rejected observation had confirmed it.
-	if identityCandidateConflict && existingByAddress != nil {
-		return existingByAddress, true
+	if identityCandidateConflict {
+		r.qualifiedWitnesses[info.Address].continuity = QualifiedIdentityContinuity{}
+		if existingByAddress != nil {
+			return existingByAddress, true
+		}
+	}
+	if existingByAddress != nil && !canMergeIdentity(info, existingByAddress.info) {
+		r.qualifiedWitnesses[info.Address].continuity = QualifiedIdentityContinuity{}
 	}
 
 	entry := existingByIdentity

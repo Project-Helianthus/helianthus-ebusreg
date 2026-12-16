@@ -57,13 +57,21 @@ func (p *vaillantSemanticPoller) retainScheduledRegister(key sweepKey, witness r
 			return
 		}
 		freshness, _ := p.sweepFreshness(sweepWatch(key), key.Opcode)
-		p.reg.WithCurrentQualifiedIdentityWitness(key.target, func(current registry.QualifiedIdentityWitness) {
-			if current == witness {
-				p.registerSweep.storeSample(key, sweepSample{
-					read: read, raw: raw, at: at, freshness: freshness, witness: witness,
-				})
-			}
+		p.storeQualifiedSweepSample(key, witness, sweepSample{
+			read: read, raw: raw, at: at, freshness: freshness,
 		})
 		return
 	}
+}
+
+func (p *vaillantSemanticPoller) storeQualifiedSweepSample(key sweepKey, witness registry.QualifiedIdentityWitness, sample sweepSample) bool {
+	stored := false
+	p.reg.WithCurrentQualifiedIdentityContinuity(key.target, func(current registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+		if current == witness {
+			sample.continuity = continuity
+			p.registerSweep.storeSample(key, sample)
+			stored = true
+		}
+	})
+	return stored
 }

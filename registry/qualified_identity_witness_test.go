@@ -210,3 +210,79 @@ func TestQualifiedIdentityWitness_ValueIsolationAndConcurrentAccess(t *testing.T
 	close(start)
 	writersAndReaders.Wait()
 }
+
+func TestQualifiedIdentityContinuityIsIndependentOfProofRenewal(t *testing.T) {
+	r := NewDeviceRegistry(nil)
+	info := directQualifiedIdentity(0x10, "synthetic-identity")
+	read := func(devices *DeviceRegistry, address byte) (QualifiedIdentityWitness, QualifiedIdentityContinuity) {
+		t.Helper()
+		var proof QualifiedIdentityWitness
+		var interval QualifiedIdentityContinuity
+		if !devices.WithCurrentQualifiedIdentityContinuity(address, func(witness QualifiedIdentityWitness, continuity QualifiedIdentityContinuity) {
+			proof, interval = witness, continuity
+		}) {
+			t.Fatalf("no qualified continuity at %02x", address)
+		}
+		return proof, interval
+	}
+
+	r.Register(info)
+	original, continuity := read(r, info.Address)
+	r.Register(DeviceInfo{Address: info.Address, SoftwareVersion: "0204"})
+	if proof, interval := read(r, info.Address); proof != original || interval != continuity {
+		t.Fatal("metadata-only refresh changed the qualified binding")
+	}
+	other := info
+	other.Address = 0x11
+	r.Register(other)
+	if _, interval := read(r, other.Address); interval == continuity {
+		t.Fatal("another exact address reused the same continuity")
+	}
+	otherRegistry := NewDeviceRegistry(nil)
+	otherRegistry.Register(info)
+	if _, interval := read(otherRegistry, info.Address); interval == continuity {
+		t.Fatal("an independent registry reused the same continuity")
+	}
+
+	r.Register(DeviceInfo{Address: info.Address, Manufacturer: " acme ", DeviceID: "vr_71", SerialNumber: " SYNTHETIC-IDENTITY "})
+	renewed, interval := read(r, info.Address)
+	if renewed.RegistryProofGeneration <= original.RegistryProofGeneration ||
+		renewed.RegistryObservationGeneration <= original.RegistryObservationGeneration ||
+		renewed.IdentityAuthority != original.IdentityAuthority || interval != continuity {
+		t.Fatalf("renewal changed continuity or failed to advance proof: %+v -> %+v", original, renewed)
+	}
+	r.mu.RLock()
+	oldCurrent := r.qualifiedIdentityWitnessCurrentLocked(info.Address, original)
+	r.mu.RUnlock()
+	if oldCurrent {
+		t.Fatal("retained continuity made the older proof current")
+	}
+}
+
+func TestQualifiedIdentityContinuityEndsWhenTopologyReplacesTheEntry(t *testing.T) {
+	r := NewDeviceRegistry(nil)
+	info := directQualifiedIdentity(0x10, "synthetic-identity")
+	r.Register(info)
+	var previous QualifiedIdentityContinuity
+	r.WithCurrentQualifiedIdentityContinuity(info.Address, func(_ QualifiedIdentityWitness, interval QualifiedIdentityContinuity) {
+		previous = interval
+	})
+	r.Register(DeviceInfo{Address: 0x11})
+	if err := r.AliasAddresses(0x11, info.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := currentQualifiedIdentityWitness(r, info.Address); !ok {
+		t.Fatal("control requires the original authority to survive the topology merge")
+	}
+	if r.WithCurrentQualifiedIdentityContinuity(info.Address, func(QualifiedIdentityWitness, QualifiedIdentityContinuity) {}) {
+		t.Fatal("a different registry entry retained the original continuity")
+	}
+	r.Register(info)
+	if !r.WithCurrentQualifiedIdentityContinuity(info.Address, func(_ QualifiedIdentityWitness, interval QualifiedIdentityContinuity) {
+		if interval == previous {
+			t.Fatal("direct confirmation of the new entry revived the old continuity")
+		}
+	}) {
+		t.Fatal("new entry did not produce continuity after direct confirmation")
+	}
+}

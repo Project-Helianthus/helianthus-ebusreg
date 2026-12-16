@@ -57,12 +57,16 @@ func (p *vaillantSemanticPoller) registerNativeTarget(target byte, serial string
 	device := NativeDevice{
 		Resource: resource, Kind: kind, Now: p.now,
 		Registers: func() ([]native.RetainedRegister, error) {
-			current := p.nativeDeviceWitness(target)
-			if current.IdentityAuthority == authority {
-				snapshot := p.registerSweep.snapshotForWitness(target, &current)
-				if current == p.nativeDeviceWitness(target) {
-					return snapshot, nil
+			var snapshot []native.RetainedRegister
+			resolved := false
+			p.reg.WithCurrentQualifiedIdentityContinuity(target, func(current registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+				if current.IdentityAuthority == authority {
+					snapshot = p.registerSweep.snapshotForContinuity(target, &continuity)
+					resolved = true
 				}
+			})
+			if resolved {
+				return snapshot, nil
 			}
 			return nil, errors.New("retained device route is no longer uniquely observed")
 		},
@@ -84,21 +88,21 @@ func (p *vaillantSemanticPoller) registerNativeTarget(target byte, serial string
 	if device.PointClass != "" {
 		device.PointIdentity = nativePointIdentity(authority)
 		device.PointSample = func(selector native.RegisterSelector) (native.RetainedRegister, time.Duration) {
-			current := p.nativeDeviceWitness(target)
-			if current.IdentityAuthority != authority {
-				return native.RetainedRegister{}, 0
-			}
 			key := sweepKey{target: target, RegisterSelector: selector}
-			sample, ok := p.registerSweep.sample(key)
-			if !ok || sample.witness != current {
+			var sample sweepSample
+			p.reg.WithCurrentQualifiedIdentityContinuity(target, func(current registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+				if current.IdentityAuthority != authority {
+					return
+				}
+				if retained, ok := p.registerSweep.sample(key); ok && retained.continuity == continuity {
+					sample = retained
+				}
+			})
+			if sample.at.IsZero() {
 				return native.RetainedRegister{}, 0
 			}
 			_, ttl := p.sweepFreshness(sweepWatch(key), selector.Opcode)
-			entry := sample.read.Retain(sample.raw, sample.at)
-			if current != p.nativeDeviceWitness(target) {
-				return native.RetainedRegister{}, 0
-			}
-			return entry, ttl
+			return sample.read.Retain(sample.raw, sample.at), ttl
 		}
 	}
 	if controller {

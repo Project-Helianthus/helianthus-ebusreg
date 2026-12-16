@@ -43,6 +43,15 @@ type QualifiedIdentityWitness struct {
 type qualifiedIdentityWitnessRecord struct {
 	witness      QualifiedIdentityWitness
 	authorityKey string
+	entry        *deviceEntry
+	continuity   QualifiedIdentityContinuity
+}
+
+// QualifiedIdentityContinuity identifies one uninterrupted qualified binding
+// at one address. Compare values only while using a current registry witness.
+type QualifiedIdentityContinuity struct {
+	registry   *DeviceRegistry
+	firstProof uint64
 }
 
 // WithCurrentQualifiedIdentityWitness atomically validates and supplies the
@@ -70,6 +79,24 @@ func (r *DeviceRegistry) WithCurrentQualifiedIdentityWitness(address byte, fn fu
 	return true
 }
 
+// WithCurrentQualifiedIdentityContinuity supplies the current proof and its
+// continuity for retained observations. The callback has the same read-lock
+// contract as WithCurrentQualifiedIdentityWitness.
+func (r *DeviceRegistry) WithCurrentQualifiedIdentityContinuity(address byte, fn func(QualifiedIdentityWitness, QualifiedIdentityContinuity)) bool {
+	if fn == nil {
+		return false
+	}
+	found := false
+	r.WithCurrentQualifiedIdentityWitness(address, func(witness QualifiedIdentityWitness) {
+		record := r.qualifiedWitnesses[address]
+		if record.continuity.firstProof != 0 && record.entry == r.entries[address] {
+			fn(witness, record.continuity)
+			found = true
+		}
+	})
+	return found
+}
+
 // recordDirectQualifiedIdentityWitnessLocked publishes a fresh witness only
 // for Register's direct, complete observation at its exact address. Caller
 // holds r.mu and has already advanced observationGeneration for this mutation.
@@ -83,8 +110,14 @@ func (r *DeviceRegistry) recordDirectQualifiedIdentityWitnessLocked(info DeviceI
 	}
 
 	r.proofGeneration++
+	continuity := r.qualifiedWitnesses[info.Address].continuity
+	if continuity.firstProof == 0 {
+		continuity = QualifiedIdentityContinuity{registry: r, firstProof: r.proofGeneration}
+	}
 	r.qualifiedWitnesses[info.Address] = qualifiedIdentityWitnessRecord{
 		authorityKey: authorityKey,
+		entry:        entry,
+		continuity:   continuity,
 		witness: QualifiedIdentityWitness{
 			Address: info.Address,
 			IdentityAuthority: QualifiedIdentityAuthority{
@@ -113,6 +146,8 @@ func (r *DeviceRegistry) reconcileQualifiedIdentityWitnessesLocked() {
 		}
 		if !r.qualifiedIdentityWitnessCurrentLocked(byte(address), record.witness) {
 			r.qualifiedWitnesses[address] = qualifiedIdentityWitnessRecord{}
+		} else if r.entries[byte(address)] != record.entry {
+			r.qualifiedWitnesses[address].continuity = QualifiedIdentityContinuity{}
 		}
 	}
 }

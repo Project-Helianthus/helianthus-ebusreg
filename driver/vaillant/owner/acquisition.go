@@ -82,6 +82,7 @@ func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	store := output.NewSemanticCacheStore(cfg.SemanticCachePath, nil)
 	hydration, loaded := preloadSemanticCache(state, store)
 	hub := newPublicationHub()
+	hub.state = state
 	if cfg.SteppedPassObserver != nil {
 		hub.observe = cfg.SteppedPassObserver.ObservePublication
 	}

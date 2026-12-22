@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -440,8 +441,10 @@ type indexedRegistry struct {
 	root     semdriver.NodeRef
 	instance semdriver.InstanceKey
 	members  map[semdriver.MemberKey]semdriver.NativeReader
-	methods  map[semdriver.MemberKey]semdriver.NativeMethod
-	view     semdriver.ViewSpec
+	methods  map[semdriver.MemberKey]semdriver.NativeMethod // device methods
+	// rootMethods are the methods of the instance itself, which TestInstanceRootNodeListsEachMethodOnce covers.
+	rootMethods []semdriver.MemberID
+	view        semdriver.ViewSpec
 }
 
 func (r *indexedRegistry) Root() semdriver.NodeRef { return r.root }
@@ -460,6 +463,13 @@ func (r *indexedRegistry) Node(spec semdriver.NodeSpec) (semdriver.NodeRef, erro
 func (r *indexedRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
 	if err := spec.Validate(); err != nil {
 		return err
+	}
+	if node == r.root && spec.Scope == "ebusreg" {
+		if slices.Contains(r.rootMethods, spec.Local) {
+			return fmt.Errorf("duplicate root method: %s", spec.Local)
+		}
+		r.rootMethods = append(r.rootMethods, spec.Local)
+		return nil
 	}
 	if spec.Scope != "ebusreg" || !strings.HasPrefix(string(node.ID), string(r.root.ID)+"/"+transportProvider+"/") {
 		return fmt.Errorf("unscoped device method: %+v %+v", node, spec)

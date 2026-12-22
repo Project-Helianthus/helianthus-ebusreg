@@ -3,9 +3,11 @@ package driver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -370,4 +372,173 @@ func (s *retainedWriterSite) scheduleReply(data []byte) []byte {
 		return []byte{0}
 	}
 	return []byte{3}
+}
+
+// siteRouterBus is the bus of the instance's router.
+type siteRouterBus struct {
+	*protocol.Bus
+	site *methodSite
+}
+
+func (b siteRouterBus) Send(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	if b.site.route != nil {
+		b.site.route()
+	}
+	return b.Bus.Send(ctx, frame)
+}
+
+// stopBeforeWithdrawal starts Stop and holds it right after the stopping signal, before it withdraws the
+// source admission or resets the B503 session. The returned function lets it finish.
+func (f *methodFixture) stopBeforeWithdrawal(t *testing.T) (finish func()) {
+	t.Helper()
+	built := f.built
+	built.mu.Lock()
+	unlock := sync.OnceFunc(built.mu.Unlock)
+	t.Cleanup(unlock)
+	reported := make(chan semdriver.CloseReport, 1)
+	go func() { reported <- built.Stop(context.Background()) }()
+	awaitMethodStep(t, "the stopping signal", built.run.stopping)
+	return func() {
+		t.Helper()
+		if admission, cancel := built.acquired.AdmissionContext(context.Background()); admission == nil {
+			t.Error("the admission was withdrawn before the call was checked")
+		} else {
+			cancel()
+		}
+		unlock()
+		select {
+		case <-reported:
+		case <-time.After(steppedRefreshWatchdog):
+			t.Error("the instance did not stop")
+		}
+	}
+}
+
+// A call that is bound to the source admission of an instance on a lent bus is held at each of its exchanges.
+// The instance starts stopping, with its admission still in place. The call must not begin another exchange.
+func TestInstanceMethodsBeginNoExchangeOnceTheInstanceStops(t *testing.T) {
+	// A schedule write reads the program back after its answer; the exchange held last is the write itself.
+	exchanges := map[string]int{
+		"set_boiler_config": 3, "set_system_config": 2, "set_circuit_config": 2, "set_zone_config": 2,
+		"set_zone_time_program": 2, "set_dhw_time_program": 2, "vaillant_errors_history": 5,
+	}
+	for _, tc := range busMethodCalls {
+		for held := 1; held <= max(exchanges[tc.method], 1); held++ {
+			t.Run(fmt.Sprintf("%s/exchange %d", tc.method, held), func(t *testing.T) {
+				f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+				f.admit(t, 0x31, 0x36)
+				releaseB503TestFence(t, f.built)
+				waiting, resume := make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(resume) })
+				defer release()
+				seen := 0
+				f.site.hold = func(protocol.Frame) {
+					if seen++; seen == held {
+						close(waiting)
+						<-resume
+					}
+				}
+				outcome := f.callThroughTree(t, tc.method, tc.arguments)
+				awaitMethodStep(t, "the held exchange", waiting)
+				finish := f.stopBeforeWithdrawal(t)
+				release()
+				awaitMethodOutcome(t, outcome)
+				if tc.method == "set_zone_time_program" || tc.method == "set_dhw_time_program" {
+					// The read-back runs after the answer, so give a wrong one time to reach the bus.
+					time.Sleep(50 * time.Millisecond)
+				}
+				if frames := retainedCallsFrames(f.built); len(frames) != held {
+					t.Errorf("sent %v, want nothing after exchange %d", frames, held)
+				}
+				finish()
+			})
+		}
+	}
+}
+
+// The routed writes are held after they were bound and before their request reaches the bus.
+func TestInstanceRoutedWritesSendNothingOnceTheInstanceStops(t *testing.T) {
+	for _, tc := range busMethodCalls {
+		if tc.method != "invoke" && tc.method != "set_circuit_config" && tc.method != "set_zone_config" {
+			continue
+		}
+		t.Run(tc.method, func(t *testing.T) {
+			f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+			f.admit(t, 0x31, 0x36)
+			bound, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			enter := sync.OnceFunc(func() { close(bound) })
+			f.site.route = func() {
+				enter()
+				<-resume
+			}
+			outcome := f.callThroughTree(t, tc.method, tc.arguments)
+			awaitMethodStep(t, "the bound request", bound)
+			finish := f.stopBeforeWithdrawal(t)
+			release()
+			result := awaitMethodOutcome(t, outcome).(map[string]any)
+			if result["error"] == nil || result["success"] == true || result["ok"] == true {
+				t.Errorf("returned %v, want a failure", result)
+			}
+			if frames := retainedCallsFrames(f.built); len(frames) != 0 {
+				t.Errorf("the stopping instance sent %v", frames)
+			}
+			finish()
+		})
+	}
+}
+
+// A B503 call waits for the exchange of another one when the instance starts stopping.
+func TestInstanceB503CallsSendNothingOnceTheInstanceStops(t *testing.T) {
+	for _, tc := range busMethodCalls {
+		if !strings.HasPrefix(tc.method, "vaillant_") {
+			continue
+		}
+		t.Run(tc.method, func(t *testing.T) {
+			f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+			f.admit(t, 0x31, 0x36)
+			releaseB503TestFence(t, f.built)
+			waiting, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			enter := sync.OnceFunc(func() { close(waiting) })
+			f.site.hold = func(protocol.Frame) {
+				enter()
+				<-resume
+			}
+			first := make(chan struct{})
+			go func() {
+				defer close(first)
+				// This read does not belong to a root-node call, so it keeps the dispatcher until its reply.
+				_, _ = f.built.acquired.ErrorsGet(context.Background(), 0x08)
+			}()
+			awaitMethodStep(t, "the other exchange", waiting)
+			outcome := f.callThroughTree(t, tc.method, tc.arguments)
+			for deadline := time.Now().Add(steppedRefreshWatchdog); f.built.acquired.DispatcherWaiting() == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the call did not wait for the dispatcher")
+				}
+			}
+			finish := f.stopBeforeWithdrawal(t)
+			if tc.method == "vaillant_live_monitor" {
+				// The session manager holds this call. The watcher of the call resets it, after which it reads as idle.
+				for deadline := time.Now().Add(steppedRefreshWatchdog); f.built.acquired.LiveMonitorSession(0x08).State != "Idle"; time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the session was not reset")
+					}
+				}
+			}
+			release()
+			awaitMethodStep(t, "the end of the other exchange", first)
+			result := fmt.Sprint(awaitMethodOutcome(t, outcome))
+			if !strings.Contains(result, "TRANSPORT_DOWN") {
+				t.Errorf("returned %s, want TRANSPORT_DOWN", result)
+			}
+			if frames := retainedCallsFrames(f.built); len(frames) != 1 {
+				t.Errorf("sent %v, want only the other exchange", frames)
+			}
+			finish()
+		})
+	}
 }

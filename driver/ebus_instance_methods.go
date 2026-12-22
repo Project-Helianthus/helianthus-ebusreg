@@ -177,14 +177,15 @@ func optionalText(text string) *string {
 	return &text
 }
 
-// sourceAdmitted reports whether the instance runs with an admitted source.
+// sourceAdmitted reports whether the instance runs with an admitted source. Source address zero is
+// a valid initiator, so the presence of the admission decides, not its source byte.
 func (m instanceMethods) sourceAdmitted() bool {
-	acquired, _, cancel, err := m.factory.writeAcquisition(m.key, context.Background())
+	_, _, cancel, err := m.factory.writeAcquisition(m.key, context.Background())
 	if err != nil {
 		return false
 	}
 	cancel()
-	return acquired.Source() != 0
+	return true
 }
 
 func (m instanceMethods) fieldWrite(write func(semdriver.InstanceKey, context.Context, string, string) (owner.ConfigWriteResult, error)) semdriver.NativeMethod {

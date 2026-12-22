@@ -102,7 +102,6 @@ func TestRegisterConfigRequiresTheCurrentAdmissionAndARoutableRegulator(t *testi
 		{"no acquisition", nil, registerSite(nil, 0x31), "source selection not active"},
 		{"no admission", a, context.Background(), "source selection not active"},
 		{"admission of another acquisition", a, registerSite(other, 0x31), "source selection not active"},
-		{"admission without a source", a, registerSite(a, 0), "source selection not active"},
 		{"no registry", NewAcquisition(Config{}, Substrate{}), nil, "config mutation missing dependencies"},
 		{"no system plane", registerAcquisition(routed("heating", both...)), nil, "controller missing system plane"},
 		{"no write method", registerAcquisition(routed("system", read)), nil, `controller missing method "set_ext_register"`},
@@ -126,6 +125,32 @@ func TestRegisterConfigRequiresTheCurrentAdmissionAndARoutableRegulator(t *testi
 func registerAcquisition(planes ...registry.Plane) *Acquisition {
 	a, _ := newRegisterSite(planes...)
 	return a
+}
+
+// Source address zero is a valid initiator: the admission, not its source byte, permits a send.
+func TestRegisterOperationsSendFromAnAdmittedZeroSource(t *testing.T) {
+	a, bus := newRegisterSite(&routedPlane{listedPlane: listedPlane{"system", []registry.Method{
+		registerMethod{registerWriteMethod, plainTemplate{}}, registerMethod{registerReadMethod, plainTemplate{}},
+	}}})
+	refused := func(result ConfigWriteResult) error { return errors.New(result.Error) }
+	for name, send := range map[string]func(context.Context) error{
+		"circuit write": func(ctx context.Context) error {
+			return refused(a.SetCircuitConfig(ctx, 0, "circuit_heating_curve_factor", "1.2"))
+		},
+		"zone write": func(ctx context.Context) error {
+			return refused(a.SetZoneConfig(ctx, 0, "zone_quick_veto_time", "2"))
+		},
+		"generic invocation": func(ctx context.Context) error {
+			_, err := a.InvokeMethod(ctx, 0x15, "system", registerReadMethod, nil)
+			return err
+		},
+	} {
+		bus.frames = nil
+		err := send(registerSite(a, 0))
+		if len(bus.frames) != 1 || bus.frames[0].Source != 0 || !strings.Contains(err.Error(), ebuserrors.ErrNACK.Error()) {
+			t.Errorf("%s = %v, frames %v, want one refused frame from 0x00", name, err, bus.frames)
+		}
+	}
 }
 
 func TestInvokeMethodChecksParamsAgainstTheMethodTemplate(t *testing.T) {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Accept source address zero when it is the admitted source. `set_boiler_config`,
+  `set_system_config`, `set_circuit_config`, `set_zone_config`,
+  `set_zone_time_program`, `set_dhw_time_program` and `invoke` refused it as
+  `source selection not active` without sending a frame; they now send from it.
+  Without an admission they refuse as before.
 - The `ebus_v1_semantic_schedules_set_zone_time_program` and
   `ebus_v1_semantic_schedules_set_dhw_time_program` methods refuse a request in
   which a slot omits `start_hour`, `start_minute`, `end_hour` or `end_minute`,

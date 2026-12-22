@@ -140,9 +140,11 @@ func registerWriteRefused(err error) ConfigWriteResult {
 	return ConfigWriteResult{Error: err.Error()}
 }
 
+// registerSource returns the source of the dispatch's admission. Source address zero is a valid
+// initiator, so the presence of the admission decides, not its source byte.
 func (a *Acquisition) registerSource(ctx context.Context) (byte, error) {
 	admission := admissionFromContext(ctx)
-	if a == nil || admission == nil || admission.owner != a || admission.source == 0 {
+	if a == nil || admission == nil || admission.owner != a {
 		return 0, fmt.Errorf("source selection not active: %w", ebuserrors.ErrInvalidPayload)
 	}
 	return admission.source, nil

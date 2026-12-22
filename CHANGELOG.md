@@ -14,6 +14,8 @@
   the JSON result; a B503 failure is `{"error":{"code","message"}}`. Circuit and
   zone writes go to the regulator at the first registered canonical address,
   whatever its product family. The methods of the device nodes are unchanged.
+  Once an instance starts stopping, these calls and the configuration and
+  schedule writes of `Factory` begin no further bus exchange, on a lent bus too.
 - Keep retained register observations, including boiler flow temperature and
   its age, readable across uninterrupted direct confirmation of the same
   qualified device. Retained replies keep their original observation time and

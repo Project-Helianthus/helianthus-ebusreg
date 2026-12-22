@@ -12,6 +12,7 @@ import (
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/types"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/systemconfig"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/router"
@@ -34,6 +35,66 @@ var zoneRegisterFields = map[string]systemconfig.ConfigFieldSpec{
 	"zone_quick_veto_time":                          controllerZoneFields["zone_quick_veto_time"],
 	"heating_zone_room_manual_temperature_setpoint": controllerZoneFields["heating_zone_room_manual_temperature_setpoint"],
 	"zone_room_temperature_setpoint_at_holiday":     controllerZoneFields["zone_room_temperature_setpoint_at_holiday"],
+}
+
+// stoppingContext is the context of a call that ends when its instance starts stopping. Done and Err
+// read the signal themselves, so neither they nor a context derived afterwards wait for the watcher.
+type stoppingContext struct {
+	context.Context
+	stopping <-chan struct{}
+	cancel   context.CancelCauseFunc
+}
+
+func (c stoppingContext) settle() {
+	select {
+	case <-c.stopping:
+		c.cancel(b503session.ErrTransportDown)
+	default:
+	}
+}
+
+func (c stoppingContext) Done() <-chan struct{} {
+	c.settle()
+	return c.Context.Done()
+}
+
+func (c stoppingContext) Err() error {
+	c.settle()
+	return c.Context.Err()
+}
+
+// BindStopping ends the call of ctx once stopping closes, which happens before the instance withdraws its
+// source admission. An admission that ctx carries ends with it, for the call and for the read-back that a
+// schedule write leaves running, so neither begins another bus exchange. The B503 session is reset before
+// the call is cancelled, as Stop does itself a moment later: the session manager would otherwise answer a
+// cancelled enable with a disable of its own. The caller must run the release.
+func (a *Acquisition) BindStopping(ctx context.Context, stopping <-chan struct{}) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if stopping == nil {
+		return ctx, func() {}
+	}
+	if admission := admissionFromContext(ctx); admission != nil {
+		bound := *admission
+		bound.generation = explorerSendContext{
+			Context: context.WithValue(admission.generation, admissionDispatchKey{}, &bound), stopping: stopping,
+		}
+		ctx = context.WithValue(ctx, admissionDispatchKey{}, &bound)
+	}
+	derived, cancel := context.WithCancelCause(ctx)
+	call := stoppingContext{derived, stopping, cancel}
+	go func() {
+		select {
+		case <-stopping:
+			if a.manager != nil {
+				a.manager.ResetForRestart()
+			}
+			call.settle()
+		case <-derived.Done():
+		}
+	}()
+	return call, func() { cancel(nil) }
 }
 
 // SetCircuitConfig writes one heating circuit field through the system plane of the

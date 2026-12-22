@@ -10,6 +10,7 @@ import (
 	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/types"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 	"github.com/Project-Helianthus/helianthus-ebusreg/schema"
@@ -239,5 +240,56 @@ func TestRegisterConfigAcceptsEveryDecodedFormOfTheReadback(t *testing.T) {
 		if got := a.SetZoneConfig(registerSite(a, 0x31), 0, "heating_zone_operating_mode", "manual"); got != want {
 			t.Errorf("zone, %s: %+v, want %+v", tc.name, got, want)
 		}
+	}
+}
+
+// The stopping signal ends a bound call, what is derived from it and the read-back it leaves running at
+// once, while the admission that they share stays in place.
+func TestBindStoppingEndsTheCallBeforeTheAdmissionIsWithdrawn(t *testing.T) {
+	a := NewAcquisition(Config{}, Substrate{})
+	a.Admit(0x31, 0x36)
+	sent := 0
+	a.poller.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) {
+		sent++
+		return &protocol.Frame{}, nil
+	}
+	send := func(ctx context.Context) error {
+		_, err := a.poller.sendSemanticFrame(ctx, protocol.Frame{Source: 0x31})
+		return err
+	}
+	dispatch, cancel := a.AdmissionContext(context.Background())
+	defer cancel()
+	stopping := make(chan struct{})
+	call, release := a.BindStopping(dispatch, stopping)
+	defer release()
+	attempt, cancelAttempt := context.WithCancel(call)
+	defer cancelAttempt()
+	readback := scheduleReadbackContext(call)
+	bound := map[string]context.Context{"call": call, "attempt": attempt, "read-back": readback}
+	for name, ctx := range bound {
+		if err := send(ctx); err != nil {
+			t.Errorf("%s before the signal: %v", name, err)
+		}
+	}
+	sent = 0
+	close(stopping)
+	for name, ctx := range bound {
+		if err := send(ctx); !errors.Is(err, errRawFrameSourceNotAdmitted) {
+			t.Errorf("%s after the signal: %v", name, err)
+		}
+	}
+	later, cancelLater := context.WithCancel(call)
+	defer cancelLater()
+	if call.Err() == nil || later.Err() == nil || !errors.Is(context.Cause(later), b503session.ErrTransportDown) {
+		t.Errorf("call = %v, a later attempt = %v because of %v", call.Err(), later.Err(), context.Cause(later))
+	}
+	if sent != 0 || dispatch.Err() != nil {
+		t.Errorf("sent %d frames, admission = %v; want none and a live admission", sent, dispatch.Err())
+	}
+
+	unbound, releaseUnbound := a.BindStopping(dispatch, nil)
+	defer releaseUnbound()
+	if unbound != dispatch {
+		t.Error("a call without a signal was changed")
 	}
 }

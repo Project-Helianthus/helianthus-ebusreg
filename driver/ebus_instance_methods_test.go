@@ -39,6 +39,8 @@ type methodSite struct {
 	timers    map[string][]byte
 	devices   []byte
 	hold      func(protocol.Frame)
+	// route runs before the router hands a request of the instance to the bus.
+	route func()
 }
 
 func (s *methodSite) reply(frame protocol.Frame) []byte {
@@ -179,6 +181,11 @@ type methodFixture struct {
 
 func newMethodFixture(t *testing.T, regulators []byte, device string) *methodFixture {
 	t.Helper()
+	return newMethodFixtureOn(t, regulators, device, false)
+}
+
+func newMethodFixtureOn(t *testing.T, regulators []byte, device string, lent bool) *methodFixture {
+	t.Helper()
 	f := &methodFixture{
 		site:    &methodSite{registers: map[string][]byte{}, timers: map[string][]byte{}, devices: append([]byte{0x08}, regulators...)},
 		devices: registry.NewDeviceRegistry(vaillant.Default()),
@@ -194,7 +201,7 @@ func newMethodFixture(t *testing.T, regulators []byte, device string) *methodFix
 		wire := &retainedCallsWire{reply: f.site.reply}
 		bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
 		bus.Run(ctx)
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: f.devices, Router: router.NewBusEventRouter(bus)}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: f.devices, Lent: lent, Router: router.NewBusEventRouter(siteRouterBus{bus, f.site})}, nil
 	})
 	if err := f.tree.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{instanceMethodsKey}); err != nil {
 		t.Fatal(err)
@@ -679,6 +686,20 @@ func TestInstanceMethodsNeverReachAReplacementInstance(t *testing.T) {
 				t.Errorf("the replacement instance sent %v", frames)
 			}
 		})
+	}
+}
+
+func awaitMethodOutcome(t *testing.T, outcome <-chan tree.Outcome) any {
+	t.Helper()
+	select {
+	case got := <-outcome:
+		if got.Error != "" {
+			t.Fatalf("outcome error = %q", got.Error)
+		}
+		return decodeMethodJSON(t, string(got.Native))
+	case <-time.After(steppedRefreshWatchdog):
+		t.Fatal("the method did not finish")
+		return nil
 	}
 }
 

@@ -38,11 +38,16 @@ type instanceMethod struct {
 	invoke semdriver.NativeMethod
 }
 
-func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance) error {
+func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance, acquired *owner.Acquisition) error {
 	methods := instanceMethods{
 		factory: &Factory{instances: map[semdriver.InstanceKey]*instance{built.key: built}}, key: built.key,
 	}
-	for _, method := range append(methods.writes(), methods.b503()...) {
+	served := methods.writes()
+	stopping := built.stopSignal()
+	for _, method := range methods.b503() {
+		served = append(served, instanceMethod{method.local, untilStopping(acquired, stopping, method.invoke)})
+	}
+	for _, method := range served {
 		spec := semdriver.MethodSpec{
 			Local: method.local, Schema: semdriver.SchemaRef("ebusreg." + string(method.local)), Scope: semdriver.ScopeID(Kind),
 		}
@@ -51,6 +56,16 @@ func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance)
 		}
 	}
 	return nil
+}
+
+// untilStopping ends a call when the instance starts stopping. The writes bind themselves, together with
+// their source admission, in writeAcquisition.
+func untilStopping(acquired *owner.Acquisition, stopping <-chan struct{}, invoke semdriver.NativeMethod) semdriver.NativeMethod {
+	return func(ctx context.Context, data []byte) ([]byte, error) {
+		call, release := acquired.BindStopping(ctx, stopping)
+		defer release()
+		return invoke(call, data)
+	}
 }
 
 func (m instanceMethods) writes() []instanceMethod {
@@ -164,7 +179,7 @@ func optionalText(text string) *string {
 
 // sourceAdmitted reports whether the instance runs with an admitted source.
 func (m instanceMethods) sourceAdmitted() bool {
-	acquired, _, cancel, err := m.factory.admittedAcquisition(m.key, context.Background())
+	acquired, _, cancel, err := m.factory.writeAcquisition(m.key, context.Background())
 	if err != nil {
 		return false
 	}
@@ -208,10 +223,11 @@ func (m instanceMethods) indexedWrite(write func(*owner.Acquisition, context.Con
 	}
 }
 
-// dispatch binds a call to the current source admission. Without one the acquisition is nil, which the
-// owner's register operations refuse after they checked the arguments.
+// dispatch binds a call to the current source admission until the instance starts stopping. Without an
+// admission the acquisition is nil, which the owner's register operations refuse after they checked the
+// arguments.
 func (m instanceMethods) dispatch(ctx context.Context) (*owner.Acquisition, context.Context, context.CancelFunc) {
-	acquired, dispatch, cancel, err := m.factory.admittedAcquisition(m.key, ctx)
+	acquired, dispatch, cancel, err := m.factory.writeAcquisition(m.key, ctx)
 	if err != nil {
 		return nil, ctx, func() {}
 	}

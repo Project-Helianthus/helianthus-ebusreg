@@ -335,6 +335,62 @@ func (p *inventoryBreakableProvider) CreatePlanes(registry.DeviceInfo) []registr
 	return []registry.Plane{inventoryFixturePlane{name: "p", methods: []registry.Method{method}}}
 }
 
+// The old schema was built at start, so it had content to keep even when no query came before a failed rebuild.
+func TestDeviceQueryKeepsStartupInventoryBeforeFirstRead(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		present string
+		seeded  bool
+		want    []string
+	}{
+		{name: "devices present at start", present: "FIRST", want: []string{"FIRST"}},
+		{name: "static seeds planted at start", present: "FIRST", seeded: true, want: []string{"FIRST", "NETX3"}},
+		{name: "unservable device at start", present: "BROKEN"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			devices := registry.NewDeviceRegistry([]registry.PlaneProvider{&inventoryBrokenDeviceProvider{inventoryBreakableProvider{broken: true}}})
+			devices.Register(registry.DeviceInfo{Address: 0x50, Manufacturer: "Other", DeviceID: tt.present})
+			raw := newSimulatedTransport()
+			_, registered := startBusQueryInstance(t, owner.Substrate{
+				Registry: devices, Transport: raw, Bus: protocol.NewBus(raw, protocol.DefaultBusConfig(), 0),
+			}, func(factory *Factory, key semdriver.InstanceKey) error {
+				planned := factory.planned[key]
+				planned.startupScan.enableStaticSeedTable = tt.seeded
+				factory.planned[key] = planned
+				return nil
+			})
+			devices.Register(registry.DeviceInfo{Address: 0x26, Manufacturer: "Other", DeviceID: "BROKEN"})
+
+			if tt.want == nil {
+				key := semdriver.MemberKey{Namespace: "ebusreg", Instance: registered.instance, Node: semdriver.NodeID(registered.root.ID), Local: "query.devices"}
+				if raw, err := registered.members[key](context.Background()); raw != nil || err == nil || !strings.Contains(err.Error(), "untemplated") {
+					t.Fatalf("read without a startup inventory = %s, %v, want the named method error", raw, err)
+				}
+				return
+			}
+			held := readBusQuery[[]inventoryDevice](t, registered, "devices", nil)
+			for _, id := range tt.want {
+				if !slices.ContainsFunc(held, func(device inventoryDevice) bool { return device.DeviceID == id }) {
+					t.Errorf("first read = %s, want device %s of the startup inventory", busQueryJSON(held), id)
+				}
+			}
+			if slices.ContainsFunc(held, func(device inventoryDevice) bool { return device.DeviceID == "BROKEN" }) {
+				t.Errorf("first read = %s, want no part of the failed inventory", busQueryJSON(held))
+			}
+			if device := readBusQuery[*inventoryDevice](t, registered, "device", semdriver.ViewInputs{"address": 0x50}); device == nil || device.DeviceID != "FIRST" {
+				t.Errorf("selected device = %s, want the startup device", busQueryJSON(device))
+			}
+		})
+	}
+}
+
+// inventoryBrokenDeviceProvider creates planes only for the device named BROKEN.
+type inventoryBrokenDeviceProvider struct{ inventoryBreakableProvider }
+
+func (*inventoryBrokenDeviceProvider) Match(info registry.DeviceInfo) bool {
+	return info.DeviceID == "BROKEN"
+}
+
 func TestDeviceQuerySharesOneRegistrySnapshotPerCapture(t *testing.T) {
 	devices := registry.NewDeviceRegistry(nil)
 	devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Other", DeviceID: "FIRST"})
@@ -427,7 +483,7 @@ func deviceQueryCapture(t *testing.T, devices *registry.DeviceRegistry, view out
 
 func deviceQueryRoots(acquired *owner.Acquisition, devices *registry.DeviceRegistry, view output.ViewSource) []output.QueryViewRoot {
 	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"]}
-	return append(bus.roots(context.Background()), deviceViewRoots(context.Background(), devices, view)...)
+	return append(bus.roots(context.Background()), newDeviceViewSource(devices, view).roots(context.Background())...)
 }
 
 func deviceQueryRegistry(t *testing.T, id semdriver.InstanceKey, devices *registry.DeviceRegistry, view output.ViewSource) *indexedRegistry {

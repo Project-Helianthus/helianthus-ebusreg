@@ -102,10 +102,9 @@ type deviceInventory struct {
 	byAddress map[int]inventoryDevice
 }
 
-// deviceViewRoots serves the retained registry entries. Each capture reads the registry again,
-// so a device found after start is part of the next read. The energy root is bound again to the
-// source the regulators use, so one capture holds the same totals in the root and in every regulator.
-func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, retained output.ViewSource) []output.QueryViewRoot {
+// newDeviceViewSource binds the energy root again to the source the regulators use, so one capture holds
+// the same totals in the root and in every regulator.
+func newDeviceViewSource(devices *registry.DeviceRegistry, retained output.ViewSource) *deviceViewSource {
 	readEnergy := func(context.Context) *output.EnergyTotals { return retained.EnergyTotals() }
 	if timed, ok := retained.(interface {
 		EnergyTotalsForRead(context.Context) *output.EnergyTotals
@@ -118,9 +117,23 @@ func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, reta
 	if catalog, err := productids.LoadCatalog(); err == nil {
 		source.products = catalog.ByPartNumber
 	}
-	capture := semdriver.OncePerCapture(source.read)
+	return source
+}
+
+// retainStartup keeps the entries present at start, so they are served if the first read of the view fails.
+// If one of them cannot be served, nothing is kept and the reads report that entry.
+func (s *deviceViewSource) retainStartup() {
+	if s.registry != nil {
+		_, _ = s.entries()
+	}
+}
+
+// roots serves the retained registry entries. Each capture reads the registry again, so a device found
+// after start is part of the next read.
+func (s *deviceViewSource) roots(run context.Context) []output.QueryViewRoot {
+	capture := semdriver.OncePerCapture(s.read)
 	inventory := func(ctx context.Context) (deviceInventory, error) {
-		if devices == nil || run.Err() != nil {
+		if s.registry == nil || run.Err() != nil {
 			return deviceInventory{}, nil
 		}
 		return capture(ctx)
@@ -128,7 +141,7 @@ func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, reta
 	return []output.QueryViewRoot{
 		// The record is the nullable pointer itself, so absent totals stay a null value.
 		output.ContextualBusQueryRoot("energy_totals", func(ctx context.Context) (**output.EnergyTotals, error) {
-			totals, err := energy(ctx)
+			totals, err := s.energy(ctx)
 			return &totals, err
 		}, nil, false),
 		output.ContextualBusQueryRoot("devices", func(ctx context.Context) (*[]inventoryDevice, error) {

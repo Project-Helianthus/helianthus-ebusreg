@@ -206,9 +206,10 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if err == nil && !manualAdmission {
 		decision, reportUnitFailure, err = i.selectStartupSourceForHandoff(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
+	inventory := newDeviceViewSource(substrate.Registry, acquired.RetainedView())
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
-		roots = append(roots, deviceViewRoots(runCtx, substrate.Registry, acquired.RetainedView())...)
+		roots = append(roots, inventory.roots(runCtx)...)
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
@@ -218,6 +219,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
 		applyStaticSeedTable(substrate.Registry)
 	}
+	inventory.retainStartup()
 	acquired.Suspend()
 	revalidate := !manualAdmission && i.runtimeState != nil && decision.Method != "" && substrate.Registry != nil
 	if !substrate.Lent && substrate.Bus != nil && (store != nil || scanOptions.enabled || revalidate) {

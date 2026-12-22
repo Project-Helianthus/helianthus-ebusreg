@@ -215,16 +215,27 @@ func testIndexedDeviceMethods(t *testing.T) {
 		t.Fatalf("registered B555 reply decoder = %s, %v", decoded, err)
 	}
 	for _, tc := range []struct {
-		local semdriver.MemberID
-		input string
+		local             semdriver.MemberID
+		input, incomplete string
 	}{
-		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`},
-		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`},
+		{
+			"ebus_v1_semantic_schedules_set_zone_time_program",
+			`{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`,
+			`{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`,
+		},
+		{
+			"ebus_v1_semantic_schedules_set_dhw_time_program",
+			`{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`,
+			`{"weekday":3,"slots":[{}]}`,
+		},
 	} {
 		key.Local = tc.local
 		method := bound.methods[key]
 		if method == nil {
 			t.Fatalf("missing schedule method %+v", key)
+		}
+		if result, err := method(context.Background(), []byte(tc.incomplete)); err == nil || !strings.Contains(err.Error(), "start_hour") {
+			t.Errorf("method %s accepted a slot without times: %s, %v", tc.local, result, err)
 		}
 		result, err := method(context.Background(), []byte(tc.input))
 		if err != nil || !strings.Contains(string(result), `"success":true`) {
@@ -324,8 +335,8 @@ func TestEbusFactoryRefreshesDeviceCallbacks(t *testing.T) {
 		want  string
 	}{
 		{"retained_registers", "{}", "[]"},
-		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`, `"success":true`},
-		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`, `"success":true`},
 	}
 	callbacks := make([]semdriver.NativeMethod, 0, len(methods))
 	for _, tc := range methods {

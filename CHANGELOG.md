@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The `ebus_v1_semantic_schedules_set_zone_time_program` and
+  `ebus_v1_semantic_schedules_set_dhw_time_program` methods refuse a request in
+  which a slot omits `start_hour`, `start_minute`, `end_hour` or `end_minute`,
+  or gives it as null. The error names the slot and the field, and nothing is
+  written. Before, such a time was written as 00:00. An explicit 0 stays valid.
 - Register the live updates as native event streams of the eBUS instance root
   node, under the names of the former GraphQL subscriptions: `zone_update`,
   `dhw_update`, `energy_update`, `boiler_status_update`, `radio_devices_update`

@@ -43,13 +43,13 @@ func TestFactoryViewsMatchHostListingAndInvocation(t *testing.T) {
 	gatewayDevices.Register(device)
 	gatewayRouter := router.NewBusEventRouter(bus)
 	refreshRouterPlanes(gatewayDevices, gatewayRouter)
-	lentFactory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+	injectedFactory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		return owner.Substrate{
-			Bus: bus, Transport: raw, Registry: gatewayDevices, Router: gatewayRouter, Lent: true,
+			Bus: bus, Transport: raw, Registry: gatewayDevices, Router: gatewayRouter,
 		}, nil
 	})
-	lent, session := constructSubstrateFixture(t, lentFactory, "lent", ownedSubstrateDocument, "")
-	startSteppedPassFixture(t, lent, session)
+	injected, session := constructSubstrateFixture(t, injectedFactory, "injected", ownedSubstrateDocument, "")
+	startSteppedPassFixture(t, injected, session)
 
 	wantEntries, wantResult := listAndInvokeViewFixture(t, gatewayDevices, gatewayRouter)
 	for _, fixture := range []struct {
@@ -60,7 +60,7 @@ func TestFactoryViewsMatchHostListingAndInvocation(t *testing.T) {
 	}{
 		{ownedFactory, owned, owned.substrate.Registry, owned.substrate.Router},
 		{ownedFactory, other, other.substrate.Registry, other.substrate.Router},
-		{lentFactory, lent, gatewayDevices, gatewayRouter},
+		{injectedFactory, injected, gatewayDevices, gatewayRouter},
 	} {
 		t.Run(string(fixture.built.key), func(t *testing.T) {
 			devices, registryErr := fixture.factory.Registry(fixture.built.key)

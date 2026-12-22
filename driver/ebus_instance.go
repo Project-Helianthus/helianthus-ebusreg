@@ -52,7 +52,6 @@ type instance struct {
 	fenceOnce        sync.Once
 	failure          atomic.Pointer[terminalFailure]
 	passive          *passiveLane
-	closeLentPassive func() error
 	sourceHooks      startupSourceHooks
 	admissionState   string
 	busAdmission     busAdmissionTransition
@@ -65,7 +64,6 @@ type instance struct {
 	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
-	lentStartupScan  <-chan struct{}
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
 	ownedFlow        ownedBoilerFlowSlot
@@ -118,7 +116,6 @@ func (i *instance) Start(ctx context.Context, session semdriver.Session) error {
 }
 
 func (i *instance) start(ctx context.Context, session semdriver.Session, run *instanceRun) error {
-	provider := i.factory.lentBusViewProvider(i.key)
 	i.mu.Lock()
 	if i.open == nil {
 		i.mu.Unlock()
@@ -151,7 +148,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		}
 		return err
 	}
-	if !substrate.Lent && substrate.Bus != nil {
+	if substrate.Bus != nil {
 		i.factory.mu.Lock()
 		run.rolloutBus = substrate.Bus
 		i.factory.mu.Unlock()
@@ -177,19 +174,15 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		cfg.SteppedPassObserver = i.stepped.observer
 	}
 	store := substrate.Observability
-	if substrate.Lent {
-		store = nil
-	}
 	if store != nil {
 		cfg.WatchEfficiencyObserver = store
 	}
 	cfg.HostSink = i.factory.startHostSink(i.key)
-	closeLentPassive := i.factory.startLentObservation(i.key, &cfg, &substrate)
 	acquired := owner.NewAcquisition(cfg, substrate)
 	if i.stepped.enabled {
 		acquired.PrepareSteppedPass(runCtx, i.stepped.now, i.stepped.pause)
 	}
-	passive, err := i.startInstancePassiveLane(runCtx, cfg, substrate, acquired, closeLentPassive != nil)
+	passive, err := i.startInstancePassiveLane(runCtx, cfg, substrate, acquired)
 	if err != nil {
 		reportUnitFailure = i.startupUnits.fail(passiveObserveFirstUnit, err)
 	} else {
@@ -207,11 +200,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		decision, reportUnitFailure, err = i.selectStartupSourceForHandoff(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
 	if err == nil {
-		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
+		roots := i.startBusViewRoots(runCtx, acquired, manualAdmission)
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {
-		rollbackStart(acquired, passive, cancel, closeLentPassive, substrate, adapter)
+		rollbackStart(acquired, passive, cancel, substrate, adapter)
 		return err
 	}
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
@@ -219,11 +212,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	}
 	acquired.Suspend()
 	revalidate := !manualAdmission && i.runtimeState != nil && decision.Method != "" && substrate.Registry != nil
-	if !substrate.Lent && substrate.Bus != nil && (store != nil || scanOptions.enabled || revalidate) {
+	if substrate.Bus != nil && (store != nil || scanOptions.enabled || revalidate) {
 		substrate.Bus.Run(runCtx)
 		i.busDone = substrate.Bus.Done()
 	}
-	if !substrate.Lent && substrate.Registry != nil {
+	if substrate.Registry != nil {
 		i.addressTable = NewAddressTable(substrate.Registry)
 	}
 	var localBarrier <-chan struct{}
@@ -243,7 +236,10 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 			if localBarrier == nil {
 				localBarrier = i.scanSignals.SemanticBootstrapReady
 			}
-			acquired.SetStartupScanBarrier(i.startupScanBarrier(runCtx, substrate.Lent, localBarrier))
+			if i.scanSignals.SemanticBootstrapReady != nil {
+				localBarrier = i.ownedPollingBarrier(runCtx, localBarrier)
+			}
+			acquired.SetStartupScanBarrier(localBarrier)
 		}
 		acquired.Begin(runCtx)
 	}
@@ -254,7 +250,6 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.substrate = substrate
 	i.adapterMux, i.enh = adapter.mux, adapter.enh
 	i.passive = passive
-	i.closeLentPassive = closeLentPassive
 	i.sourceHooks = hooks
 	i.startupScan = planned.startupScan
 	i.startLateDevices()
@@ -266,23 +261,17 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 // rollbackStart undoes a start that failed before the substrate was installed. Nothing was admitted to the
 // bus, so an owned ENH connection is rolled back without launching a write deadline call for work that never
 // existed; its Close is still joined. Other substrates close as before.
-func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel context.CancelFunc, closeLentPassive func() error, substrate owner.Substrate, adapter *adapterOpen) {
+func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel context.CancelFunc, substrate owner.Substrate, adapter *adapterOpen) {
 	acquired.StopHostSink()
 	_ = passive.close(acquired)
 	cancel()
-	if closeLentPassive != nil {
-		_ = closeLentPassive()
-	}
 	if adapter.enh != nil {
 		substrate.CloseTransport = adapter.enh.rollback
 	}
 	_ = closeSubstrate(substrate)
 }
 
-func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, provider lentBusViewProvider, manualAdmission bool) []output.QueryViewRoot {
-	if provider != nil {
-		return lentBusViewRoots(runCtx, provider)
-	}
+func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, manualAdmission bool) []output.QueryViewRoot {
 	var admission func() busAdmissionTransition
 	if !manualAdmission {
 		admission = i.busAdmissionSnapshot
@@ -322,7 +311,7 @@ func (i *instance) fenceWithdrawal() func() {
 
 // fence performs the local fence under the instance lock and calls no host function. With queue the
 // withdrawal of the fact of the admission that was current at the fence is queued before the lock is
-// released, so a Stop that begins afterwards finds it. It returns nil for a lent or stopped instance.
+// released, so a Stop that begins afterwards finds it. It returns nil for a stopped instance.
 func (i *instance) fence(queue bool) *fenceCleanupTarget {
 	if i == nil {
 		return nil
@@ -340,9 +329,6 @@ func (i *instance) fence(queue bool) *fenceCleanupTarget {
 	admission := acquired.SuspendForFence()
 	i.acquired.History().ResetForRestart()
 	i.admissionState = ""
-	if i.substrate.Lent {
-		return nil
-	}
 	target := &fenceCleanupTarget{acquired: acquired, admission: admission}
 	if queue && admission != nil {
 		i.fenceCleanups.submit(i, target)
@@ -364,9 +350,6 @@ func closeSubstrate(substrate owner.Substrate) error {
 }
 
 func closeObservability(substrate owner.Substrate) error {
-	if substrate.Lent {
-		return nil
-	}
 	if store := substrate.Observability; store != nil {
 		store.SetPassiveStateCallback(nil)
 		return store.Close()
@@ -375,9 +358,6 @@ func closeObservability(substrate owner.Substrate) error {
 }
 
 func closeTransport(substrate owner.Substrate) error {
-	if substrate.Lent {
-		return nil
-	}
 	if substrate.CloseTransport != nil {
 		return substrate.CloseTransport()
 	}

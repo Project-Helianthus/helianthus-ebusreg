@@ -231,7 +231,7 @@ func TestFactoryExplorerReadsReportTheCallerWhenItEndsWithASuccessfulLookup(t *t
 }
 
 // explorerStoppingRun gives the instance a generation whose stopping signal the test controls, so a
-// lent generation that began stopping can be observed while its admission is still live.
+// generation that began stopping can be observed while its admission is still live.
 func explorerStoppingRun(t *testing.T, built *instance) (stopping chan struct{}) {
 	t.Helper()
 	original := built.run
@@ -265,7 +265,7 @@ func TestFactoryExplorerReadsOnAStoppingGenerationSendNothingWhileTheAdmissionIs
 	}
 }
 
-func TestFactoryExplorerQueuedReadSendsNothingWhenTheLentGenerationBeganStopping(t *testing.T) {
+func TestFactoryExplorerQueuedReadSendsNothingWhenTheGenerationBeganStopping(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	factory := retainedCallsFactory(t, func(frame protocol.Frame) []byte {
@@ -295,7 +295,7 @@ func TestFactoryExplorerQueuedReadSendsNothingWhenTheLentGenerationBeganStopping
 		second <- outcome{data, err}
 	}()
 	time.Sleep(20 * time.Millisecond)
-	// The lent generation begins stopping while the first exchange is in flight and the admission is live.
+	// The generation begins stopping while the first exchange is in flight and the admission is live.
 	close(stopping)
 	close(release)
 	for name, ch := range map[string]chan outcome{"first": first, "second": second} {

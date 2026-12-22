@@ -41,7 +41,7 @@ func broadcastMetric[T expvar.Var](name string, register func(string) T) T {
 }
 
 func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, substrate owner.Substrate, lane *passiveLane) (*passiveLane, error) {
-	if !options.BroadcastListen || substrate.Lent {
+	if !options.BroadcastListen {
 		return lane, nil
 	}
 	cfg := startupSourceEngineConfig(options, substrate)
@@ -53,7 +53,7 @@ func startOwnedBroadcastRouting(ctx context.Context, options owner.Config, subst
 	}
 	routingCtx, cancel := context.WithCancel(ctx)
 	if lane == nil {
-		reconstructor, err := engine.StartPassiveTransactionReconstructorWithTransport(routingCtx, cfg, passiveFailureWrapper(routingCtx, substrate.Lent))
+		reconstructor, err := engine.StartPassiveTransactionReconstructorWithTransport(routingCtx, cfg, passiveFailureWrapper(routingCtx))
 		if err != nil {
 			cancel()
 			return nil, err

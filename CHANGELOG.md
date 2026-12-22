@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Remove the eBUS factory that started an instance on a bus lent by the host,
+  with its passive observation and watch-efficiency attachments, startup scan
+  barrier, bus view provider, boiler flow admission and substrate ownership
+  diagnostic. A host constructs the driver with `NewFactory` or
+  `NewFactoryWithTransport`, and each instance owns the connection, passive
+  observation and shutdown of its substrate (#676). With that ownership, a
+  configured direct source without explicit targets uses bounded structural
+  startup probes (#760), and passive discovery and the indexed B503 history
+  reads wait for the instance's startup scan (#761).
 - Keep retained register observations, including boiler flow temperature and
   its age, readable across uninterrupted direct confirmation of the same
   qualified device. Retained replies keep their original observation time and

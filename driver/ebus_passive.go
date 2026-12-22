@@ -20,7 +20,7 @@ func startPassiveLane(ctx context.Context, options owner.Config, substrate owner
 	flags := engine.NormalizeObserveFirstFeatureFlags(options.ObserveFirstEnabled, options.PassiveStateDirectApply, options.PassiveConfigDirectApply, options.ExternalWritePolicy)
 	laneEnabled := options.PassiveStateDirectApply || options.PassiveConfigDirectApply ||
 		flags.ExternalWritePolicy() != engine.ObserveFirstExternalWritePolicyRecordOnly
-	if !options.BroadcastListen || !options.ObserveFirstEnabled || !laneEnabled || (substrate.Lent && substrate.PassiveTransport == nil) {
+	if !options.BroadcastListen || !options.ObserveFirstEnabled || !laneEnabled {
 		return nil, nil
 	}
 
@@ -51,7 +51,7 @@ func startPassiveLane(ctx context.Context, options owner.Config, substrate owner
 		_ = lane.close(acquired)
 		return nil, errors.New("passive lane requires an active bus observer detach function")
 	}
-	lane.reconstructor, err = engine.StartPassiveTransactionReconstructorWithTransport(laneCtx, cfg, passiveFailureWrapper(laneCtx, substrate.Lent))
+	lane.reconstructor, err = engine.StartPassiveTransactionReconstructorWithTransport(laneCtx, cfg, passiveFailureWrapper(laneCtx))
 	if err == nil {
 		lane.reconstructor.SetLocalAddressSnapshotter(deduplicator)
 		err = deduplicator.AttachReconstructor(laneCtx, lane.reconstructor)
@@ -69,7 +69,7 @@ func startPassiveLane(ctx context.Context, options owner.Config, substrate owner
 }
 
 func startReportingSourceLane(ctx context.Context, cfg owner.Config, substrate owner.Substrate) (*passiveLane, error) {
-	if wrap := passiveFailureWrapper(ctx, substrate.Lent); wrap != nil {
+	if wrap := passiveFailureWrapper(ctx); wrap != nil {
 		substrate.PassiveTransport = wrap(substrate.PassiveTransport)
 	}
 	return startStartupSourceLane(ctx, cfg, substrate)

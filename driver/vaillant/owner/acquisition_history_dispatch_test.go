@@ -43,66 +43,60 @@ func TestAcquisitionHistoryDispatchEffectiveDeadline(t *testing.T) {
 		{name: "zero keeps the caller deadline", caller: 200 * time.Millisecond},
 		{name: "negative adds no bound", timeout: -time.Second},
 	} {
-		for _, lent := range []bool{false, true} {
-			name := tc.name + "/owned"
-			if lent {
-				name = tc.name + "/lent"
+		t.Run(tc.name+"/owned", func(t *testing.T) {
+			_, acquired, _, _ := newHistoryDispatchAcquisition(t, tc.timeout)
+			if got := acquired.dispatcher.requestTimeout; got != tc.timeout {
+				t.Errorf("dispatcher request timeout = %v, want configured %v", got, tc.timeout)
 			}
-			t.Run(name, func(t *testing.T) {
-				_, acquired, _, _ := newHistoryDispatchAcquisition(t, tc.timeout, lent)
-				if got := acquired.dispatcher.requestTimeout; got != tc.timeout {
-					t.Errorf("dispatcher request timeout = %v, want configured %v", got, tc.timeout)
-				}
-				// A caller without a deadline is cancellable only, so a fallback bound
-				// for zero or negative configured values would show on the bus context.
-				base, stop := context.WithCancel(context.Background())
-				defer stop()
-				caller, cancel := base, context.CancelFunc(func() {})
-				if tc.caller != 0 {
-					caller, cancel = context.WithTimeout(base, tc.caller)
-				}
-				defer cancel()
-				callerDeadline, hasCaller := caller.Deadline()
-				// The deadline is observed at the send boundary of a recording bus that
-				// answers at once, so no real bus round trip has to fit in the window.
-				var deadlines []time.Time
-				var present []bool
-				var requests [][]byte
-				acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
-					got, ok := ctx.Deadline()
-					deadlines, present = append(deadlines, got), append(present, ok)
-					requests = append(requests, slices.Clone(frame.Data))
-					return &protocol.Frame{Data: historyBody(0, 41)}, nil
-				})
-				before := time.Now()
-				_, err := acquired.ErrorHistory(caller, historyDispatchTestTarget)
-				after := time.Now()
-				if err != nil {
-					t.Fatalf("history: %v", err)
-				}
-				if len(deadlines) != 1 {
-					t.Fatalf("bus sends = %d, want 1", len(deadlines))
-				}
-				got, ok := deadlines[0], present[0]
-				switch {
-				case tc.want == 0 && !hasCaller:
-					if ok {
-						t.Errorf("bus deadline = %v, want none (no configured bound, no caller deadline)", got)
-					}
-				case hasCaller && (tc.want == 0 || callerDeadline.Before(before.Add(tc.want))):
-					if !ok || !got.Equal(callerDeadline) {
-						t.Errorf("bus deadline = %v, %v, want caller deadline %v", got, ok, callerDeadline)
-					}
-				default:
-					if !ok || got.Before(before.Add(tc.want)) || got.After(after.Add(tc.want)) {
-						t.Errorf("bus deadline = %v, %v, want within [%v, %v] (start + %v)", got, ok, before.Add(tc.want), after.Add(tc.want), tc.want)
-					}
-				}
-				if !slices.EqualFunc(requests, [][]byte{{1, 1}}, bytes.Equal) {
-					t.Errorf("bus requests = %x, want one initial history read", requests)
-				}
+			// A caller without a deadline is cancellable only, so a fallback bound
+			// for zero or negative configured values would show on the bus context.
+			base, stop := context.WithCancel(context.Background())
+			defer stop()
+			caller, cancel := base, context.CancelFunc(func() {})
+			if tc.caller != 0 {
+				caller, cancel = context.WithTimeout(base, tc.caller)
+			}
+			defer cancel()
+			callerDeadline, hasCaller := caller.Deadline()
+			// The deadline is observed at the send boundary of a recording bus that
+			// answers at once, so no real bus round trip has to fit in the window.
+			var deadlines []time.Time
+			var present []bool
+			var requests [][]byte
+			acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+				got, ok := ctx.Deadline()
+				deadlines, present = append(deadlines, got), append(present, ok)
+				requests = append(requests, slices.Clone(frame.Data))
+				return &protocol.Frame{Data: historyBody(0, 41)}, nil
 			})
-		}
+			before := time.Now()
+			_, err := acquired.ErrorHistory(caller, historyDispatchTestTarget)
+			after := time.Now()
+			if err != nil {
+				t.Fatalf("history: %v", err)
+			}
+			if len(deadlines) != 1 {
+				t.Fatalf("bus sends = %d, want 1", len(deadlines))
+			}
+			got, ok := deadlines[0], present[0]
+			switch {
+			case tc.want == 0 && !hasCaller:
+				if ok {
+					t.Errorf("bus deadline = %v, want none (no configured bound, no caller deadline)", got)
+				}
+			case hasCaller && (tc.want == 0 || callerDeadline.Before(before.Add(tc.want))):
+				if !ok || !got.Equal(callerDeadline) {
+					t.Errorf("bus deadline = %v, %v, want caller deadline %v", got, ok, callerDeadline)
+				}
+			default:
+				if !ok || got.Before(before.Add(tc.want)) || got.After(after.Add(tc.want)) {
+					t.Errorf("bus deadline = %v, %v, want within [%v, %v] (start + %v)", got, ok, before.Add(tc.want), after.Add(tc.want), tc.want)
+				}
+			}
+			if !slices.EqualFunc(requests, [][]byte{{1, 1}}, bytes.Equal) {
+				t.Errorf("bus requests = %x, want one initial history read", requests)
+			}
+		})
 	}
 }
 
@@ -117,41 +111,35 @@ func TestAcquisitionHistoryDispatchBudget(t *testing.T) {
 		{name: "larger configured value", timeout: historyDispatchGenerousBudget, wantIndex: 1, wantError: ebuserrors.ErrTimeout.Error()},
 		{name: "zero adds no bound", wantIndex: 1, wantError: ebuserrors.ErrTimeout.Error()},
 	} {
-		for _, lent := range []bool{false, true} {
-			name := tc.name + "/owned"
-			if lent {
-				name = tc.name + "/lent"
+		t.Run(tc.name+"/owned", func(t *testing.T) {
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.timeout)
+			ready, release := make(chan struct{}), make(chan struct{})
+			releaseReply := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(releaseReply)
+			wire.holdHistoryReply = func() {
+				close(ready)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
 			}
-			t.Run(name, func(t *testing.T) {
-				ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.timeout, lent)
-				ready, release := make(chan struct{}), make(chan struct{})
-				releaseReply := sync.OnceFunc(func() { close(release) })
-				t.Cleanup(releaseReply)
-				wire.holdHistoryReply = func() {
-					close(ready)
-					select {
-					case <-release:
-					case <-ctx.Done():
-					}
-				}
-				done := startHistoryDispatch(ctx, acquired)
-				awaitHistoryDispatch(t, ctx, ready)
-				if tc.wantIndex == 1 {
-					// Give the same valid reply only after a full semantic request window.
-					semanticWindow, cancel := context.WithTimeout(ctx, historyDispatchSemanticBudget)
-					defer cancel()
-					awaitHistoryDispatch(t, ctx, semanticWindow.Done())
-					releaseReply()
-				}
-				result := awaitHistoryDispatch(t, ctx, done)
+			done := startHistoryDispatch(ctx, acquired)
+			awaitHistoryDispatch(t, ctx, ready)
+			if tc.wantIndex == 1 {
+				// Give the same valid reply only after a full semantic request window.
+				semanticWindow, cancel := context.WithTimeout(ctx, historyDispatchSemanticBudget)
+				defer cancel()
+				awaitHistoryDispatch(t, ctx, semanticWindow.Done())
 				releaseReply()
-				assertHistoryDispatchResult(t, result, tc.wantIndex)
-				if !strings.Contains(result.list.Failure.Message, tc.wantError) {
-					t.Fatalf("failure = %+v, want detail %q", result.list.Failure, tc.wantError)
-				}
-				assertHistoryDispatchFrames(t, ctx, bus, wire, false, tc.wantIndex+1)
-			})
-		}
+			}
+			result := awaitHistoryDispatch(t, ctx, done)
+			releaseReply()
+			assertHistoryDispatchResult(t, result, tc.wantIndex)
+			if !strings.Contains(result.list.Failure.Message, tc.wantError) {
+				t.Fatalf("failure = %+v, want detail %q", result.list.Failure, tc.wantError)
+			}
+			assertHistoryDispatchFrames(t, ctx, bus, wire, false, tc.wantIndex+1)
+		})
 	}
 }
 
@@ -166,7 +154,7 @@ func TestAcquisitionHistoryDispatchWithAndWithoutPollContention(t *testing.T) {
 				poll = "poll in progress"
 			}
 			t.Run(lock+"/"+poll, func(t *testing.T) {
-				ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+				ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 				queued := make(chan struct{})
 				if dedicated {
 					acquired.dispatcher.readMu = &sync.Mutex{}
@@ -220,7 +208,7 @@ func TestAcquisitionHistoryDispatchWithAndWithoutPollContention(t *testing.T) {
 }
 
 func TestAcquisitionHistoryDispatchHonorsCallerDeadline(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 	caller, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	deadline, _ := caller.Deadline()
@@ -253,7 +241,7 @@ func TestAcquisitionHistoryDispatchHonorsCallerDeadline(t *testing.T) {
 }
 
 func TestAcquisitionHistoryDispatchDisconnectFencesCleanup(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 	acquired.Runtime().EBusDriverActivated(2)
 	b503session.ReleaseRestartFenceForTest(acquired.History())
 	target := byte(historyDispatchTestTarget)
@@ -335,7 +323,7 @@ func (w *historyDispatchTestWire) ReadByte() (byte, error) {
 	return b, err
 }
 
-func newHistoryDispatchAcquisition(t *testing.T, timeout time.Duration, lent bool) (context.Context, *Acquisition, *protocol.Bus, *historyDispatchTestWire) {
+func newHistoryDispatchAcquisition(t *testing.T, timeout time.Duration) (context.Context, *Acquisition, *protocol.Bus, *historyDispatchTestWire) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	wire := &historyDispatchTestWire{holdPollReply: func() {}}
@@ -344,7 +332,7 @@ func newHistoryDispatchAcquisition(t *testing.T, timeout time.Duration, lent boo
 	bus.Run(ctx)
 	acquired := NewAcquisition(Config{
 		ScanSource: historyDispatchTestSource, SemanticRequestTimeout: timeout,
-	}, Substrate{Bus: bus, Transport: wire, Lent: lent, Registry: registry.NewDeviceRegistry(nil)})
+	}, Substrate{Bus: bus, Transport: wire, Registry: registry.NewDeviceRegistry(nil)})
 	acquired.Admit(historyDispatchTestSource, historyDispatchPollTarget)
 	t.Cleanup(func() {
 		acquired.Suspend()

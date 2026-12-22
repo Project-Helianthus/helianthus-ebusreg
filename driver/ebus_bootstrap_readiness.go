@@ -102,7 +102,7 @@ func (f *Factory) historyAcquisition(key string, ctx context.Context) (*owner.Ac
 		return nil, ctx, fmt.Errorf("instance %q is not running", key)
 	}
 	bootstrap := built.ownedBootstrapFor(built.runCtx)
-	if !built.substrate.Lent && !bootstrap.available() {
+	if !bootstrap.available() {
 		if ctx == nil {
 			ctx = context.Background()
 		}

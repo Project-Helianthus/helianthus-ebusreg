@@ -216,43 +216,37 @@ func TestFactoryAdmissionKeepsTwoOptedInInstancesIndependent(t *testing.T) {
 	}
 }
 
-func TestFactoryClosesOnlyOwnedTransport(t *testing.T) {
-	for _, lent := range []bool{false, true} {
-		name := "owned"
-		if lent {
-			name = "lent"
+func TestFactoryClosesOwnedTransport(t *testing.T) {
+	t.Run("owned/stop", func(t *testing.T) {
+		built, raw := constructAdmissionTransport(t)
+		if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
+			t.Fatal(err)
 		}
-		t.Run(name+"/stop", func(t *testing.T) {
-			built, raw := constructAdmissionTransport(t, lent)
-			if err := built.Start(context.Background(), newIndexedSession(built.key)); err != nil {
-				t.Fatal(err)
-			}
-			report := built.Stop(context.Background())
-			if !report.Confirmed || report.Err != nil || raw.closed() == lent {
-				t.Fatalf("Stop = %+v, transport closed = %v", report, raw.closed())
-			}
-		})
-		t.Run(name+"/failed_start", func(t *testing.T) {
-			built, raw := constructAdmissionTransport(t, lent)
-			session := newIndexedSession(built.key)
-			rejected := errors.New("native registration rejected")
-			session.registry = &rejectingAdmissionRegistry{NativeRegistry: session.registry, err: rejected}
-			if err := built.Start(context.Background(), session); !errors.Is(err, rejected) {
-				t.Fatalf("Start = %v, want registration failure", err)
-			}
-			if raw.closed() == lent {
-				t.Fatalf("failed Start left transport closed = %v", raw.closed())
-			}
-		})
-	}
+		report := built.Stop(context.Background())
+		if !report.Confirmed || report.Err != nil || !raw.closed() {
+			t.Fatalf("Stop = %+v, transport closed = %v", report, raw.closed())
+		}
+	})
+	t.Run("owned/failed_start", func(t *testing.T) {
+		built, raw := constructAdmissionTransport(t)
+		session := newIndexedSession(built.key)
+		rejected := errors.New("native registration rejected")
+		session.registry = &rejectingAdmissionRegistry{NativeRegistry: session.registry, err: rejected}
+		if err := built.Start(context.Background(), session); !errors.Is(err, rejected) {
+			t.Fatalf("Start = %v, want registration failure", err)
+		}
+		if !raw.closed() {
+			t.Fatalf("failed Start left transport closed = %v", raw.closed())
+		}
+	})
 }
 
-func constructAdmissionTransport(t *testing.T, lent bool) (*instance, *simulatedTransport) {
+func constructAdmissionTransport(t *testing.T) (*instance, *simulatedTransport) {
 	t.Helper()
 	raw := newSimulatedTransport()
 	t.Cleanup(func() { _ = raw.Close() })
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Transport: raw, Lent: lent}, nil
+		return owner.Substrate{Transport: raw}, nil
 	})
 	built := constructHeld(t, factory, planInstance(t, factory, "transport", 0x31, time.Hour))
 	return built, raw
@@ -295,10 +289,10 @@ func newAdmissionFixture(t *testing.T, options json.RawMessage) (*instance, *adm
 	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
 	bus.Run(ctx)
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: registry.NewDeviceRegistry(nil), Lent: true}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: registry.NewDeviceRegistry(nil)}, nil
 	})
 	plans, err := factory.Plan(semdriver.Config{
-		Instance: "admission", Enabled: true, Transport: json.RawMessage(`{"scan_source":49,"companion_target":38}`), Options: options,
+		Instance: "admission", Enabled: true, Transport: json.RawMessage(`{"scan_source":49,"companion_target":38}`), Options: optionsWithoutStartupScan(t, options),
 	})
 	if err != nil || len(plans) != 1 {
 		t.Fatalf("Plan: %v, %v", plans, err)

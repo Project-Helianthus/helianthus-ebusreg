@@ -237,30 +237,6 @@ func TestBusRolloutTotalsWithAdapterDirect(t *testing.T) {
 	assertAdapterTotals(t, views, 0, 2)
 }
 
-func TestBusRolloutTotalsDoNotRetainLentBusActivity(t *testing.T) {
-	wire := &rolloutEchoWire{}
-	substrate := newRolloutSubstrate(wire)
-	substrate.Lent = true
-	substrate.Observability = nil
-	busCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	substrate.Bus.Run(busCtx)
-	defer func() { cancel(); <-substrate.Bus.Done() }()
-	exerciseRolloutBus(t, substrate.Bus, wire, []bool{false, true}, nil)
-	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return substrate, nil
-	})
-	plan := planInstance(t, factory, "primary", 0x31, time.Hour)
-	views := requireAdapterDiagnostics(t, factory, "primary")
-	for range 2 {
-		built, _ := startRolloutInstance(t, factory, plan)
-		assertAdapterViewState(t, factory, "primary", false, true)
-		assertRolloutTotals(t, views, BusRolloutCounters{})
-		assertSubstrateStop(t, built)
-		assertRolloutTotals(t, views, BusRolloutCounters{})
-	}
-}
-
 type rolloutRejectedRegistry struct {
 	semdriver.NativeRegistry
 	reject func() error

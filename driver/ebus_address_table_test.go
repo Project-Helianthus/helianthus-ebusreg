@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"context"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
@@ -806,31 +804,15 @@ func TestAddressTableFollowsStartupAdmissionOnThePassiveLane(t *testing.T) {
 	}
 }
 
-func TestAddressTableDoesNotBindBeforeAdmissionOrOnLentSubstrate(t *testing.T) {
-	for _, lent := range []bool{false, true} {
-		stream := newPassiveFixtureStream()
-		built := constructAdmissionFlow(t, `{"protocol":"tcp-plain","scan_source":49,"companion_target":54}`,
-			`{"broadcast_listen":true,"startup_source_override":49}`, stream, retainedDiscoveryReply)
-		t.Cleanup(func() { _ = stream.Close() })
-		open := built.open
-		built.open = func(ctx context.Context, cfg owner.Config) (owner.Substrate, error) {
-			substrate, err := open(ctx, cfg)
-			substrate.Lent = lent
-			return substrate, err
-		}
-		if !lent {
-			awaitFactoryAdmission(t, built)
-		}
-		startSteppedPassFixture(t, built, newIndexedSession(built.key))
-		if built.addressTableDone != nil || (built.addressTable != nil) == lent {
-			t.Fatalf("lent=%v: address table = %v, worker done = %v", lent, built.addressTable != nil, built.addressTableDone != nil)
-		}
-		if lent {
-			admitFactoryInstance(t, built, 0x33, 0xF6)
-			if built.addressTableDone != nil || built.addressTable != nil {
-				t.Fatal("explicit admission started an owned address table on a lent substrate")
-			}
-		}
+func TestAddressTableDoesNotBindBeforeAdmission(t *testing.T) {
+	stream := newPassiveFixtureStream()
+	built := constructAdmissionFlow(t, `{"protocol":"tcp-plain","scan_source":49,"companion_target":54}`,
+		`{"broadcast_listen":true,"startup_source_override":49}`, stream, retainedDiscoveryReply)
+	t.Cleanup(func() { _ = stream.Close() })
+	awaitFactoryAdmission(t, built)
+	startSteppedPassFixture(t, built, newIndexedSession(built.key))
+	if built.addressTableDone != nil || built.addressTable == nil {
+		t.Fatalf("address table = %v, worker done = %v", built.addressTable != nil, built.addressTableDone != nil)
 	}
 }
 

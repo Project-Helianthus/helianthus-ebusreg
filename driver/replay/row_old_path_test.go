@@ -319,7 +319,7 @@ func startReplayFactory(t *testing.T, ctx context.Context, source byte, wire *re
 		devices.Register(device)
 	}
 	factory := driver.NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Registry: devices, Bus: bus, Transport: wire, Lent: true}, nil
+		return owner.Substrate{Registry: devices, Bus: bus, Transport: wire}, nil
 	})
 	transport, err := json.Marshal(map[string]byte{"scan_source": source})
 	if err != nil {
@@ -327,7 +327,8 @@ func startReplayFactory(t *testing.T, ctx context.Context, source byte, wire *re
 	}
 	plans, err := factory.Plan(semdriver.Config{
 		Instance: "replay", Enabled: true, Transport: transport,
-		Options: json.RawMessage(`{"request_timeout":"250ms","read_breaker_failure_budget":10}`),
+		// The scripted downstream exchanges exclude a startup inventory scan.
+		Options: json.RawMessage(`{"scan":false,"request_timeout":"250ms","read_breaker_failure_budget":10}`),
 	})
 	if err != nil || len(plans) != 1 {
 		t.Fatalf("factory plan: %v, %v", plans, err)

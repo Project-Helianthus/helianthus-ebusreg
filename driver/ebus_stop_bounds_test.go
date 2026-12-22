@@ -152,7 +152,7 @@ func TestStopEndsPassiveReads(t *testing.T) {
 		returned:             make(chan struct{}),
 	}
 	defer func() { _ = stream.Close() }()
-	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, stream, true)
+	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, stream)
 	f.built.HoldPolling()
 	startSteppedPassFixture(t, f.built, f.session)
 	waitStartupSignal(t, stream.entered, "passive read")
@@ -161,7 +161,7 @@ func TestStopEndsPassiveReads(t *testing.T) {
 		t.Fatalf("Stop left a passive read active, close calls %d", stream.closes.Load())
 	}
 	if scanSignalClosed(f.built.substrate.Bus.Done()) || f.built.busDone != nil {
-		t.Fatal("Stop joined the host's lent bus")
+		t.Fatal("Stop joined a bus the instance did not run")
 	}
 	assertPassiveWorkersStopped(t)
 }

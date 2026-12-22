@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 
@@ -100,7 +101,7 @@ func (f *Factory) OwnedBoilerFlow(key semdriver.InstanceKey) (OwnedBoilerFlow, e
 		return OwnedBoilerFlow{}, err
 	}
 	built.mu.Lock()
-	runCtx, acquired, lent, running := built.runCtx, built.acquired, built.substrate.Lent, built.cancel != nil
+	runCtx, acquired, running := built.runCtx, built.acquired, built.cancel != nil
 	built.mu.Unlock()
 	f.mu.Lock()
 	run, current := built.run, f.instances[key] == built
@@ -108,8 +109,6 @@ func (f *Factory) OwnedBoilerFlow(key semdriver.InstanceKey) (OwnedBoilerFlow, e
 	switch {
 	case !current || run == nil || !running || runCtx == nil || runCtx.Err() != nil || acquired == nil:
 		return OwnedBoilerFlow{}, fmt.Errorf("instance %q is not running", key)
-	case lent:
-		return OwnedBoilerFlow{}, fmt.Errorf("instance %q has a lent bus", key)
 	}
 	start := &ownedBoilerFlowStart{instance: built, run: run, runCtx: runCtx, acquired: acquired}
 	return OwnedBoilerFlow{Bind: start.bind, Withdraw: start.withdraw}, nil
@@ -203,7 +202,7 @@ func (s *ownedBoilerFlowStart) bind(
 	snapshot func(semreg.AssetID) (semreg.Snapshot, error),
 ) error {
 	authority, ok := handle.(owner.BoilerThermalHandle)
-	if !ok || nilLentBoilerFlowValue(handle) {
+	if !ok || nilBoilerFlowValue(handle) {
 		return fmt.Errorf("invalid owned boiler flow handle of type %T", handle)
 	}
 	if declare == nil || begin == nil || readAdmitted == nil || snapshot == nil {
@@ -441,7 +440,7 @@ func (h *ownedBoilerFlowHub) Begin(handle owner.BoilerThermalHandle, asset semre
 		return nil, err
 	}
 	tx, ok := value.(owner.BoilerThermalTransaction)
-	if !ok || nilLentBoilerFlowValue(value) {
+	if !ok || nilBoilerFlowValue(value) {
 		return nil, fmt.Errorf("invalid owned boiler flow transaction of type %T", value)
 	}
 	return ownedBoilerFlowTransaction{BoilerThermalTransaction: tx, hub: h}, nil
@@ -477,4 +476,15 @@ func (tx ownedBoilerFlowTransaction) Commit() error {
 		return errOwnedBoilerFlowRetired
 	}
 	return tx.BoilerThermalTransaction.Commit()
+}
+
+func nilBoilerFlowValue(value any) bool {
+	switch typed := reflect.ValueOf(value); typed.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		return typed.IsNil()
+	default:
+		return false
+	}
 }

@@ -1184,7 +1184,7 @@ func TestInstancePlantsOptionalStaticSeedAtStart(t *testing.T) {
 		{name: "enabled", options: `{"enable_static_seed_table":true,"diagnostic_full_range_retry":false}`, want: startupScanOptions{enableStaticSeedTable: true}},
 	}
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Registry: registry.NewDeviceRegistry(nil), Lent: true}, nil
+		return owner.Substrate{Registry: registry.NewDeviceRegistry(nil)}, nil
 	})
 	type plannedSeed struct {
 		built   *instance

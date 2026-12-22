@@ -96,9 +96,9 @@ func (failure *terminalFailure) stop() {
 	failure.stopped = true
 }
 
-func passiveFailureWrapper(ctx context.Context, lent bool) func(transport.RawTransport) transport.RawTransport {
+func passiveFailureWrapper(ctx context.Context) func(transport.RawTransport) transport.RawTransport {
 	failure := terminalFailureFromContext(ctx)
-	if lent || failure == nil {
+	if failure == nil {
 		return nil
 	}
 	return func(raw transport.RawTransport) transport.RawTransport {

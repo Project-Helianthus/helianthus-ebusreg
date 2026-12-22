@@ -26,6 +26,7 @@ const (
 // Acquisition is one Vaillant acquisition owner tied to its own history session.
 type Acquisition struct {
 	poller               *vaillantSemanticPoller
+	publications         *publicationHub
 	admissionMu          sync.Mutex
 	admission            context.Context
 	cancelAdmission      context.CancelFunc
@@ -81,6 +82,7 @@ func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 	store := output.NewSemanticCacheStore(cfg.SemanticCachePath, nil)
 	hydration, loaded := preloadSemanticCache(state, store)
 	hub := newPublicationHub()
+	hub.state = state
 	if cfg.SteppedPassObserver != nil {
 		hub.observe = cfg.SteppedPassObserver.ObservePublication
 	}
@@ -93,8 +95,9 @@ func NewAcquisition(cfg Config, substrate Substrate) *Acquisition {
 		poller.HydrateFromCache(hydration)
 	}
 	acquired := &Acquisition{
-		poller:    poller,
-		substrate: substrate,
+		poller:       poller,
+		publications: hub,
+		substrate:    substrate,
 	}
 	acquired.manager = newHistorySession(acquired)
 	acquired.gate = &dispatcherGate{mu: &acquired.poller.readMu}

@@ -57,13 +57,7 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 	for _, root := range roots {
 		query[root.name] = root.reader
 	}
-	records := make(map[string]string, len(viewTreeNodes))
-	for _, record := range viewTreeNodes {
-		records[record.GoType] = record.Key.Local
-	}
-	index := queryViewIndex{
-		records: records, paths: map[string][]viewPath{}, types: map[string]semdriver.ViewType{},
-	}
+	index := newQueryViewIndex()
 	for _, attr := range viewAttributes {
 		if attr.Record != "query" {
 			continue
@@ -166,6 +160,21 @@ type queryViewIndex struct {
 type viewPath struct {
 	root   *viewRoot
 	fields []int
+}
+
+func newQueryViewIndex() queryViewIndex {
+	records := make(map[string]string, len(viewTreeNodes))
+	for _, record := range viewTreeNodes {
+		records[record.GoType] = record.Key.Local
+	}
+	return queryViewIndex{records: records, paths: map[string][]viewPath{}, types: map[string]semdriver.ViewType{}}
+}
+
+// EncodeQueryValue encodes a query view record, or a list of them, with the field names and values
+// that the query view gives it.
+func EncodeQueryValue(value any) ([]byte, error) {
+	index := newQueryViewIndex()
+	return json.Marshal(index.encode(reflect.ValueOf(value)))
 }
 
 func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflect.Type) error {

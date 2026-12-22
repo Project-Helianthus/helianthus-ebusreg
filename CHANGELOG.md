@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Register the live updates as native event streams of the eBUS instance root
+  node, under the names of the former GraphQL subscriptions: `zone_update`,
+  `dhw_update`, `energy_update`, `boiler_status_update`, `radio_devices_update`
+  and `broadcast`. Each update event carries one published record with the field
+  names and values of the eBUS query view; a zone event carries only the changed
+  zone. A `broadcast` event carries `source`, `target`, `primary`, `secondary`
+  and `data` of one received broadcast frame, and the optional `primary` and
+  `secondary` arguments select frames. It reads the passive lane, so it is silent
+  on an instance without one. A subscriber that falls behind misses events and
+  does not delay acquisition. The delivery to a host sink is unchanged, and a
+  host without the streaming port starts the driver without the streams. The
+  `helianthus-semreg` pin moves to the revision with that port.
+- Fix a possible panic when a subscriber leaves while an update is published.
 - Add a nullable `resource_id` to the zone, circuit, hot-water, cylinder, boiler
   status and system records of the eBUS query view: the id of the shared-graph
   resource the last committed publication placed the row under, including

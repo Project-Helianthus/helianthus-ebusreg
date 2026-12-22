@@ -438,6 +438,9 @@
     "driver/ebus_writers.go",
     "driver/ebus_instance_methods.go",
     "driver/ebus_instance_methods_test.go",
+    "driver/ebus_instance_streams.go",
+    "driver/ebus_instance_streams_test.go",
+    "driver/vaillant/owner/publication_streams_test.go",
     "driver/vaillant/owner/acquisition_register_writers.go",
     "driver/vaillant/owner/acquisition_register_writers_test.go",
     "driver/ebus_watch.go",
@@ -12321,6 +12324,69 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/publication_hub.go",
+      "identity": {
+        "lexical_location": 29,
+        "declaration": "PublicationUpdate"
+      },
+      "current_name": "PublicationUpdate",
+      "target": "PublicationUpdate",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/publication_hub.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_streams.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/publication_hub.go",
+      "identity": {
+        "lexical_location": 35,
+        "declaration": "PublicationUpdates"
+      },
+      "current_name": "PublicationUpdates",
+      "target": "PublicationUpdates",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/publication_hub.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_streams.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/view_registration.go",
+      "identity": {
+        "lexical_location": 175,
+        "declaration": "EncodeQueryValue"
+      },
+      "current_name": "EncodeQueryValue",
+      "target": "EncodeQueryValue",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/view_registration.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_streams.go"
       ]
     },
     {

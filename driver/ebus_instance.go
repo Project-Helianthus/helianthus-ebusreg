@@ -210,7 +210,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
 		roots = append(roots, inventory.roots(runCtx)...)
-		err = i.registerNative(registry, acquired, roots)
+		err = i.registerNative(runCtx, registry, acquired, roots)
 	}
 	if err != nil {
 		rollbackStart(acquired, passive, cancel, closeLentPassive, substrate, adapter)
@@ -282,12 +282,15 @@ func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel con
 	_ = closeSubstrate(substrate)
 }
 
-// registerNative registers the indexed views and device rows first, then the root-node methods.
-func (i *instance) registerNative(registry semdriver.NativeRegistry, acquired *owner.Acquisition, roots []output.QueryViewRoot) error {
+// registerNative registers the indexed views and device rows first, then the root-node methods and streams.
+func (i *instance) registerNative(runCtx context.Context, registry semdriver.NativeRegistry, acquired *owner.Acquisition, roots []output.QueryViewRoot) error {
 	if err := registerFactoryIndex(registry, i.key, acquired, roots...); err != nil {
 		return err
 	}
-	return registerInstanceMethods(registry, i, acquired)
+	if err := registerInstanceMethods(registry, i, acquired); err != nil {
+		return err
+	}
+	return registerInstanceStreams(runCtx, registry, i, acquired)
 }
 
 func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, provider lentBusViewProvider, manualAdmission bool) []output.QueryViewRoot {

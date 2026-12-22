@@ -786,12 +786,15 @@ func constructExpectedSessionGraph(spec expectedSessionGraph, serial string) lif
 	} {
 		for _, target := range tier.targets {
 			id := ids[target]
-			binding := "binding." + id
+			// A position binding requires the controller serial, so its link is
+			// qualified. The controller's own link stays a candidate.
+			binding, state := "binding."+id, "qualified"
 			if target == "controller" {
+				state = tier.state
 				binding = "binding.thermal." + graphDigest("binding", id)
 			}
 			result.SourceLinks = append(result.SourceLinks, lifecycleSourceLink{
-				"asset:instance:" + instanceDigest, "source:instance:" + instanceDigest, binding, id, tier.state,
+				"asset:instance:" + instanceDigest, "source:instance:" + instanceDigest, binding, id, state,
 			})
 		}
 	}

@@ -29,6 +29,7 @@ type publishedDHW struct {
 	received  semreg.TimePoint
 	evidence  semreg.Digest
 	qualified bool
+	promoted  bool
 	revision  semreg.Uint64
 }
 
@@ -63,7 +64,7 @@ func appendPositionedBinding(batch *semreg.PublicationBatch, links *[]semreg.Ide
 	return binding
 }
 
-func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, binding semreg.NativeBindingID, readings []DHWReading, producer semdriver.NodeRef) (map[semreg.CandidateID]publishedDHW, dhwModePublication) {
+func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, binding semreg.NativeBindingID, readings []DHWReading, producer semdriver.NodeRef, promotion semreg.Promotion) (map[semreg.CandidateID]publishedDHW, dhwModePublication) {
 	current := make(map[semreg.CandidateID]publishedDHW)
 	var mode dhwModePublication
 	if index.hotWater != "" {
@@ -78,12 +79,13 @@ func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, b
 				continue
 			}
 			candidate := dhwCandidate(batch, binding, outcome, reading)
+			candidate.Quality.Promotion = promotion
 			managed := feed.ID == "dhw.mode" && producer != (semdriver.NodeRef{}) && reading.ModeExecutor != nil && candidate.Quality.Freshness == semreg.FreshnessFresh
 			if managed {
 				candidate.Quality.Qualification = semreg.QualificationQualified
 				candidate.Quality.Promotion = semreg.PromotionPromoted
 			}
-			stamp := publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest, qualified: managed}
+			stamp := publicationStamp(candidate, managed)
 			current[candidate.CandidateID] = stageReading(batch, &candidate, stamp, p.dhw[candidate.CandidateID])
 			if managed {
 				mode = p.stageDHWMode(batch, current, producer, index.hotWater, candidate, reading.ModeExecutor)
@@ -123,7 +125,7 @@ func (p *Publisher) stageDHWMode(batch *semreg.PublicationBatch, current map[sem
 	supported.CandidateID += ".supported"
 	supported.Origin.OriginID += ".supported"
 	supported.Value = &choices
-	stamp := publishedDHW{received: supported.Times.ReceivedAt, evidence: supported.Evidence[0].Digest, qualified: true}
+	stamp := publicationStamp(supported, true)
 	current[supported.CandidateID] = stageReading(batch, &supported, stamp, p.dhw[supported.CandidateID])
 
 	element := semdriver.Element{Subject: semdriver.NodeRef{Bridge: producer.Bridge, ID: resource}, Key: candidate.Key}
@@ -203,6 +205,11 @@ func qualifyDHWMode(registry semdriver.NativeRegistry, binding semreg.NativeBind
 		return semdriver.NodeRef{}
 	}
 	return rooted.Root()
+}
+
+func publicationStamp(candidate semreg.FactCandidate, managed bool) publishedDHW {
+	return publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest,
+		qualified: managed, promoted: candidate.Quality.Promotion == semreg.PromotionPromoted}
 }
 
 func stageReading(batch *semreg.PublicationBatch, candidate *semreg.FactCandidate, stamp, previous publishedDHW) publishedDHW {

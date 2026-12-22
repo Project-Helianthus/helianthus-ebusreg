@@ -17,7 +17,11 @@ func (provider *retainedSemanticState) System() *output.SystemStatus {
 	}
 	provider.mu.RLock()
 	defer provider.mu.RUnlock()
-	return cloneSystemStatus(provider.system)
+	system := cloneSystemStatus(provider.system)
+	if system != nil {
+		system.ResourceID = resourceIDPtr(provider.publishedResourcesLocked().System)
+	}
+	return system
 }
 
 func (provider *retainedSemanticState) SetSystem(status *output.SystemStatus) {

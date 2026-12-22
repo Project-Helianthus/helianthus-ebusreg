@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add a nullable `resource_id` to the zone, circuit, hot-water, cylinder, boiler
+  status and system records of the eBUS query view: the id of the shared-graph
+  resource the last committed publication placed the row under, including
+  operator links. It is null while the row has no published resource. The
+  driver now publishes zone, circuit, hot-water, mixing-valve and system links
+  as qualified when the controller serial they require is present, and the
+  thermal facts it publishes through a qualified link as promoted.
+  Qualification, validity, availability and freshness of those facts keep their
+  values. No bus traffic is added.
 - Register the configuration and schedule writes, the generic `invoke` and the
   B503 operations as native methods of the eBUS instance root node, under the
   names, arguments and results of the former GraphQL fields:

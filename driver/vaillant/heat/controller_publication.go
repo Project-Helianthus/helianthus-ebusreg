@@ -117,13 +117,14 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 				continue
 			}
 			candidate := readCandidate(batch, binding, outcome, read, "ebusreg.controller.")
+			candidate.Quality.Promotion = p.promotion(binding, resource, links, committedLinks)
 			setting, managed := settings[read.Instance]
 			managed = managed && candidate.Key.FactID == zoneSetpointField && binding == setting.route.Route.BindingID
 			if managed {
 				candidate.Quality.Qualification = semreg.QualificationQualified
 				candidate.Quality.Promotion = semreg.PromotionPromoted
 			}
-			stamp := publishedDHW{received: candidate.Times.ReceivedAt, evidence: candidate.Evidence[0].Digest, qualified: managed}
+			stamp := publicationStamp(candidate, managed)
 			current[candidate.CandidateID] = stageReading(batch, &candidate, stamp, p.controllerFacts[candidate.CandidateID])
 			if managed {
 				setting.candidate = candidate

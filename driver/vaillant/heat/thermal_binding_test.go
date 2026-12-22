@@ -24,12 +24,12 @@ func TestThermalBindingsUseOnlyPresentObservedSlots(t *testing.T) {
 	parent := resourceID("controller", "", statement.ControllerSerial)
 	zone := resourceID("zone", string(parent), groupSlot(3, 0))
 	link := linkByBinding(t, batch.IdentityLinkUpserts, semreg.NativeBindingID("binding."+string(zone)))
-	if link.Resource == nil || *link.Resource != zone || link.State != semreg.LinkCandidate {
+	if link.Resource == nil || *link.Resource != zone || link.State != semreg.LinkQualified {
 		t.Fatalf("zone link = %+v", link)
 	}
 	circuit := resourceID("circuit", string(parent), groupSlot(2, 0))
 	link = linkByBinding(t, batch.IdentityLinkUpserts, semreg.NativeBindingID("binding."+string(circuit)))
-	if link.Resource == nil || *link.Resource != circuit || link.State != semreg.LinkCandidate {
+	if link.Resource == nil || *link.Resource != circuit || link.State != semreg.LinkQualified {
 		t.Fatalf("circuit link = %+v", link)
 	}
 }

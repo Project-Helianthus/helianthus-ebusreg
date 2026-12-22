@@ -54,7 +54,7 @@ func TestControllerFactsUseExactPositionBindings(t *testing.T) {
 		}
 		link := linkByBinding(t, initial.IdentityLinkUpserts, *fact.BindingID)
 		if link.Resource == nil || *fact.Key.Dimensions[0].Value.Text != string(*link.Resource) ||
-			link.State != semreg.LinkCandidate || fact.Value.Quantity.Number != want[fact.Key.FactID] {
+			link.State != semreg.LinkQualified || fact.Quality.Promotion != semreg.PromotionPromoted || fact.Value.Quantity.Number != want[fact.Key.FactID] {
 			t.Fatalf("incorrect candidate or resource: %+v, %+v", fact, link)
 		}
 		if fact.Key.FactID == "thermal.setpoint.temperature_setpoint" {

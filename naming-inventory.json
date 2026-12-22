@@ -11915,6 +11915,29 @@
       ]
     },
     {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 513,
+        "occurrence": 0
+      },
+      "current_name": "query.device",
+      "target": "query.device",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
       "owning_file": "driver/vaillant/output/view_registration.go",
       "identity": {
         "lexical_location": 12,

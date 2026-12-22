@@ -112,7 +112,7 @@ func TestDeviceQueryLeavesExistingRootsUnchanged(t *testing.T) {
 	for _, record := range before.view.Records {
 		fields := held[record.Name]
 		if record.Name == "ebusreg_query" {
-			fields = slices.DeleteFunc(slices.Clone(fields), func(field semdriver.ViewField) bool { return field.Name == "devices" })
+			fields = slices.DeleteFunc(slices.Clone(fields), func(field semdriver.ViewField) bool { return field.Name == "devices" || field.Name == "device" })
 		}
 		if len(fields) != len(record.Fields) {
 			t.Fatalf("%s has %d fields, want %d", record.Name, len(fields), len(record.Fields))
@@ -231,6 +231,108 @@ func TestDeviceQueryReportsUnavailableInventory(t *testing.T) {
 			t.Errorf("method %s = %+v, %v, want a named error", method.Name(), planes, err)
 		}
 	}
+}
+
+// The old device query served the discovery source and verification state of the requested address.
+func TestDeviceQuerySelectsRequestedAddress(t *testing.T) {
+	registered := deviceQueryRegistry(t, "device", inventoryFixtureRegistry(), inventoryFixtureView{energy: inventoryFixtureEnergy()})
+	listed := readBusQuery[[]map[string]any](t, registered, "devices", nil)
+	held := 0
+	for address := range 0x100 {
+		var want map[string]any
+		for _, device := range listed {
+			if want == nil && slices.Contains(device["addresses"].([]any), any(float64(address))) {
+				want = device
+			}
+		}
+		if want != nil {
+			held++
+		}
+		if address == 0x23 || address == 0x05 {
+			if want["discovery_source"] != "static_seed" || want["verification_state"] != "candidate" {
+				t.Fatalf("listed device %#x = %v, want the values of its primary address", address, want)
+			}
+			want["discovery_source"], want["verification_state"] = "passive_observed", "corroborated"
+		}
+		got := readBusQuery[map[string]any](t, registered, "device", semdriver.ViewInputs{"address": int32(address)})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("device %#x = %v, want %v", address, got, want)
+		}
+		if address == 0x23 || address == 0x05 {
+			want["discovery_source"], want["verification_state"] = "static_seed", "candidate"
+		}
+	}
+	if held != 14 {
+		t.Fatalf("%d addresses hold a device, want 14", held)
+	}
+	for _, field := range registered.view.Records[0].Fields {
+		if field.Name != "device" {
+			continue
+		}
+		want, _ := legacyBusQuerySchema(t)["query"]["device"].Type.viewType(legacyBusQuerySchema(t))
+		if field.Type != want || !slices.Equal(field.Inputs, []semdriver.ViewInput{{Name: "address", Type: semdriver.ViewInputInt32}}) {
+			t.Errorf("device field = %+v, want type %+v and an address input", field, want)
+		}
+		for _, inputs := range []semdriver.ViewInputs{nil, {"address": -1}, {"address": 0x100}} {
+			if raw, err := field.Project([]byte("{}"), inputs); raw != nil || err == nil {
+				t.Errorf("inputs %v = %s, %v, want an invalid address", inputs, raw, err)
+			}
+		}
+	}
+}
+
+func TestDeviceQueryKeepsLastCompleteInventory(t *testing.T) {
+	provider := &inventoryBreakableProvider{broken: true}
+	devices := registry.NewDeviceRegistry([]registry.PlaneProvider{provider})
+	view := &inventoryChangingEnergyView{}
+	registered := deviceQueryRegistry(t, "retained", devices, view)
+	devices.Register(registry.DeviceInfo{Address: 0x50, Manufacturer: "Other", DeviceID: "FIRST"})
+	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: "retained", Node: semdriver.NodeID(registered.root.ID), Local: "query.devices"}
+	if raw, err := registered.members[key](context.Background()); raw != nil || err == nil || !strings.Contains(err.Error(), "untemplated") {
+		t.Fatalf("read without an earlier inventory = %s, %v, want the named method error", raw, err)
+	}
+
+	provider.broken = false
+	devices.Register(registry.DeviceInfo{Address: 0x50, Manufacturer: "Other", DeviceID: "FIRST"})
+	devices.Register(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "CTL00", SerialNumber: "00-00-00-0010011541-0000-000001-N0"})
+	complete := readBusQuery[[]inventoryDevice](t, registered, "devices", nil)
+	if len(complete) != 2 || complete[1].EnergyTotals == nil {
+		t.Fatalf("complete inventory = %s", busQueryJSON(complete))
+	}
+
+	provider.broken = true
+	devices.Register(registry.DeviceInfo{Address: 0x26, Manufacturer: "Other", DeviceID: "BROKEN"})
+	retained := readBusQuery[[]inventoryDevice](t, registered, "devices", nil)
+	if len(retained) != 2 || retained[1].EnergyTotals == nil || retained[1].EnergyTotals.Gas.DHW.Today <= complete[1].EnergyTotals.Gas.DHW.Today {
+		t.Fatalf("inventory after a failed read = %s, want the last devices with their present energy", busQueryJSON(retained))
+	}
+	retained[1].EnergyTotals = complete[1].EnergyTotals
+	if !reflect.DeepEqual(retained, complete) {
+		t.Fatalf("inventory after a failed read = %s, want %s", busQueryJSON(retained), busQueryJSON(complete))
+	}
+	if device := readBusQuery[*inventoryDevice](t, registered, "device", semdriver.ViewInputs{"address": 0x50}); device == nil || device.DeviceID != "FIRST" {
+		t.Fatalf("selected device after a failed read = %s", busQueryJSON(device))
+	}
+
+	provider.broken = false
+	devices.Register(registry.DeviceInfo{Address: 0x26, Manufacturer: "Other", DeviceID: "BROKEN"})
+	if repaired := readBusQuery[[]inventoryDevice](t, registered, "devices", nil); len(repaired) != 3 {
+		t.Fatalf("inventory after the repair = %s, want three devices", busQueryJSON(repaired))
+	}
+}
+
+// inventoryBreakableProvider creates a method without a template while it is broken.
+type inventoryBreakableProvider struct{ broken bool }
+
+func (*inventoryBreakableProvider) Name() string                   { return "breakable" }
+func (*inventoryBreakableProvider) Match(registry.DeviceInfo) bool { return true }
+
+func (p *inventoryBreakableProvider) CreatePlanes(registry.DeviceInfo) []registry.Plane {
+	var method registry.Method = inventoryFixtureMethod{name: "templated"}
+	if p.broken {
+		method = inventoryUntemplatedMethod{inventoryFixtureMethod{name: "untemplated"}}
+	}
+	return []registry.Plane{inventoryFixturePlane{name: "p", methods: []registry.Method{method}}}
 }
 
 func TestDeviceQuerySharesOneRegistrySnapshotPerCapture(t *testing.T) {

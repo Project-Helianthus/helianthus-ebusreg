@@ -510,6 +510,7 @@ var viewAttributes = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "projection_node.id"}, "projection_node", "id", "inventoryProjectionNode", "ID", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "projection_node.path"}, "projection_node", "path", "inventoryProjectionNode", "Path", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "response_schema.fields"}, "response_schema", "fields", "inventoryResponseSchema", "Fields", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.device"}, "query", "device", "inventoryDevice", "", "ebus_v1_registry_devices_get", "data", ""},
 }
 
 var viewMethods = [...]viewField{

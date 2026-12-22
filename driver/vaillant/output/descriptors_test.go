@@ -56,7 +56,7 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	served := reachableGraphQLFields(t, introspection, roots)
 	fieldTools := make(map[string]string)
 	for field, tool := range roots {
-		if field == "devices" {
+		if field == "devices" || field == "device" {
 			continue // Device fields name no MCP keys; the energy fields they repeat keep the tool of the energy root.
 		}
 		for local := range reachableGraphQLFields(t, introspection, map[string]string{field: tool}) {
@@ -228,6 +228,7 @@ func frozenRootTools() map[string]string {
 	tools["fm5_semantic_mode"] = "ebus_v1_semantic_fm5_mode_get"
 	tools["vaillant_regulator_capability"] = "ebus_v1_runtime_status_get"
 	tools["devices"] = "ebus_v1_registry_devices_list"
+	tools["device"] = "ebus_v1_registry_devices_get"
 	tools["bus_summary"] = "ebus_v1_bus_summary_get"
 	tools["bus_messages"] = "ebus_v1_bus_messages_list"
 	tools["bus_periodicity"] = "ebus_v1_bus_periodicity_list"

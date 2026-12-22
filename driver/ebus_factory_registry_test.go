@@ -54,6 +54,7 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 		"bus_periodicity":               {Name: "ebusreg_bus_periodicity_list", Record: true, Nullable: true},
 		"bus_identification_evidence":   {Name: "ebusreg_bus_identification_evidence", Record: true},
 		"devices":                       {Name: "ebusreg_device", Record: true, List: true},
+		"device":                        {Name: "ebusreg_device", Record: true, Nullable: true},
 	}
 	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
 		bound := &indexedRegistry{

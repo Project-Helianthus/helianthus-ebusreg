@@ -2,6 +2,8 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -77,10 +79,27 @@ type inventoryProjectionNode struct {
 	Path          string `json:"path"`
 }
 
+// deviceViewSource holds the entries of the last registry read that succeeded.
 type deviceViewSource struct {
 	registry *registry.DeviceRegistry
 	products map[string]productids.Record
 	energy   func(context.Context) (*output.EnergyTotals, error)
+
+	mu       sync.Mutex
+	retained []inventoryEntry
+}
+
+// inventoryEntry is a device without its energy totals, and the bus faces of all its addresses.
+type inventoryEntry struct {
+	device inventoryDevice
+	faces  []registry.BusFace
+}
+
+// deviceInventory is one read: the devices in registry order, and for each address the device holding it
+// with the discovery source and verification state of that address.
+type deviceInventory struct {
+	devices   []inventoryDevice
+	byAddress map[int]inventoryDevice
 }
 
 // deviceViewRoots serves the retained registry entries. Each capture reads the registry again,
@@ -94,12 +113,18 @@ func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, reta
 		readEnergy = timed.EnergyTotalsForRead
 	}
 	energy := semdriver.OncePerCapture(func(ctx context.Context) (*output.EnergyTotals, error) { return readEnergy(ctx), nil })
-	source := deviceViewSource{registry: devices, energy: energy}
+	source := &deviceViewSource{registry: devices, energy: energy}
 	// Without a catalog the products stay unresolved and the registry identity is still served.
 	if catalog, err := productids.LoadCatalog(); err == nil {
 		source.products = catalog.ByPartNumber
 	}
 	capture := semdriver.OncePerCapture(source.read)
+	inventory := func(ctx context.Context) (deviceInventory, error) {
+		if devices == nil || run.Err() != nil {
+			return deviceInventory{}, nil
+		}
+		return capture(ctx)
+	}
 	return []output.QueryViewRoot{
 		// The record is the nullable pointer itself, so absent totals stay a null value.
 		output.ContextualBusQueryRoot("energy_totals", func(ctx context.Context) (**output.EnergyTotals, error) {
@@ -107,35 +132,85 @@ func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, reta
 			return &totals, err
 		}, nil, false),
 		output.ContextualBusQueryRoot("devices", func(ctx context.Context) (*[]inventoryDevice, error) {
-			if devices == nil || run.Err() != nil {
-				return nil, nil
+			held, err := inventory(ctx)
+			if err != nil || held.devices == nil {
+				return nil, err
 			}
-			return capture(ctx)
+			return &held.devices, nil
 		}, nil, false),
+		output.AddressQueryRoot("device", func(ctx context.Context) (map[int]inventoryDevice, error) {
+			held, err := inventory(ctx)
+			return held.byAddress, err
+		}, projectInventoryDevice),
 	}
 }
 
-func (s deviceViewSource) read(ctx context.Context) (*[]inventoryDevice, error) {
-	if err := ctx.Err(); err != nil {
+// projectInventoryDevice selects the device that holds the requested address; an address of no device gives null.
+func projectInventoryDevice(retained []byte, inputs semdriver.ViewInputs) ([]byte, error) {
+	address, supplied := inputs["address"]
+	if !supplied || address < 0 || address > 0xFF {
+		return nil, errors.New("invalid address: must be from 0 to 255")
+	}
+	var devices map[int32]json.RawMessage
+	if err := json.Unmarshal(retained, &devices); err != nil {
 		return nil, err
+	}
+	if device, held := devices[address]; held {
+		return device, nil
+	}
+	return []byte("null"), nil
+}
+
+func (s *deviceViewSource) read(ctx context.Context) (deviceInventory, error) {
+	if err := ctx.Err(); err != nil {
+		return deviceInventory{}, err
+	}
+	entries, err := s.entries()
+	if err != nil {
+		return deviceInventory{}, err
 	}
 	// A read outside a capture evaluates the energy source on each call, so its regulators share one.
 	energy := sync.OnceValues(func() (*output.EnergyTotals, error) { return s.energy(ctx) })
-	devices := []inventoryDevice{}
+	inventory := deviceInventory{devices: make([]inventoryDevice, len(entries)), byAddress: map[int]inventoryDevice{}}
+	for i, entry := range entries {
+		device := entry.device
+		if device.Role != nil && *device.Role == "Regulator" {
+			if device.EnergyTotals, err = energy(); err != nil {
+				return deviceInventory{}, err
+			}
+		}
+		inventory.devices[i] = device
+		for _, address := range device.Addresses {
+			if _, held := inventory.byAddress[address]; !held {
+				device.DiscoverySource, device.VerificationState = inventoryProvenance(entry.faces, address)
+				inventory.byAddress[address] = device
+			}
+		}
+	}
+	return inventory, nil
+}
+
+// entries reads the registry. If an entry cannot be served, the entries of the last successful read stay in place.
+func (s *deviceViewSource) entries() ([]inventoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := []inventoryEntry{}
 	var failure error
 	s.registry.IterateSnapshots(func(entry registry.DeviceEntrySnapshot) bool {
 		var device inventoryDevice
-		device, failure = s.device(entry, energy)
-		devices = append(devices, device)
+		device, failure = s.device(entry)
+		entries = append(entries, inventoryEntry{device: device, faces: entry.Faces})
 		return failure == nil
 	})
-	if failure != nil {
+	if failure == nil {
+		s.retained = entries
+	} else if s.retained == nil {
 		return nil, failure
 	}
-	return &devices, nil
+	return s.retained, nil
 }
 
-func (s deviceViewSource) device(entry registry.DeviceEntrySnapshot, energy func() (*output.EnergyTotals, error)) (inventoryDevice, error) {
+func (s *deviceViewSource) device(entry registry.DeviceEntrySnapshot) (inventoryDevice, error) {
 	address := entry.PrimaryDisplayAddress()
 	device := inventoryDevice{
 		Address: int(address), Addresses: inventoryAddresses(address, entry.Addresses),
@@ -143,14 +218,7 @@ func (s deviceViewSource) device(entry registry.DeviceEntrySnapshot, energy func
 		SerialNumber: &entry.SerialNumber, MacAddress: &entry.MacAddress,
 		SoftwareVersion: entry.SoftwareVersion, HardwareVersion: entry.HardwareVersion,
 	}
-	for _, face := range entry.Faces {
-		if face.Addr == address {
-			device.DiscoverySource = busViewOptional(projectDiscoverySourceLabel(face.DiscoverySource))
-			device.VerificationState = busViewOptional(projectVerificationStateLabel(face.VerificationState))
-			break
-		}
-	}
-	var err error
+	device.DiscoverySource, device.VerificationState = inventoryProvenance(entry.Faces, device.Address)
 	if strings.EqualFold(entry.Manufacturer, "Vaillant") {
 		partNumber := extractPartNumberFromSerial(entry.SerialNumber)
 		product := s.product(partNumber, entry.DeviceID)
@@ -159,17 +227,22 @@ func (s deviceViewSource) device(entry registry.DeviceEntrySnapshot, energy func
 		device.ProductFamily = busViewOptional(product.family)
 		device.ProductModel = busViewOptional(product.model)
 		device.Role = busViewOptional(product.role)
-		if product.role == "Regulator" {
-			if device.EnergyTotals, err = energy(); err != nil {
-				return inventoryDevice{}, err
-			}
-		}
 	}
+	var err error
 	if device.Planes, err = inventoryPlanes(entry); err != nil {
 		return inventoryDevice{}, err
 	}
 	device.Projections, err = inventoryProjections(entry.Projections)
 	return device, err
+}
+
+func inventoryProvenance(faces []registry.BusFace, address int) (source, state *string) {
+	for _, face := range faces {
+		if int(face.Addr) == address {
+			return busViewOptional(projectDiscoverySourceLabel(face.DiscoverySource)), busViewOptional(projectVerificationStateLabel(face.VerificationState))
+		}
+	}
+	return nil, nil
 }
 
 func inventoryAddresses(primary byte, aliases []byte) []int {
@@ -264,7 +337,7 @@ type inventoryProduct struct {
 	displayName, family, model, role string
 }
 
-func (s deviceViewSource) product(partNumber, deviceID string) inventoryProduct {
+func (s *deviceViewSource) product(partNumber, deviceID string) inventoryProduct {
 	if record, ok := s.products[partNumber]; ok {
 		product := inventoryProduct{
 			family: strings.TrimSpace(record.Family), model: strings.TrimSpace(record.ProductModel), role: strings.TrimSpace(record.Role),

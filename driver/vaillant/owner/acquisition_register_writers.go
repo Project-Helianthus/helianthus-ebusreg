@@ -2,8 +2,10 @@ package owner
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -146,20 +148,60 @@ func (a *Acquisition) regulatorSystemPlane() (router.Plane, error) {
 	return nil, fmt.Errorf("no heating regulator at canonical eBUS target addresses: %w", ebuserrors.ErrInvalidPayload)
 }
 
+// registerReadback takes the value bytes from the result of a routable plane, which decodes it in its own form.
 func registerReadback(result any) ([]byte, error) {
-	values, ok := result.(map[string]types.Value)
-	if !ok {
+	var value any
+	var found bool
+	switch values := result.(type) {
+	case map[string]types.Value:
+		value, found = values["value"].Value, values["value"].Valid
+	case map[string]any:
+		value = values["value"]
+		found = value != nil
+	default:
 		return nil, fmt.Errorf("unexpected read result type %T: %w", result, ebuserrors.ErrInvalidPayload)
 	}
-	value, ok := values["value"]
-	if !ok || !value.Valid {
+	if !found {
 		return nil, fmt.Errorf("read result missing value: %w", ebuserrors.ErrInvalidPayload)
 	}
-	payload, ok := value.Value.([]byte)
+	payload, ok := registerBytes(value)
 	if !ok || len(payload) == 0 {
 		return nil, fmt.Errorf("read value missing payload bytes: %w", ebuserrors.ErrInvalidPayload)
 	}
 	return payload, nil
+}
+
+// registerBytes accepts bytes, hexadecimal text, and a slice or an array of whole numbers from 0 to 255.
+func registerBytes(value any) ([]byte, bool) {
+	if text, ok := value.(string); ok {
+		payload, err := hex.DecodeString(strings.TrimSpace(text))
+		return payload, err == nil
+	}
+	list := reflect.ValueOf(value)
+	if list.Kind() != reflect.Slice && list.Kind() != reflect.Array {
+		return nil, false
+	}
+	payload := make([]byte, list.Len())
+	for i := range payload {
+		var number float64
+		switch entry := list.Index(i).Interface().(type) {
+		case byte:
+			number = float64(entry)
+		case int:
+			number = float64(entry)
+		case int64:
+			number = float64(entry)
+		case float64:
+			number = entry
+		default:
+			return nil, false
+		}
+		if !(number >= 0 && number <= 0xFF) || math.Trunc(number) != number {
+			return nil, false
+		}
+		payload[i] = byte(number)
+	}
+	return payload, true
 }
 
 // InvokeMethod runs one router method of a registered device on the admitted source.

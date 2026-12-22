@@ -174,3 +174,70 @@ func TestInvokeMethodChecksParamsAgainstTheMethodTemplate(t *testing.T) {
 		t.Errorf("invoke without a registry = %v", err)
 	}
 }
+
+// answeringBus accepts every request.
+type answeringBus struct{ sent int }
+
+func (b *answeringBus) Send(context.Context, protocol.Frame) (*protocol.Frame, error) {
+	b.sent++
+	return &protocol.Frame{}, nil
+}
+
+// decodedPlane is a routable plane that decodes every response to the same result.
+type decodedPlane struct {
+	*routedPlane
+	result any
+}
+
+func (p decodedPlane) DecodeResponse(registry.Method, protocol.Frame, map[string]any) (any, error) {
+	return p.result, nil
+}
+
+func TestRegisterConfigAcceptsEveryDecodedFormOfTheReadback(t *testing.T) {
+	const missing, noBytes = "read result missing value", "read value missing payload bytes"
+	for _, tc := range []struct {
+		name   string
+		result any
+		want   string
+	}{
+		{"typed bytes", map[string]types.Value{"value": {Value: []byte{2, 0}, Valid: true}}, ""},
+		{"typed text", map[string]types.Value{"value": {Value: "0200", Valid: true}}, ""},
+		{"plain bytes", map[string]any{"value": []byte{2, 0}}, ""},
+		{"plain text", map[string]any{"value": " 0200 "}, ""},
+		{"plain list", map[string]any{"value": []any{byte(2), 0.0}}, ""},
+		{"plain integers", map[string]any{"value": []int{2, 0}}, ""},
+		{"plain wide integers", map[string]any{"value": []int64{2, 0}}, ""},
+		{"plain array", map[string]any{"value": [2]byte{2, 0}}, ""},
+		{"other bytes", map[string]any{"value": []byte{1, 0}}, "read-back mismatch"},
+		{"typed without a value", map[string]types.Value{"value": {}}, missing},
+		{"typed empty value", map[string]types.Value{"value": {Valid: true}}, noBytes},
+		{"plain without a value", map[string]any{}, missing},
+		{"plain null", map[string]any{"value": nil}, missing},
+		{"no bytes", map[string]any{"value": []byte{}}, noBytes},
+		{"no hexadecimal text", map[string]any{"value": "two"}, noBytes},
+		{"fraction", map[string]any{"value": []any{2.5, 0.0}}, noBytes},
+		{"out of range", map[string]any{"value": []int{256, 0}}, noBytes},
+		{"list of text", map[string]any{"value": []string{"2", "0"}}, noBytes},
+		{"number", map[string]any{"value": 2}, noBytes},
+		{"no object", []byte{2, 0}, "unexpected read result type []uint8"},
+	} {
+		plane := decodedPlane{&routedPlane{listedPlane: listedPlane{"system", []registry.Method{
+			registerMethod{registerWriteMethod, plainTemplate{}}, registerMethod{registerReadMethod, plainTemplate{}},
+		}}}, tc.result}
+		devices := registry.NewDeviceRegistry([]registry.PlaneProvider{registerProvider{[]registry.Plane{plane}}})
+		devices.Register(registry.DeviceInfo{Address: 0x15})
+		bus := &answeringBus{}
+		a := NewAcquisition(Config{}, Substrate{Registry: devices, Router: router.NewBusEventRouter(bus)})
+		var want ConfigWriteResult
+		if want.Success = tc.want == ""; !want.Success {
+			want.Error = "write confirm failed: " + tc.want + ": " + ebuserrors.ErrInvalidPayload.Error()
+		}
+		got := a.SetCircuitConfig(registerSite(a, 0x31), 0, "circuit_room_temperature_influence_mode", "thermostat")
+		if got != want || bus.sent != 2 {
+			t.Errorf("circuit, %s: %+v after %d requests, want %+v after 2", tc.name, got, bus.sent, want)
+		}
+		if got := a.SetZoneConfig(registerSite(a, 0x31), 0, "heating_zone_operating_mode", "manual"); got != want {
+			t.Errorf("zone, %s: %+v, want %+v", tc.name, got, want)
+		}
+	}
+}

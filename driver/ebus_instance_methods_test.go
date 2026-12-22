@@ -483,6 +483,7 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	for _, method := range instanceMethodNames {
 		refuse(method, "decode arguments", []byte(`[]`))
 		refuse(method, "decode arguments", []byte(`{"other":1}`))
+		refuse(method, "decode arguments", []byte(`{}]`))
 		for name := range required[method] {
 			partial := map[string]any{}
 			for other, value := range required[method] {
@@ -502,8 +503,52 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 			}
 		}
 	}
+	circuit := `{"index":1,"field":"circuit_heating_curve_factor","value":"1.2"`
+	refuse("set_circuit_config", `"VALUE"`, []byte(circuit+`,"VALUE":"2.0"}`))
+	refuse("set_circuit_config", `"Index"`, []byte(`{"Index":2,`+circuit[1:]+`}`))
+	refuse("vaillant_errors", `"Target_Address"`, []byte(`{"Target_Address":21}`))
+	for _, number := range []string{`2147483648`, `-2147483649`, `"NaN"`, `"x"`, `""`, `[21]`, `{}`} {
+		refuse("vaillant_errors", "not a 32-bit integer", []byte(`{"target_address":`+number+`}`))
+	}
 	if frames := retainedCallsFrames(f.built); len(frames) != 0 {
 		t.Errorf("refused arguments sent %v", frames)
+	}
+}
+
+// Each argument has a form that the variables of the old GraphQL fields coerced to the plain argument.
+func TestInstanceMethodsAcceptTheCoercedArgumentsOfTheOldFields(t *testing.T) {
+	for _, tc := range []struct{ method, coerced, plain string }{
+		{"vaillant_errors", `{"target_address":21.0}`, `{"target_address":21}`},
+		{"vaillant_errors", `{"target_address":2.1e1}`, `{"target_address":21}`},
+		{"vaillant_errors", `{"target_address":21.9}`, `{"target_address":21}`},
+		{"vaillant_errors", `{"target_address":"21"}`, `{"target_address":21}`},
+		{"vaillant_errors", `{"target_address":256.0}`, `{"target_address":256}`},
+		{"vaillant_errors", `{"target_address":true}`, `{"target_address":1}`},
+		{"vaillant_error_history", `{"target_address":21.0,"index":2.0}`, `{"target_address":21,"index":2}`},
+		{"vaillant_service_history", `{"index":false}`, `{"index":0}`},
+		{"vaillant_errors_history", `{"limit":2.0}`, `{"limit":2}`},
+		{"vaillant_live_monitor", `{"action":7}`, `{"action":"7"}`},
+		{"set_circuit_config", `{"index":1.0,"field":"circuit_heating_curve_factor","value":1.2}`, `{"index":1,"field":"circuit_heating_curve_factor","value":"1.2"}`},
+		{"set_circuit_config", `{"index":1,"field":"circuit_cooling_enabled","value":true}`, `{"index":1,"field":"circuit_cooling_enabled","value":"true"}`},
+		{"set_zone_config", `{"index":1.0,"field":"zone_quick_veto_time","value":2.0}`, `{"index":1,"field":"zone_quick_veto_time","value":"2"}`},
+		{"set_system_config", `{"field":"room_humidity_limit_maximum","value":55}`, `{"field":"room_humidity_limit_maximum","value":"55"}`},
+		{"set_boiler_config", `{"field":"maximum_heating_flow_temperature_setpoint","value":70}`, `{"field":"maximum_heating_flow_temperature_setpoint","value":"70"}`},
+		{"set_zone_time_program", `{"zone":0.0,"weekday":9.0,"slots":"[]"}`, `{"zone":0,"weekday":9,"slots":"[]"}`},
+		{"set_dhw_time_program", `{"weekday":9.0,"slots":"[]"}`, `{"weekday":9,"slots":"[]"}`},
+		{"invoke", `{"address":21.0,"plane":"system","method":"get_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15}}`, `{"address":21,"plane":"system","method":"get_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15}}`},
+	} {
+		t.Run(tc.method+" "+tc.coerced, func(t *testing.T) {
+			run := func(arguments string) (any, []string) {
+				f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+				f.admit(t, 0x31, 0x36)
+				return f.call(t, tc.method, arguments), retainedCallsFrames(f.built)
+			}
+			got, frames := run(tc.coerced)
+			want, wantFrames := run(tc.plain)
+			if !reflect.DeepEqual(got, want) || !slices.Equal(frames, wantFrames) {
+				t.Errorf("returned %v after %v, want %v after %v", got, frames, want, wantFrames)
+			}
+		})
 	}
 }
 

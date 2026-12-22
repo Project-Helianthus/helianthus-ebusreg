@@ -1,10 +1,14 @@
 package driver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"reflect"
+	"strconv"
 
 	buserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -62,23 +66,82 @@ func (m instanceMethods) writes() []instanceMethod {
 }
 
 // decodeMethodArguments decodes the argument object and names the first missing required argument.
+// Only the exact declared names are arguments; encoding/json alone would also match another letter case.
 func decodeMethodArguments(data []byte, arguments any, required ...string) error {
-	if err := decodeObject(data, arguments); err != nil {
-		return fmt.Errorf("decode arguments: %w", err)
-	}
-	if len(required) == 0 {
-		return nil
-	}
-	var given map[string]any
-	if len(data) != 0 {
+	given := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(data)) != 0 {
 		if err := json.Unmarshal(data, &given); err != nil {
 			return fmt.Errorf("decode arguments: %w", err)
 		}
 	}
+	declared := map[string]bool{}
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(arguments).Elem()) {
+		if !field.Anonymous {
+			declared[field.Tag.Get("json")] = true
+		}
+	}
+	for name := range given {
+		if !declared[name] {
+			return fmt.Errorf("decode arguments: unknown argument %q", name)
+		}
+	}
+	checked, err := json.Marshal(given)
+	if err != nil {
+		return fmt.Errorf("decode arguments: %w", err)
+	}
+	if err := json.Unmarshal(checked, arguments); err != nil {
+		return fmt.Errorf("decode arguments: %w", err)
+	}
 	for _, name := range required {
-		if given[name] == nil {
+		if value := given[name]; value == nil || string(value) == "null" {
 			return fmt.Errorf("argument %q is required", name)
 		}
+	}
+	return nil
+}
+
+// integerArgument accepts the JSON values that a GraphQL Int variable accepted: a number or numeric text,
+// whose fraction is dropped, and a boolean as 1 or 0. The value must fit 32 bits.
+type integerArgument int
+
+func (a *integerArgument) UnmarshalJSON(raw []byte) error {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	number := math.NaN()
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case bool:
+		number = 0
+		if typed {
+			number = 1
+		}
+	case float64:
+		number = typed
+	case string:
+		if parsed, err := strconv.ParseFloat(typed, 64); err == nil {
+			number = parsed
+		}
+	}
+	if !(number >= math.MinInt32 && number <= math.MaxInt32) {
+		return fmt.Errorf("%s is not a 32-bit integer", raw)
+	}
+	*a = integerArgument(number)
+	return nil
+}
+
+// textArgument accepts the JSON values that a GraphQL String variable accepted: text, or the text form of another value.
+type textArgument string
+
+func (a *textArgument) UnmarshalJSON(raw []byte) error {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if value != nil {
+		*a = textArgument(fmt.Sprint(value))
 	}
 	return nil
 }
@@ -112,8 +175,8 @@ func (m instanceMethods) sourceAdmitted() bool {
 func (m instanceMethods) fieldWrite(write func(semdriver.InstanceKey, context.Context, string, string) (owner.ConfigWriteResult, error)) semdriver.NativeMethod {
 	return func(ctx context.Context, data []byte) ([]byte, error) {
 		var args struct {
-			Field string `json:"field"`
-			Value string `json:"value"`
+			Field textArgument `json:"field"`
+			Value textArgument `json:"value"`
 		}
 		if err := decodeMethodArguments(data, &args, "field", "value"); err != nil {
 			return nil, err
@@ -121,7 +184,7 @@ func (m instanceMethods) fieldWrite(write func(semdriver.InstanceKey, context.Co
 		if !m.sourceAdmitted() {
 			return encodeConfigWrite(owner.ConfigWriteResult{Error: sourceNotAdmitted})
 		}
-		result, err := write(m.key, ctx, args.Field, args.Value)
+		result, err := write(m.key, ctx, string(args.Field), string(args.Value))
 		if err != nil {
 			result = owner.ConfigWriteResult{Error: err.Error()}
 		}
@@ -132,16 +195,16 @@ func (m instanceMethods) fieldWrite(write func(semdriver.InstanceKey, context.Co
 func (m instanceMethods) indexedWrite(write func(*owner.Acquisition, context.Context, int, string, string) owner.ConfigWriteResult) semdriver.NativeMethod {
 	return func(ctx context.Context, data []byte) ([]byte, error) {
 		var args struct {
-			Index int    `json:"index"`
-			Field string `json:"field"`
-			Value string `json:"value"`
+			Index integerArgument `json:"index"`
+			Field textArgument    `json:"field"`
+			Value textArgument    `json:"value"`
 		}
 		if err := decodeMethodArguments(data, &args, "index", "field", "value"); err != nil {
 			return nil, err
 		}
 		acquired, dispatch, release := m.dispatch(ctx)
 		defer release()
-		return encodeConfigWrite(write(acquired, dispatch, args.Index, args.Field, args.Value))
+		return encodeConfigWrite(write(acquired, dispatch, int(args.Index), string(args.Field), string(args.Value)))
 	}
 }
 
@@ -170,28 +233,28 @@ type timeProgramSlotReply struct {
 
 func (m instanceMethods) setZoneTimeProgram(ctx context.Context, data []byte) ([]byte, error) {
 	var args struct {
-		Zone    int    `json:"zone"`
-		Weekday int    `json:"weekday"`
-		Slots   string `json:"slots"`
+		Zone    integerArgument `json:"zone"`
+		Weekday integerArgument `json:"weekday"`
+		Slots   textArgument    `json:"slots"`
 	}
 	if err := decodeMethodArguments(data, &args, "zone", "weekday", "slots"); err != nil {
 		return nil, err
 	}
-	return m.timeProgram(args.Slots, true, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-		return m.factory.SetZoneTimeProgram(m.key, ctx, args.Zone, args.Weekday, slots)
+	return m.timeProgram(string(args.Slots), true, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+		return m.factory.SetZoneTimeProgram(m.key, ctx, int(args.Zone), int(args.Weekday), slots)
 	})
 }
 
 func (m instanceMethods) setDhwTimeProgram(ctx context.Context, data []byte) ([]byte, error) {
 	var args struct {
-		Weekday int    `json:"weekday"`
-		Slots   string `json:"slots"`
+		Weekday integerArgument `json:"weekday"`
+		Slots   textArgument    `json:"slots"`
 	}
 	if err := decodeMethodArguments(data, &args, "weekday", "slots"); err != nil {
 		return nil, err
 	}
-	return m.timeProgram(args.Slots, false, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-		return m.factory.SetDhwTimeProgram(m.key, ctx, args.Weekday, slots)
+	return m.timeProgram(string(args.Slots), false, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+		return m.factory.SetDhwTimeProgram(m.key, ctx, int(args.Weekday), slots)
 	})
 }
 
@@ -284,17 +347,17 @@ type invokeError struct {
 
 func (m instanceMethods) invoke(ctx context.Context, data []byte) ([]byte, error) {
 	var args struct {
-		Address int    `json:"address"`
-		Plane   string `json:"plane"`
-		Method  string `json:"method"`
-		Params  any    `json:"params"`
+		Address integerArgument `json:"address"`
+		Plane   textArgument    `json:"plane"`
+		Method  textArgument    `json:"method"`
+		Params  any             `json:"params"`
 	}
 	if err := decodeMethodArguments(data, &args, "address", "plane", "method"); err != nil {
 		return nil, err
 	}
 	acquired, dispatch, release := m.dispatch(ctx)
 	defer release()
-	result, err := acquired.InvokeMethod(dispatch, args.Address, args.Plane, args.Method, args.Params)
+	result, err := acquired.InvokeMethod(dispatch, int(args.Address), string(args.Plane), string(args.Method), args.Params)
 	if err != nil {
 		return json.Marshal(invokeReply{Error: classifyInvokeError(err)})
 	}
@@ -383,25 +446,25 @@ type b503CapabilityReply struct {
 }
 
 type b503Target struct {
-	Address *int `json:"target_address"`
+	Address *integerArgument `json:"target_address"`
 }
 
-func (t b503Target) address() *int { return t.Address }
+func (t b503Target) address() *int { return (*int)(t.Address) }
 
 type b503RecordArguments struct {
 	b503Target
-	Index *int `json:"index"`
+	Index *integerArgument `json:"index"`
 }
 
 type b503HistoryArguments struct {
 	b503Target
-	Limit *int `json:"limit"`
+	Limit *integerArgument `json:"limit"`
 }
 
 type b503MonitorArguments struct {
 	b503Target
-	Action      string `json:"action"`
-	IssuerToken string `json:"issuer_token"`
+	Action      textArgument `json:"action"`
+	IssuerToken textArgument `json:"issuer_token"`
 }
 
 func (m instanceMethods) b503() []instanceMethod {
@@ -476,7 +539,7 @@ func (m instanceMethods) b503Slots(read func(string, context.Context, byte) (B50
 
 func (m instanceMethods) b503Record(read func(string, context.Context, byte, *byte) (B503HistoryRecord, *B503ReadError)) func(context.Context, byte, b503RecordArguments) (any, *b503Failure) {
 	return func(ctx context.Context, target byte, args b503RecordArguments) (any, *b503Failure) {
-		index, failure := b503Byte("index", args.Index)
+		index, failure := b503Byte("index", (*int)(args.Index))
 		if failure != nil {
 			return nil, failure
 		}
@@ -492,7 +555,7 @@ func newB503RecordReply(record B503HistoryRecord) b503RecordReply {
 func (m instanceMethods) b503ErrorsHistory(ctx context.Context, target byte, args b503HistoryArguments) (any, *b503Failure) {
 	limit := 5
 	if args.Limit != nil {
-		limit = *args.Limit
+		limit = int(*args.Limit)
 	}
 	if limit < 1 || limit > 16 {
 		return nil, b503InvalidArgument("INVALID_ARGUMENT: limit must be between 1 and 16")
@@ -523,13 +586,13 @@ func (m instanceMethods) b503LiveMonitor(ctx context.Context, target byte, args 
 		unavailable = "UNKNOWN"
 	case "read":
 	case "disable":
-		if token = args.IssuerToken; token == "" {
+		if token = string(args.IssuerToken); token == "" {
 			return nil, b503InvalidArgument("issuer_token required for disable")
 		}
 	default:
 		return nil, b503InvalidArgument("invalid action (must be enable|read|disable)")
 	}
-	value, err := m.factory.LiveMonitor(string(m.key), ctx, args.Action, token, target)
+	value, err := m.factory.LiveMonitor(string(m.key), ctx, string(args.Action), token, target)
 	return b503MonitorReply{optionalText(value.IssuerToken), optionalText(value.RawHex), value.Disabled}, b503ReadFailure(err, unavailable)
 }
 

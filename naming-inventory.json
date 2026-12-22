@@ -11094,7 +11094,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
       "identity": {
-        "lexical_location": 40,
+        "lexical_location": 42,
         "declaration": "SetCircuitConfig"
       },
       "current_name": "SetCircuitConfig",
@@ -11115,7 +11115,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
       "identity": {
-        "lexical_location": 45,
+        "lexical_location": 47,
         "declaration": "SetZoneConfig"
       },
       "current_name": "SetZoneConfig",
@@ -11136,7 +11136,7 @@
     {
       "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
       "identity": {
-        "lexical_location": 167,
+        "lexical_location": 209,
         "declaration": "InvokeMethod"
       },
       "current_name": "InvokeMethod",

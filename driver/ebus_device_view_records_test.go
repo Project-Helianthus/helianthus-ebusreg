@@ -18,6 +18,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/router"
 	"github.com/Project-Helianthus/helianthus-ebusreg/schema"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -235,19 +236,7 @@ func TestDeviceQueryReportsUnavailableInventory(t *testing.T) {
 func TestDeviceQuerySharesOneRegistrySnapshotPerCapture(t *testing.T) {
 	devices := registry.NewDeviceRegistry(nil)
 	devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Other", DeviceID: "FIRST"})
-	generic := newOwnedCaptureTree(t)
-	if err := generic.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{"held"}); err != nil {
-		t.Fatal(err)
-	}
-	bound, err := generic.Registry.Bind("ebusreg", "held", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	registered := &ownedCaptureRegistry{InstanceRegistry: bound, readers: make(map[string]semdriver.NativeReader)}
-	acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{})
-	if err := registerFactoryIndex(registered, "held", acquired, deviceQueryRoots(acquired, devices, inventoryFixtureView{})...); err != nil {
-		t.Fatal(err)
-	}
+	generic, registered := deviceQueryCapture(t, devices, inventoryFixtureView{})
 	captureOwnedBus(t, generic, registered, func(ctx context.Context) {
 		if id := readOwnedCapture[string](t, ctx, registered, "device.device_id", 0); id != "FIRST" {
 			t.Fatalf("device id = %s", id)
@@ -264,9 +253,79 @@ func TestDeviceQuerySharesOneRegistrySnapshotPerCapture(t *testing.T) {
 	})
 }
 
+func TestDeviceQuerySharesOneEnergyReadPerCapture(t *testing.T) {
+	for _, first := range []string{"query.energy_totals", "energy_totals.gas", "query.devices"} {
+		t.Run(first, func(t *testing.T) {
+			devices := registry.NewDeviceRegistry(nil)
+			for address, serial := range map[byte]string{0x15: "00-00-00-0010011541-0000-000001-N0", 0x35: "00-00-00-0010011541-0000-000002-N0"} {
+				devices.Register(registry.DeviceInfo{Address: address, Manufacturer: "Vaillant", DeviceID: "CTL00", SerialNumber: serial})
+			}
+			retained := &inventoryChangingEnergyView{}
+			generic, registered := deviceQueryCapture(t, devices, retained)
+			check := func(ctx context.Context, today float64) {
+				t.Helper()
+				readOwnedCapture[json.RawMessage](t, ctx, registered, first, 0)
+				root := readOwnedCapture[output.EnergyTotals](t, ctx, registered, "query.energy_totals", 0)
+				gas := readOwnedCapture[output.EnergyChannel](t, ctx, registered, "energy_totals.gas", 0)
+				if root.Gas.DHW.Today != today || !reflect.DeepEqual(gas, root.Gas) {
+					t.Errorf("energy root = %v and gas member = %v, want %v", root.Gas.DHW.Today, gas.DHW.Today, today)
+				}
+				checkInventoryRegulatorEnergy(t, readOwnedCapture[[]inventoryDevice](t, ctx, registered, "query.devices", 0), root)
+			}
+			captureOwnedBus(t, generic, registered, func(ctx context.Context) { check(ctx, 1) })
+			before := retained.today
+			captureOwnedBus(t, generic, registered, func(ctx context.Context) { check(ctx, before+1) })
+
+			// A direct read belongs to no capture; its regulators still share one retained value.
+			direct := readOwnedCapture[[]inventoryDevice](t, context.Background(), registered, "query.devices", 0)
+			if direct[0].EnergyTotals == nil {
+				t.Fatal("direct read has no regulator energy")
+			}
+			checkInventoryRegulatorEnergy(t, direct, *direct[0].EnergyTotals)
+		})
+	}
+}
+
+func checkInventoryRegulatorEnergy(t *testing.T, devices []inventoryDevice, want output.EnergyTotals) {
+	t.Helper()
+	if len(devices) != 2 {
+		t.Fatalf("devices = %d, want two regulators", len(devices))
+	}
+	for _, device := range devices {
+		if device.EnergyTotals == nil || !reflect.DeepEqual(*device.EnergyTotals, want) {
+			t.Errorf("regulator %d energy = %s, want %s", device.Address, busQueryJSON(device.EnergyTotals), busQueryJSON(want))
+		}
+	}
+}
+
+func TestDeviceQueryKeepsAbsentEnergyTotalsNull(t *testing.T) {
+	registered := deviceQueryRegistry(t, "absent", nil, inventoryFixtureView{})
+	if got := string(readBusQuery[json.RawMessage](t, registered, "energy_totals", nil)); got != "null" {
+		t.Fatalf("absent energy totals = %s, want null", got)
+	}
+}
+
+func deviceQueryCapture(t *testing.T, devices *registry.DeviceRegistry, view output.ViewSource) (*tree.Tree, *ownedCaptureRegistry) {
+	t.Helper()
+	generic := newOwnedCaptureTree(t)
+	if err := generic.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{"held"}); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := generic.Registry.Bind("ebusreg", "held", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := &ownedCaptureRegistry{InstanceRegistry: bound, readers: make(map[string]semdriver.NativeReader)}
+	acquired := owner.NewAcquisition(owner.Config{}, owner.Substrate{})
+	if err := registerFactoryIndex(registered, "held", acquired, deviceQueryRoots(acquired, devices, view)...); err != nil {
+		t.Fatal(err)
+	}
+	return generic, registered
+}
+
 func deviceQueryRoots(acquired *owner.Acquisition, devices *registry.DeviceRegistry, view output.ViewSource) []output.QueryViewRoot {
 	bus := busViewSource{acquired: acquired, cadence: acquired.Schedule()["refresh_state"]}
-	return append(bus.roots(context.Background()), deviceViewRoot(context.Background(), devices, view))
+	return append(bus.roots(context.Background()), deviceViewRoots(context.Background(), devices, view)...)
 }
 
 func deviceQueryRegistry(t *testing.T, id semdriver.InstanceKey, devices *registry.DeviceRegistry, view output.ViewSource) *indexedRegistry {
@@ -285,6 +344,19 @@ type inventoryFixtureView struct {
 }
 
 func (v inventoryFixtureView) EnergyTotals() *output.EnergyTotals { return v.energy }
+
+// inventoryChangingEnergyView retains a new energy value before every read.
+type inventoryChangingEnergyView struct {
+	output.ViewSource
+	today float64
+}
+
+func (v *inventoryChangingEnergyView) EnergyTotals() *output.EnergyTotals {
+	v.today++
+	totals := inventoryFixtureEnergy()
+	totals.Gas.DHW.Today = v.today
+	return totals
+}
 
 type inventoryUntemplatedMethod struct{ inventoryFixtureMethod }
 

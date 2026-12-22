@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/types"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
@@ -79,40 +80,52 @@ type inventoryProjectionNode struct {
 type deviceViewSource struct {
 	registry *registry.DeviceRegistry
 	products map[string]productids.Record
-	energy   func(context.Context) *output.EnergyTotals
+	energy   func(context.Context) (*output.EnergyTotals, error)
 }
 
-// deviceViewRoot serves the retained registry entries. Each capture reads the registry again,
-// so a device found after start is part of the next read.
-func deviceViewRoot(run context.Context, devices *registry.DeviceRegistry, retained output.ViewSource) output.QueryViewRoot {
-	source := deviceViewSource{registry: devices, energy: func(context.Context) *output.EnergyTotals { return retained.EnergyTotals() }}
+// deviceViewRoots serves the retained registry entries. Each capture reads the registry again,
+// so a device found after start is part of the next read. The energy root is bound again to the
+// source the regulators use, so one capture holds the same totals in the root and in every regulator.
+func deviceViewRoots(run context.Context, devices *registry.DeviceRegistry, retained output.ViewSource) []output.QueryViewRoot {
+	readEnergy := func(context.Context) *output.EnergyTotals { return retained.EnergyTotals() }
 	if timed, ok := retained.(interface {
 		EnergyTotalsForRead(context.Context) *output.EnergyTotals
 	}); ok {
-		source.energy = timed.EnergyTotalsForRead
+		readEnergy = timed.EnergyTotalsForRead
 	}
+	energy := semdriver.OncePerCapture(func(ctx context.Context) (*output.EnergyTotals, error) { return readEnergy(ctx), nil })
+	source := deviceViewSource{registry: devices, energy: energy}
 	// Without a catalog the products stay unresolved and the registry identity is still served.
 	if catalog, err := productids.LoadCatalog(); err == nil {
 		source.products = catalog.ByPartNumber
 	}
 	capture := semdriver.OncePerCapture(source.read)
-	return output.ContextualBusQueryRoot("devices", func(ctx context.Context) (*[]inventoryDevice, error) {
-		if devices == nil || run.Err() != nil {
-			return nil, nil
-		}
-		return capture(ctx)
-	}, nil, false)
+	return []output.QueryViewRoot{
+		// The record is the nullable pointer itself, so absent totals stay a null value.
+		output.ContextualBusQueryRoot("energy_totals", func(ctx context.Context) (**output.EnergyTotals, error) {
+			totals, err := energy(ctx)
+			return &totals, err
+		}, nil, false),
+		output.ContextualBusQueryRoot("devices", func(ctx context.Context) (*[]inventoryDevice, error) {
+			if devices == nil || run.Err() != nil {
+				return nil, nil
+			}
+			return capture(ctx)
+		}, nil, false),
+	}
 }
 
 func (s deviceViewSource) read(ctx context.Context) (*[]inventoryDevice, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A read outside a capture evaluates the energy source on each call, so its regulators share one.
+	energy := sync.OnceValues(func() (*output.EnergyTotals, error) { return s.energy(ctx) })
 	devices := []inventoryDevice{}
 	var failure error
 	s.registry.IterateSnapshots(func(entry registry.DeviceEntrySnapshot) bool {
 		var device inventoryDevice
-		device, failure = s.device(ctx, entry)
+		device, failure = s.device(entry, energy)
 		devices = append(devices, device)
 		return failure == nil
 	})
@@ -122,7 +135,7 @@ func (s deviceViewSource) read(ctx context.Context) (*[]inventoryDevice, error) 
 	return &devices, nil
 }
 
-func (s deviceViewSource) device(ctx context.Context, entry registry.DeviceEntrySnapshot) (inventoryDevice, error) {
+func (s deviceViewSource) device(entry registry.DeviceEntrySnapshot, energy func() (*output.EnergyTotals, error)) (inventoryDevice, error) {
 	address := entry.PrimaryDisplayAddress()
 	device := inventoryDevice{
 		Address: int(address), Addresses: inventoryAddresses(address, entry.Addresses),
@@ -137,6 +150,7 @@ func (s deviceViewSource) device(ctx context.Context, entry registry.DeviceEntry
 			break
 		}
 	}
+	var err error
 	if strings.EqualFold(entry.Manufacturer, "Vaillant") {
 		partNumber := extractPartNumberFromSerial(entry.SerialNumber)
 		product := s.product(partNumber, entry.DeviceID)
@@ -146,10 +160,11 @@ func (s deviceViewSource) device(ctx context.Context, entry registry.DeviceEntry
 		device.ProductModel = busViewOptional(product.model)
 		device.Role = busViewOptional(product.role)
 		if product.role == "Regulator" {
-			device.EnergyTotals = s.energy(ctx)
+			if device.EnergyTotals, err = energy(); err != nil {
+				return inventoryDevice{}, err
+			}
 		}
 	}
-	var err error
 	if device.Planes, err = inventoryPlanes(entry); err != nil {
 		return inventoryDevice{}, err
 	}

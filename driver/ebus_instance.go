@@ -208,7 +208,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	}
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
-		roots = append(roots, deviceViewRoot(runCtx, substrate.Registry, acquired.RetainedView()))
+		roots = append(roots, deviceViewRoots(runCtx, substrate.Registry, acquired.RetainedView())...)
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 	}
 	if err != nil {

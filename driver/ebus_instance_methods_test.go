@@ -689,6 +689,48 @@ func TestInstanceMethodsNeverReachAReplacementInstance(t *testing.T) {
 	}
 }
 
+// Source address zero is a valid initiator: every write method sends from it while it is admitted,
+// and refuses without a frame once that admission is withdrawn.
+func TestInstanceWriteMethodsFollowAnAdmittedZeroSource(t *testing.T) {
+	writes := 0
+	for _, tc := range busMethodCalls {
+		if !strings.HasPrefix(tc.method, "set_") && tc.method != "invoke" {
+			continue
+		}
+		writes++
+		t.Run(tc.method, func(t *testing.T) {
+			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+			f.admit(t, 0x00, 0x05)
+			reply := f.call(t, tc.method, tc.arguments).(map[string]any)
+			if reply["success"] != true && reply["ok"] != true {
+				t.Errorf("admitted zero source returned %v", reply)
+			}
+			frames := retainedCallsFrames(f.built)
+			if len(frames) == 0 || slices.ContainsFunc(frames, func(frame string) bool { return !strings.HasPrefix(frame, "00>") }) {
+				t.Errorf("admitted zero source sent %v, want frames from 0x00 only", frames)
+			}
+
+			// A schedule write reads the program back after it returned, so withdraw on a fresh instance.
+			f = newMethodFixture(t, []byte{0x15}, "XCTL0")
+			f.admit(t, 0x00, 0x05)
+			if err := f.built.factory.Withdraw(f.built.key); err != nil {
+				t.Fatal(err)
+			}
+			retainedCallsFrames(f.built)
+			refused, err := json.Marshal(f.call(t, tc.method, tc.arguments))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if frames := retainedCallsFrames(f.built); !strings.Contains(string(refused), sourceNotAdmitted) || len(frames) != 0 {
+				t.Errorf("withdrawn zero source returned %s after %v", refused, frames)
+			}
+		})
+	}
+	if writes != 7 {
+		t.Fatalf("covered %d write methods, want 7", writes)
+	}
+}
+
 func awaitMethodOutcome(t *testing.T, outcome <-chan tree.Outcome) any {
 	t.Helper()
 	select {

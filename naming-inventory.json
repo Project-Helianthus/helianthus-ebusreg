@@ -436,6 +436,10 @@
     "driver/vaillant/owner/acquisition_b503_reads_test.go",
     "driver/ebus_discovery.go",
     "driver/ebus_writers.go",
+    "driver/ebus_instance_methods.go",
+    "driver/ebus_instance_methods_test.go",
+    "driver/vaillant/owner/acquisition_register_writers.go",
+    "driver/vaillant/owner/acquisition_register_writers_test.go",
     "driver/ebus_watch.go",
     "driver/ebus_discovery_test.go",
     "driver/ebus_writers_test.go",
@@ -11085,6 +11089,69 @@
       "open_question": "",
       "consumer_files": [
         "driver/ebus_discovery_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
+      "identity": {
+        "lexical_location": 40,
+        "declaration": "SetCircuitConfig"
+      },
+      "current_name": "SetCircuitConfig",
+      "target": "SetCircuitConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_register_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_methods.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
+      "identity": {
+        "lexical_location": 45,
+        "declaration": "SetZoneConfig"
+      },
+      "current_name": "SetZoneConfig",
+      "target": "SetZoneConfig",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_register_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_methods.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/owner/acquisition_register_writers.go",
+      "identity": {
+        "lexical_location": 167,
+        "declaration": "InvokeMethod"
+      },
+      "current_name": "InvokeMethod",
+      "target": "InvokeMethod",
+      "kind": "go_identifier",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/owner/acquisition_register_writers.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/ebus_instance_methods.go"
       ]
     },
     {

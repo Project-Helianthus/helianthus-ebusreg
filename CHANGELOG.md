@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Register the configuration and schedule writes, the generic `invoke` and the
+  B503 operations as native methods of the eBUS instance root node, under the
+  names, arguments and results of the former GraphQL fields:
+  `set_boiler_config`, `set_system_config`, `set_circuit_config`,
+  `set_zone_config`, `set_zone_time_program`, `set_dhw_time_program`, `invoke`,
+  `vaillant_capabilities`, `vaillant_errors`, `vaillant_errors_history`,
+  `vaillant_error_history`, `vaillant_service_current`,
+  `vaillant_service_history`, `vaillant_live_monitor` and
+  `vaillant_live_monitor_session`. A refused or failed operation is reported in
+  the JSON result; a B503 failure is `{"error":{"code","message"}}`. Circuit and
+  zone writes go to the regulator at the first registered canonical address,
+  whatever its product family. The methods of the device nodes are unchanged.
 - Keep retained register observations, including boiler flow temperature and
   its age, readable across uninterrupted direct confirmation of the same
   qualified device. Retained replies keep their original observation time and

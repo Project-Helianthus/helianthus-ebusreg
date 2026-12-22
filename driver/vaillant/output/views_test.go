@@ -103,7 +103,7 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 	}
 	roots := frozenRootTools()
 	for name := range roots {
-		if isBusDescriptorRecord(name) {
+		if isBusDescriptorRecord(name) || name == "devices" || name == "device" {
 			delete(roots, name)
 		}
 	}

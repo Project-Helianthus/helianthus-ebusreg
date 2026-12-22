@@ -736,6 +736,8 @@
     "driver/ebus_start_units_test.go",
     "driver/ebus_bus_view_records.go",
     "driver/ebus_bus_view_records_test.go",
+    "driver/ebus_device_view_records.go",
+    "driver/ebus_device_view_records_test.go",
     "driver/vaillant/owner/acquisition_bus.go",
     "driver/vaillant/owner/acquisition_bus_test.go",
     "driver/ebus_stop_bounds.go",
@@ -10829,6 +10831,1110 @@
         "driver/vaillant/output/view_registration.go",
         "driver/ebus_bus_view_records.go",
         "driver/ebus_bus_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 85,
+        "occurrence": 0
+      },
+      "current_name": "device",
+      "target": "device",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 86,
+        "occurrence": 0
+      },
+      "current_name": "field",
+      "target": "field",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 87,
+        "occurrence": 0
+      },
+      "current_name": "method",
+      "target": "method",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 88,
+        "occurrence": 0
+      },
+      "current_name": "plane",
+      "target": "plane",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 89,
+        "occurrence": 0
+      },
+      "current_name": "projection",
+      "target": "projection",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 90,
+        "occurrence": 0
+      },
+      "current_name": "projection_edge",
+      "target": "projection_edge",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 91,
+        "occurrence": 0
+      },
+      "current_name": "projection_node",
+      "target": "projection_node",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 92,
+        "occurrence": 0
+      },
+      "current_name": "response_schema",
+      "target": "response_schema",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 474,
+        "occurrence": 0
+      },
+      "current_name": "query.devices",
+      "target": "query.devices",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 475,
+        "occurrence": 0
+      },
+      "current_name": "device.address",
+      "target": "device.address",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 476,
+        "occurrence": 0
+      },
+      "current_name": "device.addresses",
+      "target": "device.addresses",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 477,
+        "occurrence": 0
+      },
+      "current_name": "device.device_id",
+      "target": "device.device_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 478,
+        "occurrence": 0
+      },
+      "current_name": "device.discovery_source",
+      "target": "device.discovery_source",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 479,
+        "occurrence": 0
+      },
+      "current_name": "device.display_name",
+      "target": "device.display_name",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 480,
+        "occurrence": 0
+      },
+      "current_name": "device.energy_totals",
+      "target": "device.energy_totals",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 481,
+        "occurrence": 0
+      },
+      "current_name": "device.hardware_version",
+      "target": "device.hardware_version",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 482,
+        "occurrence": 0
+      },
+      "current_name": "device.mac_address",
+      "target": "device.mac_address",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 483,
+        "occurrence": 0
+      },
+      "current_name": "device.manufacturer",
+      "target": "device.manufacturer",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 484,
+        "occurrence": 0
+      },
+      "current_name": "device.part_number",
+      "target": "device.part_number",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 485,
+        "occurrence": 0
+      },
+      "current_name": "device.planes",
+      "target": "device.planes",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 486,
+        "occurrence": 0
+      },
+      "current_name": "device.product_family",
+      "target": "device.product_family",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 487,
+        "occurrence": 0
+      },
+      "current_name": "device.product_model",
+      "target": "device.product_model",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 488,
+        "occurrence": 0
+      },
+      "current_name": "device.projections",
+      "target": "device.projections",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 489,
+        "occurrence": 0
+      },
+      "current_name": "device.role",
+      "target": "device.role",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 490,
+        "occurrence": 0
+      },
+      "current_name": "device.serial_number",
+      "target": "device.serial_number",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 491,
+        "occurrence": 0
+      },
+      "current_name": "device.software_version",
+      "target": "device.software_version",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 492,
+        "occurrence": 0
+      },
+      "current_name": "device.verification_state",
+      "target": "device.verification_state",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 493,
+        "occurrence": 0
+      },
+      "current_name": "field.name",
+      "target": "field.name",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 494,
+        "occurrence": 0
+      },
+      "current_name": "field.size",
+      "target": "field.size",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 495,
+        "occurrence": 0
+      },
+      "current_name": "field.type",
+      "target": "field.type",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 496,
+        "occurrence": 0
+      },
+      "current_name": "method.name",
+      "target": "method.name",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 497,
+        "occurrence": 0
+      },
+      "current_name": "method.primary",
+      "target": "method.primary",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 498,
+        "occurrence": 0
+      },
+      "current_name": "method.read_only",
+      "target": "method.read_only",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 499,
+        "occurrence": 0
+      },
+      "current_name": "method.response",
+      "target": "method.response",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 500,
+        "occurrence": 0
+      },
+      "current_name": "method.secondary",
+      "target": "method.secondary",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 501,
+        "occurrence": 0
+      },
+      "current_name": "plane.methods",
+      "target": "plane.methods",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 502,
+        "occurrence": 0
+      },
+      "current_name": "plane.name",
+      "target": "plane.name",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 503,
+        "occurrence": 0
+      },
+      "current_name": "projection.edges",
+      "target": "projection.edges",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 504,
+        "occurrence": 0
+      },
+      "current_name": "projection.nodes",
+      "target": "projection.nodes",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 505,
+        "occurrence": 0
+      },
+      "current_name": "projection.plane",
+      "target": "projection.plane",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 506,
+        "occurrence": 0
+      },
+      "current_name": "projection_edge.from",
+      "target": "projection_edge.from",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 507,
+        "occurrence": 0
+      },
+      "current_name": "projection_edge.id",
+      "target": "projection_edge.id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 508,
+        "occurrence": 0
+      },
+      "current_name": "projection_edge.to",
+      "target": "projection_edge.to",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 509,
+        "occurrence": 0
+      },
+      "current_name": "projection_node.canonical_path",
+      "target": "projection_node.canonical_path",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 510,
+        "occurrence": 0
+      },
+      "current_name": "projection_node.id",
+      "target": "projection_node.id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 511,
+        "occurrence": 0
+      },
+      "current_name": "projection_node.path",
+      "target": "projection_node.path",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 512,
+        "occurrence": 0
+      },
+      "current_name": "response_schema.fields",
+      "target": "response_schema.fields",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 513,
+        "occurrence": 0
+      },
+      "current_name": "query.device",
+      "target": "query.device",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go",
+        "driver/ebus_device_view_records.go",
+        "driver/ebus_device_view_records_test.go"
       ]
     },
     {

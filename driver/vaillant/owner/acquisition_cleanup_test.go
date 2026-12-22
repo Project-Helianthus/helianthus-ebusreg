@@ -18,11 +18,17 @@ import (
 )
 
 // enableHistoryDispatchMonitor admits the live monitor on the acquisition and
-// returns once the single enable frame is on the wire.
+// returns once the single enable frame is on the wire. The enable is setup: it
+// does not run under the configured request window, which a test may set short
+// to expire a later read and which a loaded computer can exceed on a successful
+// exchange. The configured window is back in force on return.
 func enableHistoryDispatchMonitor(t *testing.T, ctx context.Context, acquired *Acquisition) {
 	t.Helper()
 	acquired.Runtime().EBusDriverActivated(2)
 	b503session.ReleaseRestartFenceForTest(acquired.History())
+	configured := acquired.dispatcher.requestTimeout
+	acquired.dispatcher.requestTimeout = historyDispatchGenerousBudget
+	defer func() { acquired.dispatcher.requestTimeout = configured }()
 	enabled, err := acquired.LiveMonitor(ctx, "enable", "", historyDispatchTestTarget)
 	if err != nil || enabled.IssuerToken == "" {
 		t.Fatalf("enable = %+v, %v", enabled, err)

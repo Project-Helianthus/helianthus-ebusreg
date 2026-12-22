@@ -446,6 +446,62 @@ func TestAcquisitionFailedEnableCleanupDoesNotBlockWithdrawal(t *testing.T) {
 	assertHistoryWireRequests(t, ctx, bus, wire, [][]byte{{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}})
 }
 
+// triggeredDeadline is a caller context whose deadline passes when the test calls
+// expire. The contexts derived from it have ended before Done closes, so a
+// waiter on Done never meets a derived context that is still live.
+type triggeredDeadline struct {
+	context.Context
+	done chan struct{}
+
+	mu      sync.Mutex
+	err     error
+	derived []func()
+}
+
+func newTriggeredDeadline(parent context.Context) (*triggeredDeadline, func()) {
+	d := &triggeredDeadline{Context: parent, done: make(chan struct{})}
+	return d, sync.OnceFunc(func() {
+		d.mu.Lock()
+		d.err = context.DeadlineExceeded
+		derived := d.derived
+		d.mu.Unlock()
+		for _, end := range derived {
+			end()
+		}
+		close(d.done)
+	})
+}
+
+func (d *triggeredDeadline) Done() <-chan struct{} { return d.done }
+
+func (d *triggeredDeadline) Err() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+// AfterFunc lets the context package end a derived context as part of expire. A
+// call after expire runs end at once, on its own goroutine.
+func (d *triggeredDeadline) AfterFunc(end func()) func() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err != nil {
+		go end()
+		return func() bool { return false }
+	}
+	position := len(d.derived)
+	d.derived = append(d.derived, end)
+	return func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.err != nil {
+			return false
+		}
+		d.derived[position] = func() {}
+		return true
+	}
+}
+
 // An idle expiry deferred to a failing public read keeps the one disable the
 // timer owes, with the manager's cleanup budget and not the caller's deadline
 // or the request window. Without an elapsed timer the failing read triggers no
@@ -456,15 +512,15 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		configured time.Duration
-		caller     time.Duration // 0: the test context
-		emitted    bool          // the read reaches the bus and fails there
-		timer      bool          // the idle timer elapsed under the read
+		caller     bool // the caller deadline passes while the read waits at the gate
+		emitted    bool // the read reaches the bus and fails there
+		timer      bool // the idle timer elapsed under the read
 		readText   string
 	}{
-		{name: "unsent read past the caller deadline", configured: historyDispatchGenerousBudget, caller: 50 * time.Millisecond, timer: true, readText: "context deadline exceeded"},
+		{name: "unsent read past the caller deadline", configured: historyDispatchGenerousBudget, caller: true, timer: true, readText: "context deadline exceeded"},
 		{name: "unsent read past the registered timeout", configured: historyDispatchSemanticBudget, timer: true, readText: "context deadline exceeded"},
 		{name: "emitted read failure", configured: historyDispatchGenerousBudget, emitted: true, timer: true, readText: "synthetic read failure"},
-		{name: "unsent read past the caller deadline, no elapsed timer", configured: historyDispatchGenerousBudget, caller: 50 * time.Millisecond, readText: "context deadline exceeded"},
+		{name: "unsent read past the caller deadline, no elapsed timer", configured: historyDispatchGenerousBudget, caller: true, readText: "context deadline exceeded"},
 		{name: "emitted read failure, no elapsed timer", configured: historyDispatchGenerousBudget, emitted: true, readText: "synthetic read failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,14 +548,11 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 				return realBus.Send(sendCtx, frame)
 			})
 
-			caller, cancel := ctx, context.CancelFunc(func() {})
-			if tc.caller != 0 {
-				caller, cancel = context.WithTimeout(ctx, tc.caller)
+			caller, expire := ctx, func() {}
+			if tc.caller {
+				caller, expire = newTriggeredDeadline(ctx)
 			}
-			defer cancel()
-			if tc.caller != 0 && tc.caller >= tc.configured {
-				t.Fatalf("caller deadline %v must expire before the registered timeout %v", tc.caller, tc.configured)
-			}
+			defer expire()
 			readDone := make(chan *B503ReadError, 1)
 			if !tc.emitted {
 				acquired.LockDispatcher()
@@ -531,7 +584,8 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 			if !tc.emitted {
 				// The read waits behind the held gate until the window that bounds it is
 				// over: the caller deadline, or the registered timeout.
-				if tc.caller != 0 {
+				if tc.caller {
+					expire()
 					awaitHistoryDispatch(t, ctx, caller.Done())
 				} else {
 					awaitHistoryDispatch(t, ctx, time.After(2*tc.configured))
@@ -555,7 +609,7 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 					t.Fatalf("obligation while the disable waits = %+v (present=%t) owned=%t, want a visible unsent obligation and a released owner",
 						cleanup, ok, acquired.History().IsOwned())
 				}
-				if tc.caller == 0 && !tc.emitted {
+				if !tc.caller && !tc.emitted {
 					awaitHistoryDispatch(t, ctx, time.After(2*tc.configured))
 				}
 				gate.release()

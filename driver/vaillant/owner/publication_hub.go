@@ -10,12 +10,7 @@ import (
 const publicationHubBufferSize = 16
 
 type publicationHubSubscriber struct {
-	ch        chan interface{}
-	closeOnce sync.Once
-}
-
-func (sub *publicationHubSubscriber) close() {
-	sub.closeOnce.Do(func() { close(sub.ch) })
+	ch chan interface{}
 }
 
 // publicationEvents is the neutral sink the publication owner emits its
@@ -26,6 +21,26 @@ type publicationEvents interface {
 	PublishEnergyUpdate(totals *output.EnergyTotals)
 	PublishBoilerStatusUpdate(status *output.BoilerStatus)
 	PublishRadioDevicesUpdate(devices []output.RadioDevice)
+}
+
+// PublicationUpdate is one kind of published update: its name and the feed of
+// its payloads. Subscribe opens a feed that ends when ctx ends. A subscriber
+// that falls behind misses updates; it never delays the publication.
+type PublicationUpdate struct {
+	Name      string
+	Subscribe func(ctx context.Context) (chan interface{}, error)
+}
+
+// PublicationUpdates returns the kinds of update this owner publishes.
+func (a *Acquisition) PublicationUpdates() []PublicationUpdate {
+	hub := a.publications
+	return []PublicationUpdate{
+		{"zone_update", hub.SubscribeZones},
+		{"dhw_update", hub.SubscribeDHW},
+		{"energy_update", hub.SubscribeEnergy},
+		{"boiler_status_update", hub.SubscribeBoiler},
+		{"radio_devices_update", hub.SubscribeRadioDevices},
+	}
 }
 
 // publicationHub fans the published updates out to buffered subscribers; a
@@ -129,24 +144,19 @@ func (hub *publicationHub) subscribe(ctx context.Context, subscribers map[uint64
 	go func() {
 		<-ctx.Done()
 		hub.mu.Lock()
-		removed := subscribers[id]
+		defer hub.mu.Unlock()
 		delete(subscribers, id)
-		hub.mu.Unlock()
-		if removed != nil {
-			removed.close()
-		}
+		close(sub.ch)
 	}()
 	return sub.ch, nil
 }
 
+// publish sends under the lock that a leaving subscriber takes to close its
+// channel, so an update never meets a closed channel. The sends do not wait.
 func (hub *publicationHub) publish(subscribers map[uint64]*publicationHubSubscriber, payload any) {
 	hub.mu.RLock()
-	list := make([]*publicationHubSubscriber, 0, len(subscribers))
+	defer hub.mu.RUnlock()
 	for _, sub := range subscribers {
-		list = append(list, sub)
-	}
-	hub.mu.RUnlock()
-	for _, sub := range list {
 		select {
 		case sub.ch <- payload:
 		default:

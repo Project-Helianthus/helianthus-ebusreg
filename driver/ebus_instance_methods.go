@@ -16,7 +16,10 @@ import (
 // sourceNotAdmitted is the refusal of a configuration or schedule write without an admitted source.
 const sourceNotAdmitted = "source selection not active"
 
-// instanceMethods serves the root-node methods of one instance through its factory.
+// instanceMethods serves the root-node methods of the instance that registered them.
+//
+// The factory holds that instance alone. A call that is still in flight when the instance is replaced
+// under the same key therefore finds its own stopped instance and never reaches the replacement.
 //
 // Every method takes one JSON object and returns one JSON object. A refused or failed operation is
 // reported in the result: success and error for the writes, ok and error for invoke, error with code
@@ -31,8 +34,10 @@ type instanceMethod struct {
 	invoke semdriver.NativeMethod
 }
 
-func registerInstanceMethods(registry semdriver.NativeRegistry, factory *Factory, key semdriver.InstanceKey) error {
-	methods := instanceMethods{factory: factory, key: key}
+func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance) error {
+	methods := instanceMethods{
+		factory: &Factory{instances: map[semdriver.InstanceKey]*instance{built.key: built}}, key: built.key,
+	}
 	for _, method := range append(methods.writes(), methods.b503()...) {
 		spec := semdriver.MethodSpec{
 			Local: method.local, Schema: semdriver.SchemaRef("ebusreg." + string(method.local)), Scope: semdriver.ScopeID(Kind),

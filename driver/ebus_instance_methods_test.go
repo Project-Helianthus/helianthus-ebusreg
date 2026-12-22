@@ -151,11 +151,20 @@ func (s *methodSite) monitor(data []byte) []byte {
 type methodRegistry struct {
 	*tree.InstanceRegistry
 	methods map[string]semdriver.NativeMethod
+	// enter runs at the entry of a root-node method that the tree calls.
+	enter func()
 }
 
 func (r *methodRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
 	if node == r.Root() {
 		r.methods[string(spec.Local)] = method
+		registered := method
+		method = func(ctx context.Context, data []byte) ([]byte, error) {
+			if r.enter != nil {
+				r.enter()
+			}
+			return registered(ctx, data)
+		}
 	}
 	return r.InstanceRegistry.Method(node, spec, method)
 }
@@ -187,22 +196,28 @@ func newMethodFixture(t *testing.T, regulators []byte, device string) *methodFix
 		bus.Run(ctx)
 		return owner.Substrate{Bus: bus, Transport: wire, Registry: f.devices, Router: router.NewBusEventRouter(bus)}, nil
 	})
-	f.built = constructRetainedCalls(t, factory, instanceMethodsKey, 0x31)
-	awaitFactoryAdmission(t, f.built)
-	key := f.built.key
-	if err := f.tree.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{key}); err != nil {
+	if err := f.tree.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{instanceMethodsKey}); err != nil {
 		t.Fatal(err)
 	}
-	bound, err := f.tree.Registry.Bind("ebusreg", key, 1)
+	f.start(t, factory, 1)
+	return f
+}
+
+// start constructs and starts the instance of one tree generation. It replaces a stopped earlier one.
+func (f *methodFixture) start(t *testing.T, factory *Factory, generation uint64) {
+	t.Helper()
+	built := constructRetainedCalls(t, factory, instanceMethodsKey, 0x31)
+	awaitFactoryAdmission(t, built)
+	bound, err := f.tree.Registry.Bind("ebusreg", built.key, generation)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.built = built
 	f.registry = &methodRegistry{InstanceRegistry: bound, methods: map[string]semdriver.NativeMethod{}}
-	if err := f.built.Start(context.Background(), lentBusTreeSession{registry: f.registry}); err != nil {
+	if err := built.Start(context.Background(), lentBusTreeSession{registry: f.registry}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { f.built.Stop(context.Background()) })
-	return f
+	t.Cleanup(func() { built.Stop(context.Background()) })
 }
 
 func (f *methodFixture) admit(t *testing.T, source, companion byte) {
@@ -492,21 +507,28 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	}
 }
 
+// busMethodCalls is one valid call of every method that sends to the bus.
+var busMethodCalls = []struct{ method, arguments string }{
+	{"set_boiler_config", `{"field":"maximum_heating_flow_temperature_setpoint","value":"70"}`},
+	{"set_system_config", `{"field":"room_humidity_limit_maximum","value":"55"}`},
+	{"set_circuit_config", `{"index":1,"field":"circuit_heating_curve_factor","value":"1.2"}`},
+	{"set_zone_config", `{"index":1,"field":"heating_zone_room_manual_temperature_setpoint","value":"20.5"}`},
+	{"set_zone_time_program", `{"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"}`},
+	{"set_dhw_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
+	{"invoke", `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`},
+	{"vaillant_errors", `{}`},
+	{"vaillant_errors_history", `{}`},
+	{"vaillant_error_history", `{}`},
+	{"vaillant_service_current", `{}`},
+	{"vaillant_service_history", `{}`},
+	{"vaillant_capabilities", `{}`},
+	{"vaillant_live_monitor", `{"action":"enable"}`},
+}
+
 // Every method that waits for the bus is called through the tree while the bus withholds the reply.
 // A capture then reads every member of the same instance.
 func TestInstanceMethodsLeaveReadsFreeWhileTheBusIsSlow(t *testing.T) {
-	for _, tc := range []struct{ method, arguments string }{
-		{"set_boiler_config", `{"field":"maximum_heating_flow_temperature_setpoint","value":"70"}`},
-		{"set_system_config", `{"field":"room_humidity_limit_maximum","value":"55"}`},
-		{"set_circuit_config", `{"index":1,"field":"circuit_heating_curve_factor","value":"1.2"}`},
-		{"set_zone_config", `{"index":1,"field":"heating_zone_room_manual_temperature_setpoint","value":"20.5"}`},
-		{"set_zone_time_program", `{"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"}`},
-		{"set_dhw_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
-		{"invoke", `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`},
-		{"vaillant_errors", `{}`},
-		{"vaillant_errors_history", `{}`},
-		{"vaillant_live_monitor", `{"action":"enable"}`},
-	} {
+	for _, tc := range busMethodCalls {
 		t.Run(tc.method, func(t *testing.T) {
 			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 			f.admit(t, 0x31, 0x36)
@@ -545,6 +567,71 @@ func TestInstanceMethodsLeaveReadsFreeWhileTheBusIsSlow(t *testing.T) {
 				}
 			case <-time.After(steppedRefreshWatchdog):
 				t.Fatal("the method did not finish after its reply")
+			}
+		})
+	}
+}
+
+// A call that passed the tree's generation check waits at its entry while its instance is stopped and
+// another one is started and admitted under the same key. The call must not reach the new instance.
+func TestInstanceMethodsNeverReachAReplacementInstance(t *testing.T) {
+	refusedWrite := `{"error":"source selection not active: ebus: payload does not match expected schema","success":false}`
+	refusedField := `{"error":"source selection not active","success":false}`
+	refusedSchedule := `{"error":"source selection not active","slot_results":[],"success":false}`
+	transportDown := `{"error":{"code":"TRANSPORT_DOWN","message":"b503mcp: TRANSPORT_DOWN"}}`
+	refusals := map[string]string{
+		"set_boiler_config": refusedField, "set_system_config": refusedField,
+		"set_circuit_config": refusedWrite, "set_zone_config": refusedWrite,
+		"set_zone_time_program": refusedSchedule, "set_dhw_time_program": refusedSchedule,
+		"invoke":                   `{"error":{"category":"INVALID","code":"INVALID_PAYLOAD","message":"source selection not active: ebus: payload does not match expected schema"},"ok":false,"result":null}`,
+		"vaillant_errors":          transportDown,
+		"vaillant_service_current": transportDown,
+		"vaillant_error_history":   transportDown,
+		"vaillant_service_history": transportDown,
+		"vaillant_errors_history":  `{"failure":{"code":"TRANSPORT_DOWN","index":0,"message":"b503mcp: TRANSPORT_DOWN"},"records":[]}`,
+		"vaillant_live_monitor":    `{"error":{"code":"UNKNOWN","message":"b503mcp: UNKNOWN"}}`,
+		"vaillant_capabilities":    `{"vaillant_b503":{"available":false,"reason":"UNKNOWN"}}`,
+	}
+	for _, tc := range busMethodCalls {
+		t.Run(tc.method, func(t *testing.T) {
+			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+			f.admit(t, 0x31, 0x36)
+			entered, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			f.registry.enter = func() {
+				close(entered)
+				<-resume
+			}
+			original := f.built
+			outcome := f.callThroughTree(t, tc.method, tc.arguments)
+			awaitMethodStep(t, "the entry of the method", entered)
+
+			if report := original.Stop(context.Background()); report.Err != nil {
+				t.Fatal(report.Err)
+			}
+			f.tree.Registry.Fence(tree.Fence{Instance: tree.InstanceRef{Driver: Kind, Instance: original.key}, Generation: 1})
+			f.start(t, original.factory, 2)
+			if f.built == original {
+				t.Fatal("the instance was not replaced")
+			}
+			f.admit(t, 0x31, 0x36)
+			releaseB503TestFence(t, f.built)
+
+			release()
+			select {
+			case got := <-outcome:
+				if got.Error != "" {
+					t.Fatalf("outcome error = %q", got.Error)
+				}
+				if result, want := decodeMethodJSON(t, string(got.Native)), decodeMethodJSON(t, refusals[tc.method]); !reflect.DeepEqual(result, want) {
+					t.Errorf("returned %v, want %v", result, want)
+				}
+			case <-time.After(steppedRefreshWatchdog):
+				t.Fatal("the method did not finish")
+			}
+			if frames := retainedCallsFrames(f.built); len(frames) != 0 {
+				t.Errorf("the replacement instance sent %v", frames)
 			}
 		})
 	}

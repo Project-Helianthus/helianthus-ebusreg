@@ -210,7 +210,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 		roots := i.startBusViewRoots(runCtx, acquired, provider, manualAdmission)
 		err = registerFactoryIndex(registry, i.key, acquired, roots...)
 		if err == nil {
-			err = registerInstanceMethods(registry, i.factory, i.key)
+			err = registerInstanceMethods(registry, i)
 		}
 	}
 	if err != nil {

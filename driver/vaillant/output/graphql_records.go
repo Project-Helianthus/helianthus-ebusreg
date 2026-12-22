@@ -6,12 +6,15 @@ import (
 	"time"
 )
 
-// Zone represents one space-heating zone.
+// Zone represents one space-heating zone. As in the other heating records,
+// ResourceID is read only through the query view, so it stays out of the
+// documents, the cache and the leaf inventory built from the record.
 type Zone struct {
-	ID     string
-	Name   string
-	State  ZoneState
-	Config ZoneConfig
+	ID         string
+	Name       string
+	State      ZoneState
+	Config     ZoneConfig
+	ResourceID *string `json:"-"`
 }
 
 // ZoneState represents the observed state of a zone.
@@ -49,8 +52,9 @@ type ZoneConfig struct {
 
 // DhwStatus represents domestic hot water state and settings.
 type DhwStatus struct {
-	State  DhwState
-	Config DhwConfig
+	State      DhwState
+	Config     DhwConfig
+	ResourceID *string `json:"-"`
 }
 
 // DhwState represents the observed state of domestic hot water.
@@ -80,6 +84,7 @@ type CircuitStatus struct {
 	State          CircuitState
 	Config         CircuitConfig
 	ManagingDevice ManagingDevice
+	ResourceID     *string `json:"-"`
 }
 
 // CircuitState represents the observed state of a circuit.
@@ -168,6 +173,7 @@ type CylinderStatus struct {
 	MaxSetpointC      *float64
 	ChargeHysteresisC *float64
 	ChargeOffsetC     *float64
+	ResourceID        *string `json:"-"`
 }
 
 // EnergySeries represents the energy values and their metadata for one use.
@@ -219,6 +225,7 @@ type BoilerStatus struct {
 	Diagnostics BoilerDiagnostics
 	Selectors   []BoilerSelectorEvidence
 	Operations  []RawOperation
+	ResourceID  *string `json:"-"`
 }
 
 // BoilerState represents the observed state of the boiler.
@@ -283,6 +290,7 @@ type SystemStatus struct {
 	GatewayVendor  *string
 	Ventilation    *VentilationView
 	Catalogue      *FamilyCatalogue
+	ResourceID     *string `json:"-"`
 	history        *HistoryOwnerRecord
 	functionModule *FunctionModuleRecord
 	legacyPlanes   *LegacyPlaneRecord

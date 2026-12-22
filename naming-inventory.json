@@ -11942,6 +11942,132 @@
       ]
     },
     {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 137,
+        "occurrence": 0
+      },
+      "current_name": "zone.resource_id",
+      "target": "zone.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 166,
+        "occurrence": 0
+      },
+      "current_name": "dhw_status.resource_id",
+      "target": "dhw_status.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 193,
+        "occurrence": 0
+      },
+      "current_name": "circuit_status.resource_id",
+      "target": "circuit_status.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 223,
+        "occurrence": 0
+      },
+      "current_name": "cylinder_status.resource_id",
+      "target": "cylinder_status.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 268,
+        "occurrence": 0
+      },
+      "current_name": "boiler_status.resource_id",
+      "target": "boiler_status.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
+      "owning_file": "driver/vaillant/output/descriptors.go",
+      "identity": {
+        "lexical_location": 302,
+        "occurrence": 0
+      },
+      "current_name": "system_status.resource_id",
+      "target": "system_status.resource_id",
+      "kind": "string_candidate",
+      "roles": [],
+      "public_evidence": [
+        "driver/vaillant/output/descriptors.go"
+      ],
+      "value_class": null,
+      "unit": null,
+      "status": "unchanged",
+      "open_question": "",
+      "consumer_files": [
+        "driver/vaillant/output/view_registration.go"
+      ]
+    },
+    {
       "owning_file": "driver/vaillant/output/view_registration.go",
       "identity": {
         "lexical_location": 12,

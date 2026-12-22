@@ -667,7 +667,8 @@ func vaillantPublicationCanonical(v reflect.Value) any {
 		out := make(map[string]any, v.NumField())
 		for i := 0; i < v.NumField(); i++ {
 			field := v.Type().Field(i)
-			if !field.IsExported() {
+			// The frozen baseline predates the graph join of the query view.
+			if !field.IsExported() || field.Name == "ResourceID" {
 				continue
 			}
 			if vaillantPublicationWallClockFields[field.Name] && !v.Field(i).IsZero() {

@@ -108,6 +108,9 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 		}
 	}
 	expected := reachableGraphQLFields(t, legacy, roots)
+	for _, record := range resourceJoinRecords {
+		expected[record+".resource_id"] = true
+	}
 	units := make(map[string]string)
 	for _, field := range viewAttributes {
 		units[field.Key.Local] = field.Unit
@@ -137,7 +140,10 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 					break
 				}
 			}
-			want := legacyQueryViewShape(local, legacyType, legacy)
+			want := semdriver.ViewType{Name: "String", Nullable: true}
+			if !isResourceJoinField(local) {
+				want = legacyQueryViewShape(local, legacyType, legacy)
+			}
 			key := semdriver.MemberKey{Namespace: "ebusreg", Instance: "fixture-instance", Node: "fixture-node", Local: semdriver.MemberID(local)}
 			if field.Type != want || field.Member != key || field.Unit != units[local] || registry.readers[key.Local] == nil ||
 				len(field.Inputs) != 0 || field.Project != nil {
@@ -145,10 +151,10 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 			}
 		}
 	}
-	if len(expected) != 0 || len(registry.readers) != 246 {
-		t.Fatalf("missing fields %v, registered %d readers, want 246", expected, len(registry.readers))
+	if len(expected) != 0 || len(registry.readers) != 252 {
+		t.Fatalf("missing fields %v, registered %d readers, want 252", expected, len(registry.readers))
 	}
-	t.Logf("checked all %d registered records and %d fields against the legacy schema", len(seenRecords), len(registry.readers))
+	t.Logf("checked all %d registered records and %d fields, %d of them against the legacy schema", len(seenRecords), len(registry.readers), len(registry.readers)-len(resourceJoinRecords))
 }
 
 func legacyQueryViewShape(local string, ref *schemaTypeRef, legacy map[string][]schemaField) semdriver.ViewType {
@@ -206,13 +212,15 @@ func testRegisteredQueryViewPreservesNativeValues(t *testing.T) {
 	count := int(maxCount)
 	resetCode := byte(0)
 	temperature := 12.125
+	resource := "resource-a"
 	registry := registerTestQueryView(t, queryViewValues{
-		zones: []Zone{{ID: "zone-a", Config: ZoneConfig{AllowedModes: []string{}}}},
+		zones: []Zone{{ID: "zone-a", Config: ZoneConfig{AllowedModes: []string{}}, ResourceID: &resource}},
 		adapter: &AdapterHardwareInfo{Features: 255, ResetCauseCode: &resetCode, LastIdentityQuery: &stamp,
 			TemperatureC: &temperature, JumperFlags: []string{"auto", "heat"}},
 		boiler: &BoilerStatus{Diagnostics: BoilerDiagnostics{CentralHeatingStarts: &count}},
 	})
 	wants := map[semdriver.MemberID]string{
+		"zone.resource_id": `"resource-a"`, "boiler_status.resource_id": `null`,
 		"zone.id": `"zone-a"`, "zone_config.allowed_modes": `[]`, "zone_config.source_label": `null`,
 		"zone_config.quick_veto": `false`, "zone_state.hvac_action": `""`,
 		"adapter_hardware_info.features": `255`, "adapter_hardware_info.reset_cause_code": `0`,

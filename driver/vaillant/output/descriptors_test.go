@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,7 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	mcpAssigned := frozenMCPAssignments(t)
 	seen := make(map[memberKey]bool)
 	seenFields := make(map[string]bool)
+	joined := 0
 	seenTags := make(map[string]map[string]string)
 	for _, attr := range viewAttributes {
 		if isDriverDescriptorRecord(attr.Record) {
@@ -76,6 +78,15 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 				t.Errorf("wrong retained driver descriptor: %+v", attr)
 			}
 			seenFields[attr.Key.Local] = true
+			continue
+		}
+		if isResourceJoinField(attr.Key.Local) {
+			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
+			if served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) || attr.GoField != "ResourceID" ||
+				attr.MCPTool != "" || attr.MCPKey != "" || attr.Unit != "" {
+				t.Errorf("wrong resource join descriptor: %+v", attr)
+			}
+			joined++
 			continue
 		}
 		if attr.Record != "query" {
@@ -129,6 +140,9 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 		}
 		seenFields[attr.Key.Local] = true
 	}
+	if joined != len(resourceJoinRecords) {
+		t.Errorf("%d resource join descriptors, want %d", joined, len(resourceJoinRecords))
+	}
 	if !reflect.DeepEqual(seenFields, served) {
 		for name := range served {
 			if !seenFields[name] {
@@ -146,6 +160,15 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 		}
 	}
 	checkDescriptorNodesAndMethods(t, seen, registered, fields, introspection)
+}
+
+// resourceJoinRecords are the heating records that name their graph resource.
+// The old schema has no such field.
+var resourceJoinRecords = []string{"zone", "circuit_status", "dhw_status", "cylinder_status", "boiler_status", "system_status"}
+
+func isResourceJoinField(local string) bool {
+	record, found := strings.CutSuffix(local, ".resource_id")
+	return found && slices.Contains(resourceJoinRecords, record)
 }
 
 func isBusDescriptorRecord(record string) bool {

@@ -82,6 +82,14 @@ var viewTreeNodes = [...]viewTreeNode{
 	{memberKey{Namespace: "ebusreg", Local: "bus_periodicity_list"}, "busPeriodicityList"},
 	{memberKey{Namespace: "ebusreg", Local: "bus_summary"}, "busSummary"},
 	{memberKey{Namespace: "ebusreg", Local: "observe_first_feature_flag_state"}, "observeFirstFeatureFlagState"},
+	{memberKey{Namespace: "ebusreg", Local: "device"}, "inventoryDevice"},
+	{memberKey{Namespace: "ebusreg", Local: "field"}, "inventoryField"},
+	{memberKey{Namespace: "ebusreg", Local: "method"}, "inventoryMethod"},
+	{memberKey{Namespace: "ebusreg", Local: "plane"}, "inventoryPlane"},
+	{memberKey{Namespace: "ebusreg", Local: "projection"}, "inventoryProjection"},
+	{memberKey{Namespace: "ebusreg", Local: "projection_edge"}, "inventoryProjectionEdge"},
+	{memberKey{Namespace: "ebusreg", Local: "projection_node"}, "inventoryProjectionNode"},
+	{memberKey{Namespace: "ebusreg", Local: "response_schema"}, "inventoryResponseSchema"},
 }
 
 var viewAttributes = [...]viewField{
@@ -463,6 +471,46 @@ var viewAttributes = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "observe_first_feature_flag_state.observe_first_enabled"}, "observe_first_feature_flag_state", "observe_first_enabled", "observeFirstFeatureFlagState", "ObserveFirstEnabled", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "observe_first_feature_flag_state.passive_config_direct_apply"}, "observe_first_feature_flag_state", "passive_config_direct_apply", "observeFirstFeatureFlagState", "PassiveConfigDirectApply", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "observe_first_feature_flag_state.passive_state_direct_apply"}, "observe_first_feature_flag_state", "passive_state_direct_apply", "observeFirstFeatureFlagState", "PassiveStateDirectApply", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.devices"}, "query", "devices", "inventoryDevice", "", "ebus_v1_registry_devices_list", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.address"}, "device", "address", "inventoryDevice", "Address", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.addresses"}, "device", "addresses", "inventoryDevice", "Addresses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.device_id"}, "device", "device_id", "inventoryDevice", "DeviceID", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.discovery_source"}, "device", "discovery_source", "inventoryDevice", "DiscoverySource", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.display_name"}, "device", "display_name", "inventoryDevice", "DisplayName", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.energy_totals"}, "device", "energy_totals", "inventoryDevice", "EnergyTotals", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.hardware_version"}, "device", "hardware_version", "inventoryDevice", "HardwareVersion", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.mac_address"}, "device", "mac_address", "inventoryDevice", "MacAddress", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.manufacturer"}, "device", "manufacturer", "inventoryDevice", "Manufacturer", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.part_number"}, "device", "part_number", "inventoryDevice", "PartNumber", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.planes"}, "device", "planes", "inventoryDevice", "Planes", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.product_family"}, "device", "product_family", "inventoryDevice", "ProductFamily", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.product_model"}, "device", "product_model", "inventoryDevice", "ProductModel", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.projections"}, "device", "projections", "inventoryDevice", "Projections", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.role"}, "device", "role", "inventoryDevice", "Role", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.serial_number"}, "device", "serial_number", "inventoryDevice", "SerialNumber", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.software_version"}, "device", "software_version", "inventoryDevice", "SoftwareVersion", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "device.verification_state"}, "device", "verification_state", "inventoryDevice", "VerificationState", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "field.name"}, "field", "name", "inventoryField", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "field.size"}, "field", "size", "inventoryField", "Size", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "field.type"}, "field", "type", "inventoryField", "Type", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "method.name"}, "method", "name", "inventoryMethod", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "method.primary"}, "method", "primary", "inventoryMethod", "Primary", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "method.read_only"}, "method", "read_only", "inventoryMethod", "ReadOnly", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "method.response"}, "method", "response", "inventoryMethod", "Response", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "method.secondary"}, "method", "secondary", "inventoryMethod", "Secondary", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "plane.methods"}, "plane", "methods", "inventoryPlane", "Methods", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "plane.name"}, "plane", "name", "inventoryPlane", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection.edges"}, "projection", "edges", "inventoryProjection", "Edges", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection.nodes"}, "projection", "nodes", "inventoryProjection", "Nodes", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection.plane"}, "projection", "plane", "inventoryProjection", "Plane", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_edge.from"}, "projection_edge", "from", "inventoryProjectionEdge", "From", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_edge.id"}, "projection_edge", "id", "inventoryProjectionEdge", "ID", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_edge.to"}, "projection_edge", "to", "inventoryProjectionEdge", "To", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_node.canonical_path"}, "projection_node", "canonical_path", "inventoryProjectionNode", "CanonicalPath", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_node.id"}, "projection_node", "id", "inventoryProjectionNode", "ID", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "projection_node.path"}, "projection_node", "path", "inventoryProjectionNode", "Path", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "response_schema.fields"}, "response_schema", "fields", "inventoryResponseSchema", "Fields", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.device"}, "query", "device", "inventoryDevice", "", "ebus_v1_registry_devices_get", "data", ""},
 }
 
 var viewMethods = [...]viewField{
@@ -472,4 +520,12 @@ var viewMethods = [...]viewField{
 
 func isBusQueryRecord(goType string) bool {
 	return strings.HasPrefix(goType, "bus") || goType == "observeFirstFeatureFlagState"
+}
+
+func isDeviceQueryRecord(goType string) bool {
+	return strings.HasPrefix(goType, "inventory")
+}
+
+func isDriverQueryRecord(goType string) bool {
+	return isBusQueryRecord(goType) || isDeviceQueryRecord(goType)
 }

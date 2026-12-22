@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Serve the device inventory from a `devices` root in the eBUS query view: the
+  addresses, identity, product, provenance and version fields of each registry
+  entry with its planes, methods and projections, and the energy totals of a
+  regulator, in the names, types and order of the old `devices` query. Each read
+  takes the retained registry entries, so a device found after start appears
+  without a restart, and causes no bus traffic. The existing roots are unchanged.
 - Keep retained register observations, including boiler flow temperature and
   its age, readable across uninterrupted direct confirmation of the same
   qualified device. Retained replies keep their original observation time and

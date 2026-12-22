@@ -33,7 +33,7 @@ type energyReadSource interface {
 }
 
 // RegisterQueryView publishes the instance-scoped native fields declared by the query view.
-func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource, bus ...QueryViewRoot) error {
+func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource, roots ...QueryViewRoot) error {
 	query := map[string]viewRoot{
 		"zones":                         viewGetter(source.Zones),
 		"dhw":                           viewGetter(source.DHW),
@@ -53,7 +53,7 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 	if energy, ok := source.(energyReadSource); ok {
 		query["energy_totals"] = contextualViewGetter(energy.EnergyTotalsForRead)
 	}
-	for _, root := range bus {
+	for _, root := range roots {
 		query[root.name] = root.reader
 	}
 	records := make(map[string]string, len(viewTreeNodes))
@@ -69,7 +69,7 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 		}
 		root, present := query[attr.Field]
 		if !present {
-			if len(bus) == 0 && isBusQueryRecord(attr.GoType) {
+			if isDeviceQueryRecord(attr.GoType) || (len(roots) == 0 && isBusQueryRecord(attr.GoType)) {
 				continue
 			}
 			return fmt.Errorf("no retained reader for %s", attr.Key.Local)
@@ -95,7 +95,7 @@ func BusQueryRoot[T any](name string, get func() T, limit semdriver.ViewProjecto
 	return QueryViewRoot{name: name, reader: root}
 }
 
-// ContextualBusQueryRoot binds a bus record reader that uses the native read context.
+// ContextualBusQueryRoot binds a bus or device record reader that uses the native read context.
 // A nil record reports unavailable data. The nullable argument declares the field's view type.
 func ContextualBusQueryRoot[T any](name string, get func(context.Context) (*T, error), limit semdriver.ViewProjector, nullable bool) QueryViewRoot {
 	fieldType := reflect.TypeOf((*T)(nil))
@@ -154,7 +154,7 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	if err != nil {
 		return fmt.Errorf("%s: %w", attr.Key.Local, err)
 	}
-	if viewType.List && isBusQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
+	if viewType.List && isDriverQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
 		viewType.Nullable = false
 	}
 	if isEnergyQueryObservationField(attr) {
@@ -167,6 +167,10 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	}
 	// The three bus roots expose the same status. Bind its members through the summary.
 	if viewType.Name == "bus_observability_status" && attr.Record != "bus_summary" {
+		return nil
+	}
+	// A device repeats the energy totals of the query root, which already binds their members.
+	if attr.Key.Local == "device.energy_totals" {
 		return nil
 	}
 	for _, field := range viewAttributes {
@@ -209,7 +213,7 @@ func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewTyp
 }
 
 func (index *queryViewIndex) recordName(t reflect.Type) string {
-	if t.Kind() == reflect.Struct && (t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() || isBusQueryRecord(t.Name())) {
+	if t.Kind() == reflect.Struct && (t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() || isDriverQueryRecord(t.Name())) {
 		return index.records[t.Name()]
 	}
 	return ""

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
+  the eBUS instance root node. It reads the identification, the B509 registers
+  `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to
+  `0x0007` of group 0 from the admitted source and returns one JSON record with
+  `manifest`, `identification`, `b509`, `b524` and, on request, `frames`.
+  Without `include_pii` the record replaces the device ID, serial number and MAC
+  address and every run of three or more text characters in a reply, and the
+  manifest names what it replaced. A cancelled call sends nothing more. Nothing is stored or uploaded.
+- Add `devices_without_profile` to the eBUS instance root node. It lists the
+  registered devices that no profile matched and sends nothing.
 - CI: the jobs that wait for `classify` use `!cancelled()` in place of
   `always()`, so GitHub can stop them when their run is cancelled.
 - Run the register scan of the Portal Explorer through the eBUS instance root

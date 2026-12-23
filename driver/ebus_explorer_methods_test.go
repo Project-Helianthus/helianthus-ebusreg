@@ -11,8 +11,8 @@ import (
 )
 
 var explorerMethodNames = []string{
-	"explorer_identification", "explorer_read", "explorer_scan_cancel",
-	"explorer_scan_results", "explorer_scan_start", "explorer_scan_status",
+	"devices_without_profile", "explorer_identification", "explorer_read", "explorer_scan_cancel",
+	"explorer_scan_results", "explorer_scan_start", "explorer_scan_status", "record_device",
 }
 
 func TestExplorerReadsAndSerialsMatchTheGatewayReads(t *testing.T) {

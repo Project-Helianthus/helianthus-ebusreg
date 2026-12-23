@@ -186,7 +186,6 @@ func MCPSystemFromGraphQL(status *SystemStatus) *MCPSystemStatus {
 		Ventilation:    cloneVentilation(status.Ventilation),
 		Catalogue:      cloneFamilyCatalogue(status.Catalogue),
 		functionModule: cloneFunctionModulePtr(status.functionModule),
-		legacyPlanes:   cloneLegacyPlanePtr(status.legacyPlanes),
 		State: &MCPSystemState{
 			SystemOff:                      CloneBoolPtr(status.State.SystemOff),
 			SystemWaterPressure:            CloneFloatPtr(status.State.SystemWaterPressure),

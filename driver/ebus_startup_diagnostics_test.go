@@ -213,6 +213,7 @@ func runStartupCase(t *testing.T, tc startupCase, run *startupRun) startupAdmiss
 	} else {
 		built = constructAdmissionFlow(t, tc.endpoint, tc.options, nil, startupProbeReply)
 	}
+	built.listenWarmup = testListenWarmup
 	return startConstructedCase(t, built, stream, tc, run)
 }
 
@@ -327,6 +328,7 @@ func TestStartupSelectionObserverSkippedAndHelperSelectionsAreNotStartupCycles(t
 	fixture := constructPassiveFixture(t, `{"broadcast_listen":true,"startup_probe_targets":[21]}`,
 		`{"protocol":"tcp-plain","scan_source":240,"scan_source_auto":true}`, stream)
 	built := fixture.built
+	built.listenWarmup = testListenWarmup
 	observer := newRecordingStartupObserver()
 	if err := built.factory.AttachStartupSelectionObserver(built.key, observer); err != nil {
 		t.Fatal(err)
@@ -384,6 +386,7 @@ func TestStartupSelectionExplicitSourceZeroIsComparedAndAdmitted(t *testing.T) {
 	stream := newPassiveFixtureStream()
 	t.Cleanup(func() { _ = stream.Close() })
 	built := constructAdmissionFlow(t, startupAutoEndpoint, startupWarmupOptions, stream, startupProbeReply)
+	built.listenWarmup = testListenWarmup
 	zero := byte(0)
 	built.startupSource.override, built.startupSource.validateOverride = &zero, true
 	observer := newRecordingStartupObserver()

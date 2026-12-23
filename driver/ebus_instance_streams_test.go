@@ -356,6 +356,7 @@ func testBroadcastStream(t *testing.T, generic *tree.Tree, root semdriver.NodeRe
 
 func TestOwnedBusStreamsBroadcastsAndTheirEnergyUpdate(t *testing.T) {
 	built, _ := constructSubstrateFixture(t, NewFactory(), "broadcast", passiveFixtureTransport, `{"broadcast_listen":true}`)
+	built.listenWarmup = testListenWarmup
 	active, activePeer := net.Pipe()
 	passive, passivePeer := net.Pipe()
 	for _, conn := range []net.Conn{active, activePeer, passive, passivePeer} {
@@ -414,6 +415,7 @@ func TestSuppliedPassiveTransportStreamsBroadcasts(t *testing.T) {
 	stream := newPassiveFixtureStream()
 	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, stream)
 	f.built.HoldPolling()
+	f.built.listenWarmup = testListenWarmup
 	generic, root := startOnTree(t, f.built)
 	if f.built.passive == nil {
 		t.Fatal("the supplied passive transport has no passive lane")

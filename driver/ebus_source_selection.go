@@ -319,7 +319,11 @@ func warmupStartupSource(ctx context.Context, lane *passiveLane, hint func() (by
 	if available {
 		log.Printf("source address selection hint=0x%02X (cached from prior admission cycle; warmup validation still required)", candidate)
 	}
-	selector := protocol.NewSourceAddressSelector(bus, engine.StartupSourceSelectionConfigWithHint(candidate, available))
+	selection := engine.StartupSourceSelectionConfigWithHint(candidate, available)
+	if lane != nil && lane.listenWarmup > 0 {
+		selection.ListenWarmup = lane.listenWarmup
+	}
+	selector := protocol.NewSourceAddressSelector(bus, selection)
 	log.Printf("source address selection warmup begin")
 	// The observer runs before the selector budget and the selector clock start.
 	rec.warmupStarted()

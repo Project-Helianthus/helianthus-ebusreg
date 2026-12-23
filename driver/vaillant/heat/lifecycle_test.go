@@ -136,8 +136,18 @@ func assertLifecycleFields(t *testing.T, spec lifecycleGraph, baseline lifecycle
 	movedCircuit.Installation.Circuits[0].Instance = 5
 	movedCircuitID := string(testID("circuit", parent, testSlot(2, 5)))
 	swapped = publishedView(t, publishSpec(t, movedCircuit), spec)
-	expectSwapped(t, baseline, swapped, []string{circuitID}, []string{movedCircuitID})
-	expectRelationSwaps(t, baseline, swapped, []string{member(circuitID), fluid(circuitID, zoneID)}, []string{member(movedCircuitID)})
+	pumpOf := func(circuit, slot string) string { return string(testID("pump", circuit, slot+"/pump")) }
+	pumped := func(circuit, pump string) string { return relationKey("thermal.relation.pump_member", circuit, pump) }
+	pumpID := pumpOf(circuitID, testSlot(2, 0))
+	movedPumpMemberID := pumpOf(movedCircuitID, testSlot(2, 5))
+	expectSwapped(t, baseline, swapped, []string{circuitID, pumpID}, []string{movedCircuitID, movedPumpMemberID})
+	expectRelationSwaps(t, baseline, swapped, []string{member(circuitID), fluid(circuitID, zoneID), pumped(circuitID, pumpID)}, []string{member(movedCircuitID), pumped(movedCircuitID, movedPumpMemberID)})
+
+	noPumpHours := spec.clone(t)
+	noPumpHours.Installation.Circuits[0].Pump = false
+	swapped = publishedView(t, publishSpec(t, noPumpHours), spec)
+	expectSwapped(t, baseline, swapped, []string{pumpID}, nil)
+	expectRelationSwaps(t, baseline, swapped, []string{pumped(circuitID, pumpID)}, nil)
 
 	movedStore := spec.clone(t)
 	movedStore.Installation.Cylinders[1].Instance = 9
@@ -305,6 +315,8 @@ type lifecycleZone struct {
 
 type lifecycleCircuit struct {
 	Instance byte `json:"instance"`
+	// Pump reports a pump running time for the circuit.
+	Pump bool `json:"pump"`
 }
 
 type lifecycleCylinder struct {
@@ -462,7 +474,12 @@ func (g lifecycleGraph) statement(reverse bool) Statement {
 		out.Zones = append(out.Zones, item)
 	}
 	for _, circuit := range circuits {
-		out.Circuits = append(out.Circuits, Circuit(circuit))
+		out.Circuits = append(out.Circuits, Circuit{Instance: circuit.Instance})
+		if circuit.Pump {
+			out.ControllerReadings = append(out.ControllerReadings, positionReading(Reading{
+				Present: true, Family: "controller-700", Group: 2, Instance: circuit.Instance, Register: 0x0024, Text: "12",
+			}))
+		}
 	}
 	for _, cylinder := range cylinders {
 		out.Cylinders = append(out.Cylinders, Cylinder(cylinder))

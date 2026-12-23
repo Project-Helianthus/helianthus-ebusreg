@@ -217,6 +217,10 @@ func assertActiveExchangeObserved(t *testing.T, built *instance) {
 	}
 }
 
+// testListenWarmup is the source selection listening window of a test that
+// does not measure it.
+const testListenWarmup = time.Second
+
 func TestFactoryOwnedSubstrateSharesPassiveLaneWithStore(t *testing.T) {
 	t.Run("broadcast listening", func(t *testing.T) {
 		assertSubstrateBroadcastPublication(t, `{"broadcast_listen":true}`)
@@ -229,6 +233,7 @@ func TestFactoryOwnedSubstrateSharesPassiveLaneWithStore(t *testing.T) {
 func assertSubstrateBroadcastPublication(t *testing.T, options string) {
 	t.Helper()
 	built, session := constructSubstrateFixture(t, NewFactory(), "passive", passiveFixtureTransport, options)
+	built.listenWarmup = testListenWarmup
 	active, activePeer := net.Pipe()
 	passive, passivePeer := net.Pipe()
 	for _, conn := range []net.Conn{active, activePeer, passive, passivePeer} {

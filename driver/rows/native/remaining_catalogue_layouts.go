@@ -21,6 +21,8 @@ const (
 	replySigned
 	// replyExternal is a half-degree sensor that reserves raw FF for an error.
 	replyExternal
+	// replyOptionalHalf is a half-degree temperature whose raw FF is no value.
+	replyOptionalHalf
 )
 
 func byteAt(name string, position int) replyLayout {
@@ -77,10 +79,21 @@ func replyFlags(position int, names ...string) []replyLayout {
 	return layouts
 }
 
-// replyCompressorData is the candidate class 01 reply of B511.
+// optionalHalfAt is halfAt for a byte that the observed replies send as FF when
+// there is no value.
+func optionalHalfAt(name string, position int) replyLayout {
+	layout := halfAt(name, position)
+	layout.codec = replyOptionalHalf
+	return layout
+}
+
+// replyCompressorData is the candidate class 01 reply of B511. The observed
+// replies give no temperature for outdoor raw 8000 or for FF in the return, DHW
+// and tank bytes.
 var replyCompressorData = slices.Concat(
-	[]replyLayout{halfAt("flow_temperature", 3), halfAt("return_temperature", 4), fineAt("outdoor_temperature", 5),
-		halfAt("dhw_temperature", 7), halfAt("tank_temperature", 8)},
+	[]replyLayout{halfAt("flow_temperature", 3), optionalHalfAt("return_temperature", 4),
+		{name: "outdoor_temperature", position: 5, width: 2, codec: replyOutside, factor: 1.0 / 256, unit: "°C"},
+		optionalHalfAt("dhw_temperature", 7), optionalHalfAt("tank_temperature", 8)},
 	replyFlags(9, "flame_heating", "flame_dhw_tapping", "flame_tank_loading", "chimney_sweep_test",
 		"solar_pump_running", "flame_warm_start", "dhw_active", "cooling_test_mode"),
 	replyFlags(10, "boiler_error", "maintenance_status", "legionella_protection", "resettable_error",

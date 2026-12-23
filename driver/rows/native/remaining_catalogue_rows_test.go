@@ -472,12 +472,27 @@ func TestHeatPumpStatusRepliesHaveCandidateFields(t *testing.T) {
 	}{
 		{"class 01", []byte{0xb5, 0x11, 0x01, 0x46, 0x42, 0x00, 0x80, 0xff, 0xff, 0x01, 0x20, 0xff}, map[string]string{
 			"fields.flow_temperature.value": `35`, "fields.flow_temperature.raw": `"Rg=="`, "fields.flow_temperature.grade": `"Hypothesis"`,
-			"fields.return_temperature.value": `33`, "fields.outdoor_temperature.value": `-128`, "fields.outdoor_temperature.raw": `"AIA="`,
-			"fields.dhw_temperature.value": `127.5`, "fields.tank_temperature.value": `127.5`,
+			"fields.return_temperature.value":  `33`,
+			"fields.outdoor_temperature.value": `absent`, "fields.outdoor_temperature.label": `"reserved"`, "fields.outdoor_temperature.raw": `"AIA="`,
+			"fields.dhw_temperature.value": `absent`, "fields.dhw_temperature.label": `"no-value"`, "fields.dhw_temperature.raw": `"/w=="`,
+			"fields.tank_temperature.value": `absent`, "fields.tank_temperature.label": `"no-value"`, "fields.tank_temperature.raw": `"/w=="`,
 			"fields.flame_heating.number": `1`, "fields.flame_dhw_tapping.number": `0`, "fields.cooling_test_mode.number": `0`,
 			"fields.boiler_error.number": `0`, "fields.remote_reset_screen_enabled.number": `1`,
 			"fields.external_sensor_temperature.label": `"sensor-error"`, "fields.external_sensor_temperature.value": `absent`,
 			"fields.external_sensor_temperature.raw": `"/w=="`,
+		}},
+		// The two observed class 01 replies of the service page.
+		{"class 01 observed without outdoor value", []byte{0xb5, 0x11, 0x01, 0x46, 0x42, 0x00, 0x80, 0xff, 0xff, 0x01, 0x00, 0xff}, map[string]string{
+			"fields.flow_temperature.value": `35`, "fields.return_temperature.value": `33`,
+			"fields.outdoor_temperature.value": `absent`, "fields.outdoor_temperature.number": `absent`, "fields.outdoor_temperature.raw": `"AIA="`,
+			"fields.dhw_temperature.value": `absent`, "fields.dhw_temperature.number": `absent`,
+			"fields.tank_temperature.value": `absent`, "fields.tank_temperature.number": `absent`,
+		}},
+		{"class 01 observed without return value", []byte{0xb5, 0x11, 0x01, 0x47, 0xff, 0x00, 0x80, 0xff, 0x5f, 0x00, 0x00, 0xff}, map[string]string{
+			"fields.flow_temperature.value": `35.5`, "fields.tank_temperature.value": `47.5`,
+			"fields.return_temperature.value": `absent`, "fields.return_temperature.number": `absent`,
+			"fields.return_temperature.label": `"no-value"`, "fields.return_temperature.raw": `"/w=="`,
+			"fields.outdoor_temperature.value": `absent`, "fields.dhw_temperature.value": `absent`,
 		}},
 		{"class 01 external sensor", []byte{0xb5, 0x11, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x51}, map[string]string{
 			"fields.external_sensor_temperature.value": `40.5`, "fields.external_sensor_temperature.unit": `"°C"`,

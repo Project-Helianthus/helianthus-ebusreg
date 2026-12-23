@@ -10,7 +10,9 @@
   request is sent. B504 and B506 fields follow the reply layouts of their
   service pages; a signed or scaled field states `value` and `unit`. B511
   operations 01 and 02 give the candidate fields of their service page, and the
-  competing reading of operation 02 is returned without values. A B504
+  competing reading of operation 02 is returned without values. In operation 01
+  an outdoor temperature of raw `8000` and a return, DHW or tank byte of `FF`
+  keep their raw bytes and give no temperature. A B504
   8-byte date and time reply is read with its own layout, and a shorter operation
   09 or 0D reply gives no field. B515 timer fields are read only from the 11-byte
   reply that echoes day and channel; another extent gives a reason and no

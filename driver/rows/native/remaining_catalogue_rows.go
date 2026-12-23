@@ -385,9 +385,12 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 		shift := 64 - 8*layout.width
 		value := float64(int64(number<<shift)>>shift) * layout.factor
 		field.Number, field.Value = nil, &value
-	case replyExternal:
+	case replyExternal, replyOptionalHalf:
 		if number == 0xff {
-			field.Number, field.Label, field.Unit = nil, "sensor-error", ""
+			field.Number, field.Label, field.Unit = nil, "no-value", ""
+			if layout.codec == replyExternal {
+				field.Label = "sensor-error"
+			}
 			break
 		}
 		value := float64(number) * layout.factor

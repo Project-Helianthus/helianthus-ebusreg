@@ -68,6 +68,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 		clear(p.dhwThermal.samples)
 		clear(p.dhwThermal.sources)
 		p.controllerThermal = controllerThermalState{}
+		p.thermalPrograms = thermalProgramState{}
 		clear(p.controllerWriteWitnesses)
 		clear(p.thermalBindingWitnesses)
 	}
@@ -161,6 +162,7 @@ type vaillantSemanticPoller struct {
 	mu                                    sync.Mutex
 	dhwThermal                            dhwThermalState
 	controllerThermal                     controllerThermalState
+	thermalPrograms                       thermalProgramState
 	controllerWriteWitnesses              map[input.B524Selector]controllerWriteWitness
 	thermalBindingWitnesses               map[thermalBindingPosition]registry.QualifiedIdentityWitness
 	controller                            byte

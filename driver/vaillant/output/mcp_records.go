@@ -267,7 +267,6 @@ type MCPSystemStatus struct {
 	Ventilation    *VentilationView     `json:"ventilation,omitempty"`
 	Catalogue      *FamilyCatalogue     `json:"catalogue,omitempty"`
 	functionModule *FunctionModuleRecord
-	legacyPlanes   *LegacyPlaneRecord
 }
 
 // MCPSystemState represents the observed state of the system in the MCP output.

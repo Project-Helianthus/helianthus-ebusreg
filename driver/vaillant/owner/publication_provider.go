@@ -76,6 +76,10 @@ type retainedSemanticState struct {
 	schedules                   *output.ScheduleStatus
 	adapter                     *output.AdapterHardwareInfo
 	vaillantRegulatorCapability output.VaillantRegulatorCapability
+	// legacyController holds the replies of a controller without extended registers, and
+	// legacyIdentity the device they came from.
+	legacyController *output.LegacyPlaneRecord
+	legacyIdentity   legacyIdentity
 	// publishedResources reads the resources of the last committed thermal
 	// publication. It is nil before the first one.
 	publishedResources func() heat.PublishedResources

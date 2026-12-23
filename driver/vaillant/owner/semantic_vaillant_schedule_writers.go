@@ -29,10 +29,13 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		return
 	}
 
+	target, witness := p.thermalProgramWitness()
+	key := thermalProgramKey{zone, hc}
 	cfg := p.readB555Config(ctx, zone, hc)
 	if cfg == nil {
 		return
 	}
+	p.retainThermalProgramConfig(target, witness, key, cfg)
 
 	maxSlots := cfg.MaxSlots
 	if maxSlots <= 0 {
@@ -54,6 +57,9 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		}
 		timerSlots = append(timerSlots, *slot)
 	}
+	if slotsPerDay != nil {
+		p.retainThermalProgramDay(target, witness, key, int(weekday), slotCount, timerSlots)
+	}
 
 	hcName := b555HCNames[hc]
 	if hcName == "" {
@@ -68,17 +74,25 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		Weekday: b555WeekdayNames[weekday],
 		Slots:   timerSlots,
 	}, slotsPerDay)
+	p.refreshThermalGraph()
 }
 
 // readB555Config reads a B555 A3 config response for a zone+HC.
 func (p *vaillantSemanticPoller) readB555Config(ctx context.Context, zone, hc byte) *vaillantScheduleConfig {
+	config, _ := p.readB555ConfigStatus(ctx, zone, hc)
+	return config
+}
+
+// readB555ConfigStatus also reports a controller that answers that it does not
+// offer the program. A failed or unusable read reports neither.
+func (p *vaillantSemanticPoller) readB555ConfigStatus(ctx context.Context, zone, hc byte) (*vaillantScheduleConfig, bool) {
 	data, ok := p.readB555Frame(ctx, []byte{b555OpcodeConfigRead, zone, hc})
 	if !ok || len(data) < 9 {
-		return nil
+		return nil, false
 	}
 	status := data[0]
 	if status != 0x00 {
-		return nil
+		return nil, status == b555StatusUnavailable
 	}
 	cfg := &vaillantScheduleConfig{
 		MaxSlots:       int(data[1]),
@@ -97,7 +111,7 @@ func (p *vaillantSemanticPoller) readB555Config(ctx context.Context, zone, hc by
 		v := float64(data[7])
 		cfg.MaxTempC = &v
 	}
-	return cfg
+	return cfg, false
 }
 
 // readB555Slots reads B555 A4 slots-per-day response for a zone+HC.
@@ -180,6 +194,7 @@ func (p *vaillantSemanticPoller) refreshSchedules(ctx context.Context) {
 	}
 
 	var programs []vaillantScheduleProgram
+	target, witness := p.thermalProgramWitness()
 
 	for _, spec := range specs {
 		select {
@@ -189,10 +204,15 @@ func (p *vaillantSemanticPoller) refreshSchedules(ctx context.Context) {
 		}
 
 		// Step 1: Read config (A3)
-		cfg := p.readB555Config(ctx, spec.zone, spec.hc)
+		key := thermalProgramKey(spec)
+		cfg, unavailable := p.readB555ConfigStatus(ctx, spec.zone, spec.hc)
+		if unavailable {
+			p.dropThermalProgram(target, witness, key)
+		}
 		if cfg == nil {
 			continue
 		}
+		p.retainThermalProgramConfig(target, witness, key, cfg)
 
 		hcName := b555HCNames[spec.hc]
 		if hcName == "" {
@@ -245,6 +265,9 @@ func (p *vaillantSemanticPoller) refreshSchedules(ctx context.Context) {
 				}
 				day.Slots = append(day.Slots, *slot)
 			}
+			if ok {
+				p.retainThermalProgramDay(target, witness, key, int(dd), slotCount, day.Slots)
+			}
 			days[dd] = day
 		}
 		prog.Days = days
@@ -255,4 +278,5 @@ func (p *vaillantSemanticPoller) refreshSchedules(ctx context.Context) {
 	if len(programs) > 0 {
 		p.publication.publishSchedulePrograms(programs)
 	}
+	p.refreshThermalGraph()
 }

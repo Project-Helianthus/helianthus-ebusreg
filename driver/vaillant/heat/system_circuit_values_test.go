@@ -3,9 +3,13 @@ package heat
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
@@ -254,4 +258,48 @@ func TestCircuitPumpFollowsReportedRunningTime(t *testing.T) {
 		}
 		assertKey(t, got.Key, "thermal.measurement.pump_running_time", "thermal.dimension.pump", "pump-east")
 	})
+}
+
+// The idle sweep decodes with the register row of its own table and retains the
+// native text, so the counter pattern without a value arrives as a number.
+func TestSweptPumpCounterWithoutValuePublishesNothing(t *testing.T) {
+	reads := native.RegisterSweep(nativepoints.DeviceClassController, "controller-700",
+		map[native.RegisterGroup][]byte{{Opcode: 0x02, Group: 0x02}: {0}}, nil)
+	at := slices.IndexFunc(reads, func(read native.RegisterRead) bool {
+		return read.Selector.Opcode == 0x02 && read.Selector.Group == 0x02 && read.Selector.Register == 0x0024
+	})
+	if at < 0 {
+		t.Fatal("the sweep does not read the pump counter")
+	}
+	swept := func(count uint32) DHWReading {
+		value := reads[at].Retain(registerCounter(count), time.Unix(1, 0))
+		if value.Native == nil {
+			t.Fatalf("sweep retained no value for %d", count)
+		}
+		return positionReading(Reading{Present: true, Text: value.Native.Native, Family: "controller-700", Group: 0x02, Register: 0x0024})
+	}
+	publish := func(read DHWReading) (pumps, facts int) {
+		statement := boundStatement(t)
+		statement.ControllerReadings, statement.DHWReadings = []DHWReading{read}, nil
+		batch := publishStatement(t, statement, nil)
+		for _, resource := range batch.ResourceUpserts {
+			if resource.Kind == "resource.pump" {
+				pumps++
+			}
+		}
+		return pumps, len(batch.FactUpserts)
+	}
+
+	if pumps, facts := publish(swept(12)); pumps != 1 || facts != 1 {
+		t.Fatalf("swept counter gave %d pumps and %d facts", pumps, facts)
+	}
+	none := swept(math.MaxUint32)
+	if pumps, facts := publish(none); pumps != 0 || facts != 0 {
+		t.Fatalf("swept counter without a value gave %d pumps and %d facts", pumps, facts)
+	}
+	feed := mustFeed(t, CircuitFeeds(), "circuit.pump_hours")
+	got := Apply(feed, textAt(feed, none.Text, "pump-east", "controller-700", 0))
+	if got.Status == StatusFed || got.Value != nil {
+		t.Fatalf("outcome %+v", got)
+	}
 }

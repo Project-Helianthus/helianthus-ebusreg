@@ -344,8 +344,12 @@ func reportsPumpRunningTime(readings []DHWReading, instance byte) bool {
 		if read.Instance != instance || !matchesThermalReading(feed, read) {
 			return false
 		}
-		_, numeric := parseNativeDecimal(read.Text)
-		return numeric
+		number, numeric := parseNativeDecimal(read.Text)
+		if !numeric {
+			return false
+		}
+		_, _, converts := convertNative(feed.Conversion, number)
+		return converts
 	})
 }
 

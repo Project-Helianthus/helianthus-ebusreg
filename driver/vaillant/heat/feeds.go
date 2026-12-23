@@ -698,6 +698,10 @@ func canonicalDecimal(coefficient string, exponent int32) (semreg.Decimal, bool)
 	return decimal, true
 }
 
+// counterWithoutValue is the text of a four-byte counter with every bit set, the
+// pattern of a reply without a value. The idle sweep decodes it as a number.
+const counterWithoutValue = "4294967295"
+
 func convertNative(conversion string, number semreg.Decimal) (semreg.Decimal, semreg.DefinitionID, bool) {
 	switch conversion {
 	case "celsius":
@@ -710,6 +714,9 @@ func convertNative(conversion string, number semreg.Decimal) (semreg.Decimal, se
 		product, ok := decimalShiftExponent(number, 5)
 		return product, "unit.pascal", ok
 	case "hours":
+		if number.Coefficient == counterWithoutValue && number.Exponent10 == 0 {
+			return semreg.Decimal{}, "", false
+		}
 		seconds, ok := decimalMultiply(number, 3600)
 		return seconds, "unit.second", ok
 	case "valve":

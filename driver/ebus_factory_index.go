@@ -95,7 +95,7 @@ vaillant/heat/boiler_settings.go CjH3FfMiQZ7+OcgkirNaoSmxvYryWGfLOCND4X8mRXw Boi
 vaillant/heat/controller_publication.go 0aDNclAWLks8UkZVFGfhs9WtAkby5mHqgrsk8rje6a8 ControllerFactRead
 vaillant/heat/dhw_publication.go uDx0OCQLm0hz0TO+02Qbs3+KEtHPF+xC7T5iL41MDMw
 vaillant/heat/error_history.go ToexbF5Et0rt5KFtSAu6asR/3wUS3TuQaiqANPe/JfA ErrorHistoryNamespace HistoryEntryFromPayload ServiceHistoryEntryFromPayload HistoryFaultEvents FaultFromCurrentError
-vaillant/heat/feeds.go JMEvsXiex72CSPK5bCuiFqcu6C3x1H+TpNcjtLYS/GM ReadingOf CodeReading Apply subjectDimensions Select Gaps FindFeed
+vaillant/heat/feeds.go w2845GD+0yQd2aKnhfr0DNmdEBCfkzMzOKdqEH49UiQ ReadingOf CodeReading Apply subjectDimensions Select Gaps FindFeed
 vaillant/heat/feeds_circuit.go upXwSkyo2EX19/ftqqHaABsQOKuMBQrxmhH65eGwOvk CircuitFeeds DeriveCircuitAction
 vaillant/heat/feeds_dhw.go tcDDbyWb2o87XetN5Ie4kuTy9awY1+E/NvZ4XnlwDmg DhwFeeds
 vaillant/heat/feeds_heatpump.go gSoLD3MrLTByA92Jj7iFjFvRxSuLQHHkXQVwPPjkPCg PumpFeeds
@@ -106,7 +106,7 @@ vaillant/heat/held_records.go lQWLH2u/lQLMPiOVYaqUP3ySDWEsk5nnu8Iw+ksL78I
 vaillant/heat/published_resources.go Mk+GUbdLNFvpmXZBSkBB/ptI9+ZJ1fbCWcvFx1vSxD8
 vaillant/heat/publisher.go uQcLt1FK40FCL3k/clAiEzDJPuvD1OK/1BMWq8R1ruw
 vaillant/heat/relations.go gzoKpirg1OIjclM3Utm/UER8kyWBaZT0EC5RbktUpuY
-vaillant/heat/resources.go PtDhMrwSiOX5PZdZh16WIZ3g/tVpo+gQn/+CItn5HPs DeviceResource
+vaillant/heat/resources.go /glhDnl4WSVj0HP5bZwY4/hGgCKCHjGULEtLX5WMim4 DeviceResource
 vaillant/heat/zone_settings.go EuvLqgyakryPPlwIHdqCUWk0jPApjsXBeMrLA9ayMqY
 vaillant/input/boiler_register_rows.go ZghIVrZE6gqgNxCQzCA/sn6Yw/G7tvyaEvcov3aikdo BoilerRegisterRows BoilerWriteRows ParseBoilerReadPayload ParseBoilerWriteAck
 vaillant/input/diagnostics.go IFN8tjlT/B6B0AU57tne4UlaSHYikVWGWZnOWDp9Y/A BoilerReadNilResponse BoilerReadFailed ExtendedReadNilResponse ExtendedReadFailed ExtendedInstanceMismatch ExtendedHeaderMismatch FailureAnchors

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Publish six more values of Vaillant controllers as shared thermal facts in SI
+  units: the average outdoor temperature (K) and the system water pressure (Pa)
+  on the system, and for each heating circuit the flow temperature setpoint (K),
+  the humidity (ratio), the dew point (K) and the running time of its pump (s).
+  A circuit that reports a pump running time gets a pump resource, joined to it
+  by `thermal.relation.pump_member`, and `PublishedResources` names it under the
+  circuit instance in `Pumps`. The native names and values are unchanged. A
+  reply without a value publishes no number.
 - Serve the standard eBUS services as read-only methods of the eBUS instance
   root node: `standard_services` (no argument), `standard_commands` (optional
   `pb`, 0 to 255), `standard_command` (`id`), `standard_decode` (`pb`, `sb`,

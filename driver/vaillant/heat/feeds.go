@@ -163,7 +163,7 @@ func Apply(feed Feed, reading Reading) Outcome {
 	if !feed.Matches(reading) {
 		return out
 	}
-	if (reading.Missing && feed.Subject == "zone") || (reading.Deactivated && feed.Subject == "circuit") {
+	if (reading.Missing && feed.Subject == "zone") || (reading.Deactivated && (feed.Subject == "circuit" || feed.Subject == "pump")) {
 		out.Status = StatusWithdrawn
 		out.Key = factKeyIfElement(feed, reading.Resource)
 		out.Evidence = evidenceOf(feed, reading, "", "")
@@ -192,7 +192,7 @@ func Apply(feed Feed, reading Reading) Outcome {
 	}
 	out.Freshness = freshnessOf(reading)
 	switch feed.Conversion {
-	case "celsius", "percent", "bar", "valve":
+	case "celsius", "percent", "bar", "hours", "valve":
 		return applyQuantity(feed, reading, out)
 	case "symbol":
 		return applySymbol(feed, reading, out)
@@ -428,6 +428,7 @@ var subjectDimensions = map[string]semreg.DefinitionID{
 	"compressor":  "thermal.dimension.compressor",
 	"generator":   "thermal.dimension.heat_generator",
 	"store":       "thermal.dimension.thermal_store",
+	"pump":        "thermal.dimension.pump",
 }
 
 func elementDimension(id semreg.DefinitionID) (semreg.DefinitionID, bool) {
@@ -708,6 +709,9 @@ func convertNative(conversion string, number semreg.Decimal) (semreg.Decimal, se
 	case "bar":
 		product, ok := decimalShiftExponent(number, 5)
 		return product, "unit.pascal", ok
+	case "hours":
+		seconds, ok := decimalMultiply(number, 3600)
+		return seconds, "unit.second", ok
 	case "valve":
 		if number.Coefficient != "0" && number.Coefficient != "1" {
 			return semreg.Decimal{}, "", false
@@ -726,6 +730,15 @@ func decimalShiftExponent(number semreg.Decimal, delta int32) (semreg.Decimal, b
 		return number, true
 	}
 	return canonicalDecimal(number.Coefficient, number.Exponent10+delta)
+}
+
+func decimalMultiply(number semreg.Decimal, factor int64) (semreg.Decimal, bool) {
+	coefficient, ok := new(big.Int).SetString(number.Coefficient, 10)
+	if !ok || number.Validate() != nil {
+		return semreg.Decimal{}, false
+	}
+	product := new(big.Int).Mul(coefficient, big.NewInt(factor))
+	return canonicalDecimal(product.String(), number.Exponent10)
 }
 
 func decimalShift(number semreg.Decimal, offset int64, offsetExponent int32) (semreg.Decimal, bool) {

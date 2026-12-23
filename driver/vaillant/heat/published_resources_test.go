@@ -197,13 +197,18 @@ func publishTo(t *testing.T, publisher *Publisher, session semdriver.Session, st
 func TestPublishedResourcesNameTheCommittedPublication(t *testing.T) {
 	statement := boundStatement(t)
 	statement.Cylinders = []Cylinder{{Instance: 4}, {Instance: 0}}
+	statement.ControllerReadings = append(statement.ControllerReadings,
+		positionReading(Reading{Present: true, Family: "controller-700", Group: 2, Instance: 1, Register: 0x0024, Text: "12"}))
 	want := func(serial string) PublishedResources {
 		parent := string(testID("controller", "", serial))
 		return PublishedResources{
 			Zones:     map[byte]semreg.ResourceID{0: testID("zone", parent, testSlot(3, 0)), 1: testID("zone", parent, testSlot(3, 1))},
 			Circuits:  map[byte]semreg.ResourceID{0: testID("circuit", parent, testSlot(2, 0)), 1: testID("circuit", parent, testSlot(2, 1))},
 			Cylinders: map[byte]semreg.ResourceID{0: testID("store", parent, testSlot(5, 0)), 4: testID("store", parent, testSlot(5, 4))},
-			HotWater:  testID("hot-water", parent, testSlot(1, 0)), System: testID("system", parent, testSlot(0, 0)),
+			Pumps: map[byte]semreg.ResourceID{
+				1: testID("pump", string(testID("circuit", parent, testSlot(2, 1))), testSlot(2, 1)+"/pump"),
+			},
+			HotWater: testID("hot-water", parent, testSlot(1, 0)), System: testID("system", parent, testSlot(0, 0)),
 			Boiler: testID("generator", parent, "generator-serial"),
 		}
 	}
@@ -226,14 +231,16 @@ func TestPublishedResourcesNameTheCommittedPublication(t *testing.T) {
 	unbound := statement
 	unbound.ZoneBindings, unbound.CircuitBindings, unbound.ControllerReadings, unbound.DHWReadings = nil, nil, nil, nil
 	publishTo(t, publisher, session, unbound)
-	expect("published without position bindings", want("serial-alpha"))
+	noReadings := want("serial-alpha")
+	noReadings.Pumps = map[byte]semreg.ResourceID{}
+	expect("published without position bindings or readings", noReadings)
 
 	failing := statement
 	failing.ControllerSerial = "serial-beta"
 	if err := publisher.Publish(context.Background(), refusingSession{session}, failing); err == nil {
 		t.Fatal("refused commit succeeded")
 	}
-	expect("after a refused commit", want("serial-alpha"))
+	expect("after a refused commit", noReadings)
 	publishTo(t, publisher, session, failing)
 	expect("changed controller serial", want("serial-beta"))
 

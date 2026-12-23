@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"unicode"
 	"unicode/utf8"
@@ -86,7 +87,10 @@ type graphIndex struct {
 	zones        map[byte]semreg.ResourceID
 	circuits     map[byte]semreg.ResourceID
 	valves       map[byte]semreg.ResourceID
-	members      []memberRef
+	// pumps is keyed by the instance of the circuit that contains the pump. A
+	// pump is not a system member: it belongs to its circuit.
+	pumps   map[byte]semreg.ResourceID
+	members []memberRef
 }
 
 type originStamp struct {
@@ -275,6 +279,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	index := graphIndex{
 		root: rootID, rootEvidence: root.evidence,
 		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{}, valves: map[byte]semreg.ResourceID{},
+		pumps: map[byte]semreg.ResourceID{},
 	}
 	index.system = list.add(positioned("system", "resource.thermal_system", semreg.AnchorFunction, parent, groupSlot(0, 0)))
 	if root.role == "generator" {
@@ -288,7 +293,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 		index.members = append(index.members, memberRef{id: id, role: "generator", slot: slot})
 	}
 	addZones(&list, &index, statement.Zones, parent)
-	addCircuits(&list, &index, statement.Circuits, parent)
+	addCircuits(&list, &index, statement.Circuits, statement.ControllerReadings, parent)
 	addCylinders(&list, &index, statement.Cylinders, parent)
 	if statement.HotWater {
 		slot := groupSlot(1, 0)
@@ -319,7 +324,9 @@ func addZones(list *resourceList, index *graphIndex, zones []Zone, parent string
 	}
 }
 
-func addCircuits(list *resourceList, index *graphIndex, circuits []Circuit, parent string) {
+// addCircuits adds each active circuit, and the pump of each circuit that
+// reports a pump running time.
+func addCircuits(list *resourceList, index *graphIndex, circuits []Circuit, readings []DHWReading, parent string) {
 	copied := append([]Circuit(nil), circuits...)
 	sort.Slice(copied, func(i, j int) bool { return copied[i].Instance < copied[j].Instance })
 	for _, circuit := range copied {
@@ -327,7 +334,26 @@ func addCircuits(list *resourceList, index *graphIndex, circuits []Circuit, pare
 		id := list.add(positioned("circuit", "resource.thermal_circuit", semreg.AnchorFunction, parent, slot))
 		index.circuits[circuit.Instance] = id
 		index.members = append(index.members, memberRef{id: id, role: "circuit", slot: slot})
+		if !reportsPumpRunningTime(readings, circuit.Instance) {
+			continue
+		}
+		index.pumps[circuit.Instance] = list.add(positioned("pump", "resource.pump", semreg.AnchorComponent, string(id), slot+"/pump"))
 	}
+}
+
+func reportsPumpRunningTime(readings []DHWReading, instance byte) bool {
+	feed, ok := FindFeed(CircuitFeeds(), "circuit.pump_hours")
+	return ok && slices.ContainsFunc(readings, func(read DHWReading) bool {
+		if read.Instance != instance || !matchesThermalReading(feed, read) {
+			return false
+		}
+		number, numeric := parseNativeDecimal(read.Text)
+		if !numeric {
+			return false
+		}
+		_, _, converts := convertNative(feed.Conversion, number)
+		return converts
+	})
 }
 
 func addCylinders(list *resourceList, index *graphIndex, cylinders []Cylinder, parent string) {

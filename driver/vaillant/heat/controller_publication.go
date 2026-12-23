@@ -51,6 +51,11 @@ func appendControllerBindings(batch *semreg.PublicationBatch, links *[]semreg.Id
 			appendPositionedBinding(batch, links, valve, index.rootEvidence, groupSlot(3, instance)+"/valve")
 		}
 	}
+	for instance, pump := range index.pumps {
+		if slices.Contains(circuits, instance) {
+			appendPositionedBinding(batch, links, pump, index.rootEvidence, groupSlot(2, instance)+"/pump")
+		}
+	}
 	appendThermalBindings(batch, links, index.zones, index.rootEvidence, 3, zones)
 	appendThermalBindings(batch, links, index.circuits, index.rootEvidence, 2, circuits)
 }
@@ -63,6 +68,8 @@ func controllerReadResource(feed Feed, instance byte, index graphIndex) semreg.R
 		return index.circuits[instance]
 	case "zone":
 		return index.zones[instance]
+	case "pump":
+		return index.pumps[instance]
 	case "terminal":
 		return index.valves[instance]
 	default:

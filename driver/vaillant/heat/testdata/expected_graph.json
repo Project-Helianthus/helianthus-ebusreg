@@ -10,7 +10,7 @@
       {"instance": 3, "assignment": 255, "valve": false}
     ],
     "circuits": [
-      {"instance": 0},
+      {"instance": 0, "pump": true},
       {"instance": 1}
     ],
     "cylinders": [
@@ -34,6 +34,7 @@
     {"role": "zone", "kind": "resource.zone", "class": "function", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/03/03"},
     {"role": "circuit", "kind": "resource.thermal_circuit", "class": "function", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/02/00"},
     {"role": "circuit", "kind": "resource.thermal_circuit", "class": "function", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/02/01"},
+    {"role": "pump", "kind": "resource.pump", "class": "component", "basis": "native_slot", "parent_role": "circuit", "parent_slot": "02/02/00", "slot": "02/02/00/pump"},
     {"role": "store", "kind": "resource.thermal_store", "class": "equipment", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/05/01"},
     {"role": "store", "kind": "resource.thermal_store", "class": "equipment", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/05/04"},
     {"role": "hot-water", "kind": "resource.domestic_hot_water", "class": "function", "basis": "native_slot", "parent_role": "controller", "parent_slot": "serial-alpha", "slot": "02/01/00"},
@@ -55,6 +56,7 @@
     {"id": "thermal.relation.system_member", "from_role": "system", "from_slot": "02/00/00", "to_role": "hot-water", "to_slot": "02/01/00", "from_kind": "resource.thermal_system", "to_kind": "resource.domestic_hot_water"},
     {"id": "thermal.relation.system_member", "from_role": "system", "from_slot": "02/00/00", "to_role": "refrigerant", "to_slot": "refrigerant/pump-other", "from_kind": "resource.thermal_system", "to_kind": "resource.refrigerant_circuit"},
     {"id": "thermal.relation.system_member", "from_role": "system", "from_slot": "02/00/00", "to_role": "refrigerant", "to_slot": "refrigerant/pump-serial", "from_kind": "resource.thermal_system", "to_kind": "resource.refrigerant_circuit"},
+    {"id": "thermal.relation.pump_member", "from_role": "circuit", "from_slot": "02/02/00", "to_role": "pump", "to_slot": "02/02/00/pump", "from_kind": "resource.thermal_circuit", "to_kind": "resource.pump"},
     {"id": "thermal.relation.fluid_supply", "from_role": "circuit", "from_slot": "02/02/00", "to_role": "zone", "to_slot": "02/03/01", "from_kind": "resource.thermal_circuit", "to_kind": "resource.zone"},
     {"id": "thermal.relation.fluid_supply", "from_role": "circuit", "from_slot": "02/02/01", "to_role": "zone", "to_slot": "02/03/02", "from_kind": "resource.thermal_circuit", "to_kind": "resource.zone"}
   ],

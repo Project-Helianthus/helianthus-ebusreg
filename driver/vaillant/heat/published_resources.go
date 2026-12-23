@@ -14,9 +14,11 @@ type PublishedResources struct {
 	Zones     map[byte]semreg.ResourceID
 	Circuits  map[byte]semreg.ResourceID
 	Cylinders map[byte]semreg.ResourceID
-	HotWater  semreg.ResourceID
-	Boiler    semreg.ResourceID
-	System    semreg.ResourceID
+	// Pumps is keyed by the instance of the circuit that contains the pump.
+	Pumps    map[byte]semreg.ResourceID
+	HotWater semreg.ResourceID
+	Boiler   semreg.ResourceID
+	System   semreg.ResourceID
 }
 
 // PublishedResources returns the resources of the last committed publication.
@@ -68,7 +70,7 @@ func publishedResources(statement Statement, index graphIndex, resources []semre
 	}
 	published := PublishedResources{
 		Zones: effectiveByInstance(index.zones), Circuits: effectiveByInstance(index.circuits), Cylinders: effectiveByInstance(stores),
-		System: effective(index.system),
+		Pumps: effectiveByInstance(index.pumps), System: effective(index.system),
 	}
 	if index.hotWater != "" {
 		published.HotWater = effective(index.hotWater)

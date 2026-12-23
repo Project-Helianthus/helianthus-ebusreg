@@ -536,7 +536,8 @@ func TestThermalCircuitFeed(t *testing.T) {
 	if limitGot.Key.FactID != "" || limitGot.Value != nil {
 		t.Fatal("outdoor limit became a room setpoint")
 	}
-	mustNamespace(t, Apply(flowSet, textAt(flowSet, "40", "circuit-east", "controller-700", 2)), "40")
+	mustQuantity(t, Apply(flowSet, textAt(flowSet, "40", "circuit-east", "controller-700", 2)),
+		"thermal.setpoint.circuit_flow_temperature", "thermal.dimension.circuit", "circuit-east", "31315", -2, "unit.kelvin")
 	mustNamespace(t, Apply(state, textAt(state, "Heating", "circuit-east", "controller-700", 2)), "Heating")
 	mixerGot := Apply(mixer, textAt(mixer, "50", "circuit-east", "controller-700", 2))
 	mustNamespace(t, mixerGot, "50")
@@ -577,8 +578,8 @@ func TestThermalSystemFeed(t *testing.T) {
 	air := Apply(outdoor, textAt(outdoor, "0", "system-one", "controller-700", 0))
 	mustQuantity(t, air, "thermal.measurement.outdoor_air_temperature", "thermal.dimension.system", "system-one", "27315", -2, "unit.kelvin")
 	mean := Apply(average, textAt(average, "0", "system-one", "controller-700", 0))
-	mustNamespace(t, mean, "0")
-	if mean.Key.FactID == "thermal.measurement.outdoor_air_temperature" || mean.Value != nil {
+	mustQuantity(t, mean, "thermal.measurement.outdoor_air_temperature_average", "thermal.dimension.system", "system-one", "27315", -2, "unit.kelvin")
+	if mean.Key.FactID == air.Key.FactID {
 		t.Fatal("rolling average filled the outdoor temperature")
 	}
 	systemFlow := Apply(flow, textAt(flow, "42", "system-one", "controller-720", 0))
@@ -587,10 +588,7 @@ func TestThermalSystemFeed(t *testing.T) {
 		t.Fatal("system flow used the outdoor fact")
 	}
 	pressureGot := Apply(pressure, textAt(pressure, "1.2", "system-one", "controller-700", 0))
-	mustNamespace(t, pressureGot, "1.2")
-	if pressureGot.Value != nil {
-		t.Fatal("system pressure published pascal")
-	}
+	mustQuantity(t, pressureGot, "thermal.measurement.system_water_pressure", "thermal.dimension.system", "system-one", "12", 4, "unit.pascal")
 	requireEvidence(t, pressureGot, "unit=bar", "native=1.2")
 	off := Apply(switched, textAt(switched, "system off", "system-one", "controller-700", 0))
 	mustNamespace(t, off, "system off")

@@ -23,14 +23,14 @@ func SystemFeeds() []Feed {
 		{
 			ID: "system.outdoor_average", Subject: "system", Group: 0x00, Register: 0x0095,
 			InstanceMin: min, InstanceMax: max, NativeName: "outdoor_temperature_daily_average", NativeUnit: "°C",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "rolling average has no pack element and is not the instantaneous outdoor temperature",
+			Element: "thermal.measurement.outdoor_air_temperature_average", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "system.pressure", Subject: "system", Group: 0x00, Register: 0x0039,
 			InstanceMin: min, InstanceMax: max, NativeName: "water_pressure", NativeUnit: "bar",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "system pressure has no admitted pack element on the system subject",
+			Element: "thermal.measurement.system_water_pressure", Conversion: "bar", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "system.switch", Subject: "system", Group: 0x00, Register: 0x0007,

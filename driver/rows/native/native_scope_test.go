@@ -18,7 +18,7 @@ func TestNativeScope(t *testing.T) {
 	// Hash the sorted public selector keys extracted independently from the QQ02 scope.
 	assertScopeInventory(t, strings.Fields(scopeController), 403, "42c20fcdace4d87640fe9b20566bc04a4efea8b0a81e6bdc7140f65202ff5ef4")
 	assertScopeInventory(t, strings.Fields(scopeBoiler), 13, "0776d7036f9220b089157a183bff649730a27a852208ce22bbc7bab7da951ff5")
-	assertScopeInventory(t, strings.Fields(scopeHeatPump), 56, "cc32744be066032f40d6979e63068079c916e821f2986b1301679a3d3c523f5f")
+	assertScopeInventory(t, strings.Fields(scopeHeatPump), 56, "5c1fb9efa2505d797aa6d64c95aabf751e1dbb3d495a48a6f8f357b3d1136812")
 	assertVendorScope(t)
 	instances := make(map[RegisterGroup][]byte)
 	for _, op := range []byte{2, 6} {

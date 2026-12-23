@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"reflect"
 	"testing"
@@ -44,16 +45,19 @@ func TestB509NativeVectors(t *testing.T) {
 		{"heat_pump", "0de800", "compressor_minimum_start_interval", "s", "03000000", semreg.Decimal{Coefficient: "15", Exponent10: -1}, false},
 		{"heat_pump", "0de901", "refrigerant_low_pressure_maximum", "", "01020000", semreg.Decimal{Coefficient: "513"}, true},
 		{"heat_pump", "0d8000", "compressor_energy_integral", "", "aa55", semreg.Decimal{}, true},
-		{"heat_pump_interface_unit", "5402000d0a", "compressor_speed", "", "00008040", semreg.Decimal{Coefficient: "4"}, true},
-		{"heat_pump_interface_unit", "5402006a09", "refrigerant_high_pressure", "bar", "00004841", semreg.Decimal{Coefficient: "125", Exponent10: -1}, true},
-		{"heat_pump_interface_unit", "5402009808", "compressor_inlet_temperature", "°C", "d8ff", semreg.Decimal{Coefficient: "-25", Exponent10: -1}, false},
-		{"heat_pump_interface_unit", "540200a208", "compressor_outlet_temperature", "°C", "6801", semreg.Decimal{Coefficient: "225", Exponent10: -1}, false},
-		{"heat_pump_interface_unit", "540200a70e", "refrigerant_evaporation_temperature", "°C", "c0ff", semreg.Decimal{Coefficient: "-4"}, false},
-		{"heat_pump_interface_unit", "540200c20b", "compressor_operating_time", "h", "2301", semreg.Decimal{Coefficient: "291"}, false},
-		{"heat_pump_interface_unit", "540200c30b", "compressor_start_count", "count", "0801", semreg.Decimal{Coefficient: "264"}, false},
-		{"heat_pump_interface_unit", "540200a60e", "refrigerant_condensation_temperature", "°C", "5802", semreg.Decimal{Coefficient: "375", Exponent10: -1}, true},
-		{"heat_pump_interface_unit", "540200ac08", "electronic_expansion_valve_outlet_temperature", "°C", "2800", semreg.Decimal{Coefficient: "25", Exponent10: -1}, true},
-		{"heat_pump_interface_unit", "540200a90e", "refrigerant_superheat", "K", "e8ff", semreg.Decimal{Coefficient: "-15", Exponent10: -1}, true},
+		// An interface unit payload is the whole reply: 02 01 REG TYPE and four value bytes.
+		// The air inlet reply is contributed; the other temperature values are constructed.
+		{"heat_pump_interface_unit", "5402000d0a", "compressor_speed", "rev/s", "02010d0ae1fa6a42", semreg.Decimal{Coefficient: "58745", Exponent10: -3}, false},
+		{"heat_pump_interface_unit", "5402006a09", "refrigerant_high_pressure", "bar", "02016a0900004841", semreg.Decimal{Coefficient: "125", Exponent10: -1}, false},
+		{"heat_pump_interface_unit", "5402009808", "compressor_inlet_temperature", "°C", "02019808000020c0", semreg.Decimal{Coefficient: "-25", Exponent10: -1}, false},
+		{"heat_pump_interface_unit", "540200a208", "compressor_outlet_temperature", "°C", "0201a2080000b441", semreg.Decimal{Coefficient: "225", Exponent10: -1}, false},
+		{"heat_pump_interface_unit", "540200a70e", "refrigerant_evaporation_temperature", "°C", "0201a70e000080c0", semreg.Decimal{Coefficient: "-4"}, false},
+		{"heat_pump_interface_unit", "540200c20b", "compressor_operating_time", "h", "0201c20b23010000", semreg.Decimal{Coefficient: "291"}, false},
+		{"heat_pump_interface_unit", "540200c30b", "compressor_start_count", "count", "0201c30b08010000", semreg.Decimal{Coefficient: "264"}, false},
+		{"heat_pump_interface_unit", "540200a60e", "refrigerant_condensation_temperature", "°C", "0201a60e00001642", semreg.Decimal{Coefficient: "375", Exponent10: -1}, true},
+		{"heat_pump_interface_unit", "540200ac08", "electronic_expansion_valve_outlet_temperature", "°C", "0201ac0800002040", semreg.Decimal{Coefficient: "25", Exponent10: -1}, true},
+		{"heat_pump_interface_unit", "540200a90e", "refrigerant_superheat", "K", "0201a90e0000c0bf", semreg.Decimal{Coefficient: "-15", Exponent10: -1}, true},
+		{"heat_pump_interface_unit", "540200de08", "air_inlet_temperature", "°C", "0201de0876238040", semreg.Decimal{Coefficient: "40043287", Exponent10: -7}, false},
 	}
 	if got := len(B509Rows()); got != len(vectors) {
 		t.Fatalf("%d rows, want %d", got, len(vectors))
@@ -161,7 +165,7 @@ func evaporationInput(t *testing.T, payload []byte) roweval.Acquired[B509Selecto
 }
 
 func TestEvaporationBinding(t *testing.T) {
-	a := evaporationInput(t, octets(t, "c0ff"))
+	a := evaporationInput(t, octets(t, "0201a70e000080c0"))
 	policy := a.Template.FreshnessPolicy.PolicyID
 	got, err := EvaluateB509(policy, a)
 	candidate := got.Evaluation.Candidate
@@ -173,18 +177,77 @@ func TestEvaporationBinding(t *testing.T) {
 		!reflect.DeepEqual(candidate.Evidence, a.Template.Evidence) || !reflect.DeepEqual(got.Evaluation.Native.Evidence, a.Template.Evidence) {
 		t.Fatalf("evaluation %+v, candidate %+v, error %v", got, candidate, err)
 	}
-	for _, raw := range []string{"", "ff", "0080"} {
+	for _, raw := range []string{"", "ff", "000080c0", "0208a70e", "0201a70e0000c07f", "0201a70e0000807f"} {
 		a.Payload = octets(t, raw)
 		got, err := EvaluateB509(policy, a)
 		if err != nil || got.Evaluation.Candidate != nil {
 			t.Fatalf("payload %q published %+v, error %v", raw, got, err)
 		}
 	}
-	a.Payload = octets(t, "c0ff")
+	a.Payload = octets(t, "0201a70e000080c0")
 	a.Roles.Subjects = nil
 	got, err = EvaluateB509(policy, a)
 	if err == nil || got.Evaluation.Candidate != nil || got.Evaluation.Native == nil {
 		t.Fatalf("missing resource yielded %+v, error %v", got, err)
+	}
+}
+
+func interfaceReading(t *testing.T, body, reply string) B509Observation {
+	t.Helper()
+	got, err := EvaluateB509("", roweval.Acquired[B509Selector]{
+		Selector: B509Selector{Class: "heat_pump_interface_unit", Body: string(octets(t, body))},
+		Payload:  octets(t, reply),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestB509AirInletTemperatureReply(t *testing.T) {
+	got := interfaceReading(t, "540200de08", "0201de0876238040")
+	native := got.Evaluation.Native
+	if got.Row.Unit != "°C" || native == nil || native.Value == nil || native.Value.Quantity == nil {
+		t.Fatalf("reading %+v", got)
+	}
+	number := native.Value.Quantity.Number
+	value, ok := new(big.Rat).SetString(fmt.Sprintf("%se%d", number.Coefficient, number.Exponent10))
+	if !ok || value.FloatString(3) != "4.004" {
+		t.Fatalf("air inlet %+v, want 4.004", number)
+	}
+}
+
+func TestB509InterfaceReplyWithoutValue(t *testing.T) {
+	rows := 0
+	for _, row := range B509Rows() {
+		if row.Selector.Class != "heat_pump_interface_unit" {
+			continue
+		}
+		rows++
+		body := hex.EncodeToString([]byte(row.Selector.Body))
+		register, kind := body[6:8], body[8:]
+		head := "0201" + register + kind
+		for name, reply := range map[string]string{
+			"without value":            "0208" + register + kind,
+			"without value, long":      "0208" + register + kind + "00004841",
+			"other address byte":       "0301" + register + kind + "00004841",
+			"other feedback byte":      "0200" + register + kind + "00004841",
+			"other register":           "0201" + "00" + kind + "00004841",
+			"other type":               "0201" + register + "00" + "00004841",
+			"head alone":               head,
+			"short value":              head + "000048",
+			"long value":               head + "0000484100",
+			"value without reply head": "00004841",
+		} {
+			got := interfaceReading(t, body, reply)
+			if got.Row.Name != row.Name || !reflect.DeepEqual(got.Raw, octets(t, reply)) ||
+				got.Evaluation.Native != nil || got.Evaluation.Candidate != nil {
+				t.Errorf("%s %s: %s yielded %+v", body, row.Name, name, got)
+			}
+		}
+	}
+	if rows != 11 {
+		t.Fatalf("%d interface unit rows, want 11", rows)
 	}
 }
 

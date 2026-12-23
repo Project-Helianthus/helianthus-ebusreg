@@ -293,6 +293,7 @@ func (i *instance) registerNative(runCtx context.Context, session semdriver.Sess
 	// The other makers' devices are read after the scheduled reads, in the
 	// idle time of the scheduler.
 	i.vendor = newVendorDevices(substrate.Registry, nodes, newVendorFlow(session, i.key))
+	i.vendor.send = i.sendVendorWrite
 	acquired.BindIdleWork(i.vendor.idle)
 	if err := registerInstanceMethods(registry, i, acquired); err != nil {
 		return err

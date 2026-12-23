@@ -19,8 +19,9 @@ type dhwThermalSample struct {
 }
 
 type dhwThermalState struct {
-	start   time.Time
-	samples map[uint16]dhwThermalSample
+	start          time.Time
+	samples        map[uint16]dhwThermalSample
+	setpointLimits *dhwLimitObservation
 }
 
 func (p *vaillantSemanticPoller) dhwThermalRead(opcode, group, instance byte, register uint16) bool {

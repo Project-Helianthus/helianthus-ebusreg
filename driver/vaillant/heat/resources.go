@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -27,6 +28,8 @@ type Statement struct {
 	ControllerReadings []DHWReading
 	ZoneBindings       []byte
 	ZoneSetpoints      map[byte]ZoneSetpoint
+	ZoneModes          map[byte]semdriver.Executor
+	ZoneHolds          map[byte]semdriver.Executor
 	BoilerCeilings     []BoilerCeiling
 	CircuitBindings    []byte
 	Zones              []Zone

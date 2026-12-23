@@ -10,7 +10,11 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
-const zoneSetpointField = "thermal.setpoint.temperature_setpoint"
+const (
+	zoneSetpointField  = "thermal.setpoint.temperature_setpoint"
+	zoneModeField      = "thermal.mode.zone"
+	zoneHoldStateField = "thermal.hold.state"
+)
 
 // ZoneSetpoint holds the limits and the owner for a currently writable zone.
 type ZoneSetpoint struct {
@@ -30,17 +34,69 @@ type settingExecutorRegistration struct {
 	unregister func()
 }
 
+// zoneSettingKind is one setting of a zone. A fresh reading of register
+// admits it; field is the fact that shows its effect.
+type zoneSettingKind struct {
+	field, operation, capability semreg.DefinitionID
+	name, path                   string
+	register                     uint16
+}
+
+// Each capability records the observed value of its field, so a zone gets a
+// setting only while that value has a word in the graph.
+var zoneSettingKinds = []zoneSettingKind{
+	{field: zoneSetpointField, operation: "thermal.operation.set_temperature", capability: "thermal.capability.set_temperature",
+		name: "temperature", path: "zone.manual_setpoint", register: 0x0022},
+	{field: zoneModeField, operation: "thermal.operation.set_zone_mode", capability: "thermal.capability.set_zone_mode",
+		name: "zone_mode", path: "zone.heating_mode", register: 0x0006},
+	{field: zoneHoldStateField, operation: "thermal.operation.set_hold", capability: "thermal.capability.set_hold",
+		name: "zone_hold", path: "zone.hold_state", register: 0x001B},
+}
+
+func zoneCapability(field semreg.DefinitionID) semreg.DefinitionID {
+	for _, kind := range zoneSettingKinds {
+		if kind.field == field {
+			return kind.capability
+		}
+	}
+	return ""
+}
+
+type zoneSettingKey struct {
+	instance byte
+	field    semreg.DefinitionID
+}
+
+type zoneSettingRef struct {
+	resource semreg.ResourceID
+	field    semreg.DefinitionID
+}
+
+func (s Statement) zoneSetting(field semreg.DefinitionID, instance byte) (semdriver.Executor, *semdriver.ValueLimits, bool) {
+	var executor semdriver.Executor
+	switch field {
+	case zoneSetpointField:
+		setting, ok := s.ZoneSetpoints[instance]
+		return setting.Executor, setting.Limits, ok
+	case zoneModeField:
+		executor = s.ZoneModes[instance]
+	case zoneHoldStateField:
+		executor = s.ZoneHolds[instance]
+	}
+	return executor, nil, executor != nil
+}
+
 func thermalDefinition(id semreg.DefinitionID) semreg.DefinitionRef {
 	return semreg.DefinitionRef{Pack: semreg.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}, ID: id, Version: "1.0.0"}
 }
 
-func (p *Publisher) zoneSettings(batch *semreg.PublicationBatch, registry semdriver.NativeRegistry, index graphIndex, statement Statement, links, pending []semreg.IdentityLink, operator map[semreg.NativeBindingID]semreg.ResourceID, qualified map[semreg.NativeBindingID]semreg.Uint64) map[byte]managedSetting {
+func (p *Publisher) zoneSettings(batch *semreg.PublicationBatch, registry semdriver.NativeRegistry, index graphIndex, statement Statement, links, pending []semreg.IdentityLink, operator map[semreg.NativeBindingID]semreg.ResourceID, qualified map[semreg.NativeBindingID]semreg.Uint64) map[zoneSettingKey]managedSetting {
 	for i := range links {
 		if revision, ok := qualified[links[i].BindingID]; ok {
 			links[i].State, links[i].Revision = semreg.LinkQualified, revision
 		}
 	}
-	if len(statement.ZoneSetpoints) == 0 || registry == nil {
+	if len(statement.ZoneSetpoints)+len(statement.ZoneModes)+len(statement.ZoneHolds) == 0 || registry == nil {
 		return nil
 	}
 	rooted, ok := registry.(interface{ Root() semdriver.NodeRef })
@@ -48,39 +104,41 @@ func (p *Publisher) zoneSettings(batch *semreg.PublicationBatch, registry semdri
 		return nil
 	}
 	producer := rooted.Root()
-	settings := make(map[byte]managedSetting)
-	for _, read := range statement.ControllerReadings {
-		setting, ok := statement.ZoneSetpoints[read.Instance]
-		if !ok || read.Group != 3 || read.Register != 0x0022 || read.EvaluatedAt.Sub(read.ReceivedAt) >= read.FreshFor {
-			continue
-		}
-		resource := index.zones[read.Instance]
-		binding := semreg.NativeBindingID("binding." + string(resource))
-		if !qualifySettingBinding(links, pending, operator, binding, resource, qualified) {
-			continue
-		}
-		zone := string(resource)
-		capability := p.zoneCapabilities[resource].InstanceID
-		// The Session appends route declarations. Reuse an unchanged route and
-		// retire its capability when a different limit declaration replaces it.
-		if capability == "" || !reflect.DeepEqual(p.zoneExecutors[capability].route.Limits, setting.Limits) {
-			capability = semreg.CapabilityInstanceID("capability.temperature." + zone + "." + string(batch.Sequence))
-		}
-		field := thermalDefinition(zoneSetpointField)
-		element := semdriver.Element{
-			Subject: semdriver.NodeRef{Bridge: producer.Bridge, ID: resource},
-			Key: semreg.FactKey{PackID: field.Pack.ID, PackVersion: field.Pack.Version, FactID: field.ID,
-				Dimensions: []semreg.Dimension{{ID: "thermal.dimension.zone", Value: semreg.Value{Kind: semreg.ValueText, Text: &zone}}}},
-		}
-		settings[read.Instance] = managedSetting{
-			executor: setting.Executor,
-			route: semdriver.SettingRoute{
-				For: element, Owner: semdriver.SourceRef{For: element, Producer: producer, PathKey: "zone.manual_setpoint"},
-				Operation: thermalDefinition("thermal.operation.set_temperature"), Limits: setting.Limits,
-				Route: operation.Route{BindingID: binding, ServiceInstance: semreg.ServiceInstanceID("service." + zone),
-					CapabilityInstance: capability,
-					SourceID:           batch.SourceID, SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration},
-			},
+	settings := make(map[zoneSettingKey]managedSetting)
+	for _, kind := range zoneSettingKinds {
+		for _, read := range statement.ControllerReadings {
+			executor, limits, ok := statement.zoneSetting(kind.field, read.Instance)
+			if !ok || read.Group != 3 || read.Register != kind.register || read.EvaluatedAt.Sub(read.ReceivedAt) >= read.FreshFor {
+				continue
+			}
+			resource := index.zones[read.Instance]
+			binding := semreg.NativeBindingID("binding." + string(resource))
+			if !qualifySettingBinding(links, pending, operator, binding, resource, qualified) {
+				continue
+			}
+			zone := string(resource)
+			capability := p.zoneCapabilities[zoneSettingRef{resource, kind.field}].InstanceID
+			// The Session appends route declarations. Reuse an unchanged route and
+			// retire its capability when a different limit declaration replaces it.
+			if capability == "" || !reflect.DeepEqual(p.zoneExecutors[capability].route.Limits, limits) {
+				capability = semreg.CapabilityInstanceID("capability." + kind.name + "." + zone + "." + string(batch.Sequence))
+			}
+			field := thermalDefinition(kind.field)
+			element := semdriver.Element{
+				Subject: semdriver.NodeRef{Bridge: producer.Bridge, ID: resource},
+				Key: semreg.FactKey{PackID: field.Pack.ID, PackVersion: field.Pack.Version, FactID: field.ID,
+					Dimensions: []semreg.Dimension{{ID: "thermal.dimension.zone", Value: semreg.Value{Kind: semreg.ValueText, Text: &zone}}}},
+			}
+			settings[zoneSettingKey{read.Instance, kind.field}] = managedSetting{
+				executor: executor,
+				route: semdriver.SettingRoute{
+					For: element, Owner: semdriver.SourceRef{For: element, Producer: producer, PathKey: kind.path},
+					Operation: thermalDefinition(kind.operation), Limits: limits,
+					Route: operation.Route{BindingID: binding, ServiceInstance: semreg.ServiceInstanceID("service." + zone),
+						CapabilityInstance: capability,
+						SourceID:           batch.SourceID, SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration},
+				},
+			}
 		}
 	}
 	return settings
@@ -108,22 +166,21 @@ func qualifySettingBinding(links, pending []semreg.IdentityLink, operator map[se
 	return false
 }
 
-func (p *Publisher) stageZoneCapabilities(batch *semreg.PublicationBatch, settings map[byte]managedSetting) map[semreg.ResourceID]semreg.CapabilityInstance {
-	current := make(map[semreg.ResourceID]semreg.CapabilityInstance, len(settings))
-	for instance, setting := range settings {
-		fact := setting.candidate
-		if fact.Value == nil {
-			delete(settings, instance)
+func (p *Publisher) stageZoneCapabilities(batch *semreg.PublicationBatch, settings map[zoneSettingKey]managedSetting) map[zoneSettingRef]semreg.CapabilityInstance {
+	current := make(map[zoneSettingRef]semreg.CapabilityInstance, len(settings))
+	for key, setting := range settings {
+		if setting.candidate.Value == nil {
+			delete(settings, key)
 			continue
 		}
 		route := setting.route.Route
 		resource := setting.route.For.Subject.ID
+		ref := zoneSettingRef{resource, key.field}
 		stageSettingService(batch, route, resource, "thermal.service.zone")
-		capability := stageSettingCapability(batch, setting, "thermal.capability.set_temperature", p.zoneCapabilities[resource])
-		current[resource] = capability
+		current[ref] = stageSettingCapability(batch, setting, zoneCapability(key.field), p.zoneCapabilities[ref])
 	}
-	for resource, previous := range p.zoneCapabilities {
-		if current[resource].InstanceID != previous.InstanceID {
+	for ref, previous := range p.zoneCapabilities {
+		if current[ref].InstanceID != previous.InstanceID {
 			batch.CapabilityWithdrawals = append(batch.CapabilityWithdrawals, previous.InstanceID)
 		}
 	}
@@ -144,7 +201,11 @@ func sortSettingChanges(batch *semreg.PublicationBatch) {
 	})
 }
 
+// stageSettingService stages one service once, whatever the number of its settings.
 func stageSettingService(batch *semreg.PublicationBatch, route operation.Route, resource semreg.ResourceID, definition semreg.DefinitionID) {
+	if slices.ContainsFunc(batch.ServiceUpserts, func(service semreg.ServiceInstance) bool { return service.InstanceID == route.ServiceInstance }) {
+		return
+	}
 	batch.ServiceUpserts = append(batch.ServiceUpserts, semreg.ServiceInstance{
 		InstanceID: route.ServiceInstance, AssetID: batch.AssetID, Definition: thermalDefinition(definition),
 		BindingID: route.BindingID, SourceEpochID: route.SourceEpochID, DriverGeneration: route.DriverGeneration,
@@ -158,7 +219,13 @@ func stageSettingCapability(batch *semreg.PublicationBatch, setting managedSetti
 		InstanceID: route.CapabilityInstance, AssetID: batch.AssetID, Definition: thermalDefinition(definition),
 		ServiceInstance: route.ServiceInstance, BindingID: route.BindingID, SourceEpochID: route.SourceEpochID, DriverGeneration: route.DriverGeneration,
 		Qualification: semreg.QualificationQualified, Availability: semreg.AvailabilityAvailable, Revision: "1",
-		Constraints: []semreg.TypedField{{ID: setting.route.For.Key.FactID, Value: *setting.candidate.Value}}, ActivationEvidence: setting.route.Limits.Evidence,
+		Constraints:        []semreg.TypedField{{ID: setting.route.For.Key.FactID, Value: *setting.candidate.Value}},
+		ActivationEvidence: previous.ActivationEvidence,
+	}
+	if limits := setting.route.Limits; limits != nil {
+		capability.ActivationEvidence = limits.Evidence
+	} else if previous.InstanceID != capability.InstanceID {
+		capability.ActivationEvidence = setting.candidate.Evidence
 	}
 	if previous.InstanceID == capability.InstanceID {
 		capability.Revision = previous.Revision
@@ -170,10 +237,10 @@ func stageSettingCapability(batch *semreg.PublicationBatch, setting managedSetti
 	return capability
 }
 
-func (p *Publisher) declareZoneSettings(session semdriver.Session, tx semdriver.PublicationTransaction, facts []semreg.FactCandidate, settings map[byte]managedSetting) error {
-	for _, setting := range settings {
-		resource := setting.route.For.Subject.ID
-		if err := declareSetting(tx, facts, setting, p.zoneSources[resource], p.zoneCapabilities[resource].InstanceID); err != nil {
+func (p *Publisher) declareZoneSettings(session semdriver.Session, tx semdriver.PublicationTransaction, facts []semreg.FactCandidate, settings map[zoneSettingKey]managedSetting) error {
+	for key, setting := range settings {
+		ref := zoneSettingRef{setting.route.For.Subject.ID, key.field}
+		if err := declareSetting(tx, facts, setting, p.zoneSources[ref], p.zoneCapabilities[ref].InstanceID); err != nil {
 			return err
 		}
 		if err := p.registerZoneExecutor(session, setting); err != nil {
@@ -224,7 +291,7 @@ func (p *Publisher) registerZoneExecutor(session semdriver.Session, setting mana
 	return nil
 }
 
-func (p *Publisher) removeZoneExecutors(settings map[byte]managedSetting) {
+func (p *Publisher) removeZoneExecutors(settings map[zoneSettingKey]managedSetting) {
 	for id, registered := range p.zoneExecutors {
 		found := false
 		for _, setting := range settings {

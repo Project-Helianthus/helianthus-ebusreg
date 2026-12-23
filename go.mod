@@ -5,7 +5,7 @@ go 1.22
 require github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261223045851-748934c9cba3
 
 require (
-	github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261222154435-2bd16f890034
+	github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261223054555-6d0cb51370cb
 	gopkg.in/yaml.v3 v3.0.1
 )
 

@@ -21,13 +21,14 @@ type Publisher struct {
 	publishMu         sync.Mutex
 	held              heldRecords
 	dhw               map[semreg.CandidateID]publishedDHW
-	dhwMode           dhwModePublication
-	dhwModeSources    []semdriver.SourceRef
+	dhwMode           dhwSettingPublication
+	dhwSetpoint       dhwSettingPublication
+	dhwSources        []semdriver.SourceRef
 	controllerFacts   map[semreg.CandidateID]publishedDHW
 	zoneExecutors     map[semreg.CapabilityInstanceID]settingExecutorRegistration
-	zoneCapabilities  map[semreg.ResourceID]semreg.CapabilityInstance
+	zoneCapabilities  map[zoneSettingRef]semreg.CapabilityInstance
 	qualifiedSettings map[semreg.NativeBindingID]semreg.Uint64
-	zoneSources       map[semreg.ResourceID]bool
+	zoneSources       map[zoneSettingRef]bool
 	boiler            boilerSettingState
 	mu                sync.Mutex
 	next              uint64
@@ -81,13 +82,11 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	}
 	committed := false
 	var boiler boilerSettingBatch
-	var dhwMode dhwModePublication
+	var dhwWrites dhwSettings
 	defer func() {
 		if !committed {
 			boiler.abort()
-			if dhwMode.unregister != nil {
-				dhwMode.unregister()
-			}
+			dhwWrites.abort()
 			_ = tx.Abort(ctx)
 		}
 	}()
@@ -95,8 +94,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
 	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
-	var settings map[byte]managedSetting
-	var capabilities map[semreg.ResourceID]semreg.CapabilityInstance
+	var settings map[zoneSettingKey]managedSetting
+	var capabilities map[zoneSettingRef]semreg.CapabilityInstance
 	var published PublishedResources
 	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedSettings))
 	maps.Copy(qualified, p.qualifiedSettings)
@@ -108,7 +107,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
-			dhw, dhwMode = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
+			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
 			boiler = p.boiler.stage(batch, nil, nil, "", "")
@@ -150,7 +149,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
 		committedLinks := p.committedOperatorLinks()
 		settings = p.zoneSettings(batch, session.Native(), index, statement, links, pending, committedLinks, qualified)
-		dhwProducer := qualifyDHWMode(session.Native(), dhwBinding, index.hotWater, statement.DHWReadings, links, pending, committedLinks, qualified)
+		dhwProducer := qualifyDHWSettings(session.Native(), dhwBinding, index.hotWater, statement.DHWReadings, links, pending, committedLinks, qualified)
 		if boilerBinding != "" && !qualifySettingBinding(links, pending, committedLinks, boilerBinding, generator, qualified) {
 			boilerBinding = ""
 		}
@@ -162,7 +161,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
 			readings = statement.DHWReadings
 		}
-		dhw, dhwMode = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
+		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
 		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
@@ -187,7 +186,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if err := p.declareZoneSettings(session, tx, batch.FactUpserts, settings); err != nil {
 		return false, err
 	}
-	if err := p.declareDHWMode(session, tx, batch.FactUpserts, &dhwMode); err != nil {
+	if err := p.declareDHWSettings(session, tx, batch.FactUpserts, &dhwWrites); err != nil {
 		return false, err
 	}
 	if err := boiler.declare(p.boiler, session, tx, batch.FactUpserts); err != nil {
@@ -203,7 +202,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.noteOperatorLinks(pending)
 	p.notePublishedResources(published)
 	p.dhw = dhw
-	p.commitDHWMode(dhwMode)
+	p.commitDHWSettings(dhwWrites)
 	p.controllerFacts = controllerFacts
 	p.commitZoneSettings(settings, capabilities)
 	p.qualifiedSettings = qualified
@@ -212,14 +211,14 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	return false, nil
 }
 
-func (p *Publisher) commitZoneSettings(settings map[byte]managedSetting, capabilities map[semreg.ResourceID]semreg.CapabilityInstance) {
+func (p *Publisher) commitZoneSettings(settings map[zoneSettingKey]managedSetting, capabilities map[zoneSettingRef]semreg.CapabilityInstance) {
 	p.removeZoneExecutors(settings)
 	p.zoneCapabilities = capabilities
 	if len(capabilities) > 0 && p.zoneSources == nil {
-		p.zoneSources = make(map[semreg.ResourceID]bool)
+		p.zoneSources = make(map[zoneSettingRef]bool)
 	}
-	for resource := range capabilities {
-		p.zoneSources[resource] = true
+	for ref := range capabilities {
+		p.zoneSources[ref] = true
 	}
 }
 

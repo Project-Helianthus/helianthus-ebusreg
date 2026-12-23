@@ -97,7 +97,7 @@ func controllerReadingBound(feed Feed, instance byte, index graphIndex, batch *s
 	})
 }
 
-func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID, settings map[byte]managedSetting) map[semreg.CandidateID]publishedDHW {
+func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index graphIndex, readings []DHWReading, links []semreg.IdentityLink, committedLinks map[semreg.NativeBindingID]semreg.ResourceID, settings map[zoneSettingKey]managedSetting) map[semreg.CandidateID]publishedDHW {
 	current := make(map[semreg.CandidateID]publishedDHW)
 	for _, reading := range readings {
 		for _, feed := range controllerFeeds {
@@ -125,8 +125,9 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 			}
 			candidate := readCandidate(batch, binding, outcome, read, "ebusreg.controller.")
 			candidate.Quality.Promotion = p.promotion(binding, resource, links, committedLinks)
-			setting, managed := settings[read.Instance]
-			managed = managed && candidate.Key.FactID == zoneSetpointField && binding == setting.route.Route.BindingID
+			key := zoneSettingKey{read.Instance, candidate.Key.FactID}
+			setting, managed := settings[key]
+			managed = managed && binding == setting.route.Route.BindingID
 			if managed {
 				candidate.Quality.Qualification = semreg.QualificationQualified
 				candidate.Quality.Promotion = semreg.PromotionPromoted
@@ -135,7 +136,7 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 			current[candidate.CandidateID] = stageReading(batch, &candidate, stamp, p.controllerFacts[candidate.CandidateID])
 			if managed {
 				setting.candidate = candidate
-				settings[read.Instance] = setting
+				settings[key] = setting
 			}
 		}
 	}

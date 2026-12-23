@@ -6,6 +6,14 @@
   `maximum_dhw_flow_temperature_setpoint` (B509 `0x0F04`), now accepts 30 to
   80 °C (303.15 to 353.15 K) instead of 30 to 65 °C, so the factory setting of
   75 °C can be written back.
+- Publish six more values of Vaillant controllers as shared thermal facts in SI
+  units: the average outdoor temperature (K) and the system water pressure (Pa)
+  on the system, and for each heating circuit the flow temperature setpoint (K),
+  the humidity (ratio), the dew point (K) and the running time of its pump (s).
+  A circuit that reports a pump running time gets a pump resource, joined to it
+  by `thermal.relation.pump_member`, and `PublishedResources` names it under the
+  circuit instance in `Pumps`. The native names and values are unchanged. A
+  reply without a value publishes no number.
 - Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
   the eBUS instance root node. It reads the identification, the B509 registers
   `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to

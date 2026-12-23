@@ -27,6 +27,9 @@ func buildRelations(statement Statement, index graphIndex, stamp originStamp) ([
 	for _, member := range index.members {
 		add("thermal.relation.system_member", index.system, member.id, "system-member "+member.role+" "+member.slot)
 	}
+	for instance, pump := range index.pumps {
+		add("thermal.relation.pump_member", index.circuits[instance], pump, fmt.Sprintf("circuit-pump instance=%d", instance))
+	}
 	for _, zone := range statement.Zones {
 		if zone.Assignment == nil {
 			continue

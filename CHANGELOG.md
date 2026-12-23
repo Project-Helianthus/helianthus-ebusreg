@@ -28,6 +28,8 @@
   `local_catalogue_only`). The `local` input also names the catalogues
   `appliance_information`, `outdoor_module`, `fan_demand`, `pump_roles`,
   `room_actions`, `holiday`, `legacy_timer` and `tunnel`.
+- CI: the jobs that wait for `classify` use `!cancelled()` in place of
+  `always()`, so GitHub can stop them when their run is cancelled.
 - Run the register scan of the Portal Explorer through the eBUS instance root
   node: `explorer_scan_start` (`target`; optional `kind` `b524` or `b509`,
   `source`, `opcode`, `group_min`, `group_max`, `instance_max`, `register_max`,

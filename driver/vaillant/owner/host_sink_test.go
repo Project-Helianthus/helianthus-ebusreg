@@ -459,7 +459,7 @@ func TestHostSinkPreservesWithdrawalOrderAndCacheSource(t *testing.T) {
 func TestHostSinkForwardsCatalogueUpdates(t *testing.T) {
 	sink := &recordingHostSink{}
 	acquired := NewAcquisition(Config{HostSink: sink, SteppedPassObserver: sink}, Substrate{})
-	fixture, state := newPublishedCatalogueOwner(0x71, 0x15, 0x08, "controller-700")
+	fixture, state := newPublishedCatalogueOwner(0x71, 0x15, 0x08, "controller-700", 0)
 	events := publicationOwner(acquired.poller).events
 	state.hostSink = publicationOwner(acquired.poller).state.hostSink
 	publicationOwner(fixture).events = events
@@ -467,13 +467,10 @@ func TestHostSinkForwardsCatalogueUpdates(t *testing.T) {
 	state.SetEnergyClock(func() time.Time { return steady })
 	before, _ := sink.snapshot()
 	runCatalogueRefresh(t, fixture)
-	assertPublishedCatalogueViews(t, state)
+	assertPublishedEnergyCatalogue(t, state)
 
 	after, observed := sink.snapshot()
 	assertHostSinkRecords(t, after[len(before):], []hostSinkRecord{
-		{"SetSystem", state.System()}, {"SetZones", state.Zones()},
-		{"SetDHW", state.DHW()}, {"SetCircuits", state.Circuits()},
-		{"SetBoilerStatus", state.BoilerStatus()},
 		{"ApplyLifetimeEnergy", []any{"gas", "climate", float64(11)}},
 		{"ApplyLifetimeEnergy", []any{"gas", "hot_water", float64(22)}},
 		{"ApplyLifetimeEnergy", []any{"electricity", "climate", float64(33)}},

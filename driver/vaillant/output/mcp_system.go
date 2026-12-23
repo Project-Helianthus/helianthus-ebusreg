@@ -69,8 +69,6 @@ func MCPBoilerStatusFromGraphQL(status *BoilerStatus) *MCPBoilerStatus {
 			DeactivationsIFC:         CloneIntPtr(status.Diagnostics.DeactivationsIFC),
 			DeactivationsTemplimiter: CloneIntPtr(status.Diagnostics.DeactivationsTemplimiter),
 		},
-		Selectors:  cloneBoilerSelectors(status.Selectors),
-		Operations: cloneRawOperations(status.Operations),
 	}
 	return out
 }
@@ -183,10 +181,7 @@ func MCPSystemFromGraphQL(status *SystemStatus) *MCPSystemStatus {
 		return nil
 	}
 	return &MCPSystemStatus{
-		Ventilation:    cloneVentilation(status.Ventilation),
-		Catalogue:      cloneFamilyCatalogue(status.Catalogue),
-		functionModule: cloneFunctionModulePtr(status.functionModule),
-		legacyPlanes:   cloneLegacyPlanePtr(status.legacyPlanes),
+		legacyPlanes: cloneLegacyPlanePtr(status.legacyPlanes),
 		State: &MCPSystemState{
 			SystemOff:                      CloneBoolPtr(status.State.SystemOff),
 			SystemWaterPressure:            CloneFloatPtr(status.State.SystemWaterPressure),

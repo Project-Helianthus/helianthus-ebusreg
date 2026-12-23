@@ -76,14 +76,17 @@ func (provider *retainedSemanticState) EnergyTotalsForRead(ctx context.Context) 
 
 func (provider *retainedSemanticState) energyTotalsAt(reference time.Time) *output.EnergyTotals {
 	snapshot := provider.energyMerge.SnapshotWithContext(reference, provider.currentEnergyPassiveState())
-	if snapshot == nil {
+	// The catalogued directions are served also before a channel total exists.
+	var copy output.EnergyTotals
+	if snapshot != nil {
+		copy = *snapshot
+		copy.Gas = cloneEnergyChannel(copy.Gas)
+		copy.Electric = cloneEnergyChannel(copy.Electric)
+		copy.Solar = cloneEnergyChannel(copy.Solar)
+	}
+	if !overlayEnergyCatalogue(provider, &copy) && snapshot == nil {
 		return nil
 	}
-	copy := *snapshot
-	copy.Gas = cloneEnergyChannel(copy.Gas)
-	copy.Electric = cloneEnergyChannel(copy.Electric)
-	copy.Solar = cloneEnergyChannel(copy.Solar)
-	overlayEnergyCatalogue(provider, &copy)
 	return &copy
 }
 

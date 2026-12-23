@@ -72,9 +72,7 @@
         "FanHours": null,
         "DeactivationsIFC": null,
         "DeactivationsTemplimiter": null
-      },
-      "Selectors": null,
-      "Operations": null
+      }
     },
     "Circuits": [],
     "Cylinders": [],
@@ -83,8 +81,7 @@
         "CurrentTempC": 0,
         "OverrunActive": null,
         "SpecialFunction": "",
-        "HeatingDemandPct": null,
-        "Enumerations": null
+        "HeatingDemandPct": null
       },
       "Config": {
         "OperatingMode": "off",
@@ -370,9 +367,7 @@
         "FunctionModuleConfigurationCode": 0
       },
       "GatewayBrand": null,
-      "GatewayVendor": null,
-      "Ventilation": null,
-      "Catalogue": null
+      "GatewayVendor": null
     },
     "VaillantRegulatorCapability": "UNKNOWN",
     "Zones": [
@@ -385,8 +380,7 @@
           "HvacAction": "",
           "SpecialFunction": "",
           "HeatingDemandPct": null,
-          "ValvePositionPct": null,
-          "Enumerations": null
+          "ValvePositionPct": null
         },
         "Config": {
           "OperatingMode": "",

@@ -25,7 +25,6 @@ type ZoneState struct {
 	SpecialFunction    string
 	HeatingDemandPct   *float64
 	ValvePositionPct   *float64
-	Enumerations       []CatalogueEnumeration
 }
 
 // ZoneConfig represents the settings of a zone.
@@ -63,7 +62,6 @@ type DhwState struct {
 	OverrunActive    *bool
 	SpecialFunction  string
 	HeatingDemandPct *float64
-	Enumerations     []CatalogueEnumeration
 }
 
 // DhwConfig represents domestic hot water settings.
@@ -111,7 +109,6 @@ type CircuitConfig struct {
 	SpecialFunctionMode *int
 	RoomTempControl     string
 	CoolingEnabled      *bool
-	Enumerations        []CatalogueEnumeration
 }
 
 // ManagingDevice represents the device responsible for a circuit.
@@ -223,8 +220,6 @@ type BoilerStatus struct {
 	State       BoilerState
 	Config      BoilerConfig
 	Diagnostics BoilerDiagnostics
-	Selectors   []BoilerSelectorEvidence
-	Operations  []RawOperation
 	ResourceID  *string `json:"-"`
 }
 
@@ -283,16 +278,13 @@ type BoilerDiagnostics struct {
 
 // SystemStatus represents the system status.
 type SystemStatus struct {
-	State          SystemState
-	Config         SystemConfig
-	Properties     SystemProperties
-	GatewayBrand   *string
-	GatewayVendor  *string
-	Ventilation    *VentilationView
-	Catalogue      *FamilyCatalogue
-	ResourceID     *string `json:"-"`
-	functionModule *FunctionModuleRecord
-	legacyPlanes   *LegacyPlaneRecord
+	State         SystemState
+	Config        SystemConfig
+	Properties    SystemProperties
+	GatewayBrand  *string
+	GatewayVendor *string
+	ResourceID    *string `json:"-"`
+	legacyPlanes  *LegacyPlaneRecord
 }
 
 // SystemState represents the observed state of the system.

@@ -2,7 +2,6 @@ package owner
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -451,96 +450,4 @@ func expectedAssociatedCircuit(raw *uint16) *int {
 	}
 	value := int(*raw)
 	return &value
-}
-
-// The withdrawal of the flow removes only the flow value and its lifetime from the status that is stored
-// when it runs, so a catalogue overlay survives it whichever lands first. The synchronous fence calls
-// nothing; the removal is announced once, with the latest metadata, and an overlay that follows merges
-// into the withdrawn record.
-func TestBoilerFlowWithdrawalAndCatalogueOverlayKeepTheLatestMetadata(t *testing.T) {
-	selectors := []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}
-	operations := []output.RawOperation{{Namespace: "ebusreg", Name: "special", Group: 2, Register: 7}}
-	for _, overlayFirst := range []bool{true, false} {
-		name := "withdrawal then overlay"
-		if overlayFirst {
-			name = "overlay then withdrawal"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newBoundFlowFixture(t)
-			f.readback(800)
-			generation := f.acquired.BoilerThermalAdmission()
-			if overlayFirst {
-				overlayBoilerCatalogue(f.poller, selectors, operations)
-			}
-			sinks, events := f.sink.count(), f.events.count()
-			if got := f.acquired.SuspendForFence(); got != generation {
-				t.Fatalf("the fence canceled %v", got)
-			}
-			if f.sink.count() != sinks || f.events.count() != events {
-				t.Fatal("the synchronous fence called back into the sink or the notification")
-			}
-			if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
-				t.Fatalf("cleanup = %v, %v", applied, err)
-			}
-			if f.sink.count() != sinks+1 || f.events.count() != events+1 {
-				t.Fatalf("the removal reached the sink %d and the notification %d times", f.sink.count()-sinks, f.events.count()-events)
-			}
-			removal := f.events.last()
-			assertBoilerStatusWithoutFlow(t, "notification of the removal", removal)
-			if overlayFirst && (len(removal.Selectors) != 1 || len(removal.Operations) != 1) {
-				t.Fatalf("the removal carries stale metadata: %+v", removal)
-			}
-			if !overlayFirst {
-				overlayBoilerCatalogue(f.poller, selectors, operations)
-			}
-			status := f.state.BoilerStatus()
-			assertBoilerStatusWithoutFlow(t, "retained read", status)
-			if len(status.Selectors) != 1 || status.Selectors[0].Name != "flow" || len(status.Operations) != 1 || status.Operations[0].Name != "special" {
-				t.Fatalf("the catalogue metadata is lost: %+v", status)
-			}
-			assertBoilerStatusWithoutFlow(t, "sink", f.sink.last())
-			f.assertFlow("", "", 0)
-			// Nothing is left to remove: a second withdrawal changes and announces nothing.
-			sinks, events = f.sink.count(), f.events.count()
-			f.poller.publication.withdrawBoilerFlowTemperature()
-			if f.sink.count() != sinks || f.events.count() != events {
-				t.Fatal("a withdrawal without a stored flow was delivered")
-			}
-		})
-	}
-}
-
-// A withdrawal that runs together with catalogue overlays never writes a stale whole status back: after
-// both finished, the flow is gone and the overlay's metadata is present, whichever of them ran first.
-func TestBoilerFlowWithdrawalNeverWritesAStaleStatusBack(t *testing.T) {
-	state := newRetainedSemanticState()
-	owner := newVaillantSemanticPublication(state, nil, nil)
-	flow := 50.0
-	selectors := []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}
-	operations := []output.RawOperation{{Namespace: "ebusreg", Name: "special", Group: 2, Register: 7}}
-	for i := 0; i < 300; i++ {
-		owner.publishBoilerStatusView(&vaillantBoilerSnapshot{FlowTemperatureC: &flow}, semanticSnapshotSourceLive, nil)
-		state.overlayBoilerCatalogue(nil, nil)
-		var start, done sync.WaitGroup
-		start.Add(1)
-		done.Add(2)
-		go func() {
-			defer done.Done()
-			start.Wait()
-			owner.withdrawBoilerFlowTemperature()
-		}()
-		go func() {
-			defer done.Done()
-			start.Wait()
-			state.overlayBoilerCatalogue(selectors, operations)
-		}()
-		start.Done()
-		done.Wait()
-		status := state.BoilerStatus()
-		if status == nil || status.State.FlowTemperatureC != nil || len(status.Selectors) != 1 || len(status.Operations) != 1 {
-			t.Fatalf("round %d: status after the withdrawal and the overlay = %+v", i, status)
-		}
-		// Reset the metadata for the next round.
-		state.overlayBoilerCatalogue(nil, nil)
-	}
 }

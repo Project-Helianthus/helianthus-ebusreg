@@ -230,6 +230,10 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewType, reflect.Type, error) {
 	var shape semdriver.ViewType
 	element := fieldType
+	// Raw bytes have the form that they have in the MCP record: base64 text.
+	if fieldType == reflect.TypeOf([]byte(nil)) {
+		return semdriver.ViewType{Name: "String", Nullable: true}, element, nil
+	}
 	switch fieldType.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Array:
 		element = fieldType.Elem()
@@ -387,6 +391,9 @@ func (index *queryViewIndex) encode(value reflect.Value) any {
 	case reflect.Slice, reflect.Array:
 		if value.Kind() == reflect.Slice && value.IsNil() {
 			return nil
+		}
+		if value.Type() == reflect.TypeOf([]byte(nil)) {
+			return value.Bytes()
 		}
 		list := make([]any, value.Len())
 		for i := range list {

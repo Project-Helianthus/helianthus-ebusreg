@@ -76,6 +76,11 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 			checkAddedReadDescriptor(t, attr, served, registered)
 			continue
 		}
+		if isEnergyDirectionDescriptor(attr) {
+			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
+			checkEnergyDirectionDescriptor(t, attr, served, registered)
+			continue
+		}
 		if isDriverDescriptorRecord(attr.Record) {
 			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
 			if !served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) ||
@@ -202,6 +207,49 @@ func checkAddedReadDescriptor(t *testing.T, attr viewField, served map[string]bo
 	if served[attr.Key.Local] || attr.GoType != goType || (attr.GoField == "") != (attr.Record == "query") ||
 		attr.MCPTool != tool || attr.MCPKey != key || attr.Unit != "" {
 		t.Errorf("wrong added read descriptor: %+v", attr)
+	}
+}
+
+// The old schema does not have the energy directions. Their names are the MCP
+// JSON names of the energy totals record.
+func isEnergyDirectionDescriptor(attr viewField) bool {
+	switch attr.Key.Local {
+	case "energy_totals.register_directions", "energy_totals.catalogue_directions":
+		return true
+	default:
+		return attr.Record == "energy_direction"
+	}
+}
+
+func checkEnergyDirectionDescriptor(t *testing.T, attr viewField, served map[string]bool, registered map[string]bool) {
+	t.Helper()
+	record, tagged := reflect.TypeOf(EnergyDirection{}), reflect.TypeOf(EnergyDirection{})
+	if attr.Record == "energy_totals" {
+		record, tagged = reflect.TypeOf(EnergyTotals{}), reflect.TypeOf(MCPEnergyTotals{})
+	}
+	_, ok := record.FieldByName(attr.GoField)
+	field, _ := tagged.FieldByName(attr.GoField)
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	unit := map[string]string{"value_kwh": "kWh", "observed_at": "UTC timestamp"}[attr.Field]
+	if !ok || served[attr.Key.Local] || attr.GoType != record.Name() || attr.Field != name || attr.MCPKey != name ||
+		attr.MCPTool != "ebus_v1_semantic_energy_totals_get" || !registered[attr.MCPTool] || attr.Unit != unit {
+		t.Errorf("wrong energy direction descriptor: %+v", attr)
+	}
+}
+
+// Every field of a catalogued energy direction is a field of the query view.
+func TestVaillantEnergyDirectionDescriptorsCoverTheRecord(t *testing.T) {
+	described := make(map[string]bool)
+	for _, attr := range viewAttributes {
+		if attr.Record == "energy_direction" {
+			described[attr.GoField] = true
+		}
+	}
+	record := reflect.TypeOf(EnergyDirection{})
+	for i := 0; i < record.NumField(); i++ {
+		if !described[record.Field(i).Name] {
+			t.Errorf("no descriptor for EnergyDirection.%s", record.Field(i).Name)
+		}
 	}
 }
 
@@ -360,6 +408,7 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 			want[name] = true
 		}
 	}
+	want["energy_direction"] = true
 	for name, goType := range addedReadRecords {
 		want[name] = true
 		if !slices.Contains(viewTreeNodes[:], viewTreeNode{memberKey{Namespace: "ebusreg", Local: name}, goType}) {

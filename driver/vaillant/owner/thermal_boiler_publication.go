@@ -94,16 +94,6 @@ func (p *vaillantSemanticPoller) attachBoilerThermal(hub BoilerThermalHub, handl
 	return pub
 }
 
-// retainedStateHolder is a publication that holds the retained state the boiler flow projection lives in.
-type retainedStateHolder interface{ retainedState() *retainedSemanticState }
-
-func (o *vaillantSemanticPublication) retainedState() *retainedSemanticState {
-	if o == nil {
-		return nil
-	}
-	return o.state
-}
-
 func (p *vaillantSemanticPoller) clearBoilerThermalScalar() {
 	p.mu.Lock()
 	if p.boiler != nil {

@@ -201,7 +201,7 @@ func TestVaillantControllerCodebookFamilyUsesBusIdentity(t *testing.T) {
 		"BASV2": "controller-720", "CTLV2": "controller-720", "BASS2": "controller-720", "Unknown": "unknown",
 	} {
 		p := &vaillantSemanticPoller{controller: 0x15, reg: newTestRegistry(registry.DeviceInfo{Address: 0x15, DeviceID: id})}
-		identity, _ := p.controllerIdentity()
+		identity, _ := p.reg.LookupEntrySnapshot(p.controller)
 		if got := controllerCodebookFamily(identity); got != want {
 			t.Errorf("bus identity %q family = %q, want %q", id, got, want)
 		}
@@ -265,13 +265,6 @@ func TestVaillantRegisterSweepUsesHeatPumpIdentityWithoutController(t *testing.T
 				t.Fatalf("heat-pump requests=%d, entries=%d", count, len(entries))
 			}
 		})
-	}
-}
-
-func TestVaillantPublishedCodebookKeepsRegisteredIdentity(t *testing.T) {
-	p := &vaillantSemanticPoller{controller: 0x15, reg: newTestRegistry(registry.DeviceInfo{Address: 0x15, DeviceID: "BASV2"})}
-	if got := p.codebookFamily(); got != "basv2" {
-		t.Fatalf("published catalogue lookup = %q, want basv2", got)
 	}
 }
 

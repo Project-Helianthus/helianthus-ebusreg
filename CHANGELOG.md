@@ -12,6 +12,8 @@
   manifest names what it replaced. A cancelled call sends nothing more. Nothing is stored or uploaded.
 - Add `devices_without_profile` to the eBUS instance root node. It lists the
   registered devices that no profile matched and sends nothing.
+- CI: the jobs that wait for `classify` use `!cancelled()` in place of
+  `always()`, so GitHub can stop them when their run is cancelled.
 - Run the register scan of the Portal Explorer through the eBUS instance root
   node: `explorer_scan_start` (`target`; optional `kind` `b524` or `b509`,
   `source`, `opcode`, `group_min`, `group_max`, `instance_max`, `register_max`,

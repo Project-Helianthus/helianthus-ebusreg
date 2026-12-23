@@ -25,6 +25,7 @@ type Publisher struct {
 	dhwSetpoint       dhwSettingPublication
 	dhwSources        []semdriver.SourceRef
 	controllerFacts   map[semreg.CandidateID]publishedDHW
+	programFacts      map[semreg.CandidateID]publishedDHW
 	zoneExecutors     map[semreg.CapabilityInstanceID]settingExecutorRegistration
 	zoneCapabilities  map[zoneSettingRef]semreg.CapabilityInstance
 	qualifiedSettings map[semreg.NativeBindingID]semreg.Uint64
@@ -72,7 +73,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.boiler.facts) == 0 {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 {
 		p.notePublishedResources(PublishedResources{})
 		return false, nil
 	}
@@ -93,7 +94,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var buildErr error
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
-	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
+	var dhw, controllerFacts, programFacts map[semreg.CandidateID]publishedDHW
 	var settings map[zoneSettingKey]managedSetting
 	var capabilities map[zoneSettingRef]semreg.CapabilityInstance
 	var published PublishedResources
@@ -109,6 +110,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		if !ok {
 			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
+			programFacts = p.stageProgramFacts(batch, index, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
 			boiler = p.boiler.stage(batch, nil, nil, "", "")
 			sortSettingChanges(batch)
@@ -140,6 +142,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		appendProgramBindings(batch, &links, index, statement.Programs)
 		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
@@ -163,6 +166,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}
 		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
 		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
+		programFacts = p.stageProgramFacts(batch, index, statement.Programs, carried, committedLinks)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
 		sortSettingChanges(batch)
@@ -204,6 +208,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.dhw = dhw
 	p.commitDHWSettings(dhwWrites)
 	p.controllerFacts = controllerFacts
+	p.programFacts = programFacts
 	p.commitZoneSettings(settings, capabilities)
 	p.qualifiedSettings = qualified
 	boiler.commit(&p.boiler)

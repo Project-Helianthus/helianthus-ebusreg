@@ -408,24 +408,17 @@ func TestOwnedBusStreamsBroadcastsAndTheirEnergyUpdate(t *testing.T) {
 	}
 }
 
-func TestLentBusStreamsBroadcasts(t *testing.T) {
-	f, _ := constructLentPassiveFixture(t, passiveStateOptions)
-	var symbol func(any)
-	attach := func(_ func(any) error, passive func(any)) func() {
-		symbol = passive
-		return func() {}
-	}
-	if err := f.built.factory.AttachLentPassive(f.built.key, attach); err != nil {
-		t.Fatal(err)
-	}
+func TestSuppliedPassiveTransportStreamsBroadcasts(t *testing.T) {
+	stream := newPassiveFixtureStream()
+	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, stream)
 	f.built.HoldPolling()
 	generic, root := startOnTree(t, f.built)
-	if f.built.passive == nil || symbol == nil {
-		t.Fatal("the lent bus has no passive lane")
+	if f.built.passive == nil {
+		t.Fatal("the supplied passive transport has no passive lane")
 	}
-	testBroadcastStream(t, generic, root, func(frame protocol.Frame, response []byte) { emitLentExchange(symbol, frame, response) })
+	testBroadcastStream(t, generic, root, func(frame protocol.Frame, response []byte) { stream.exchange(t, frame, response) })
 	if f.dials.Load() != 0 {
-		t.Fatal("the instance opened its own connection beside the lent bus")
+		t.Fatal("the instance dialed beside the supplied passive transport")
 	}
 }
 

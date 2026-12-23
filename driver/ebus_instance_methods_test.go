@@ -181,11 +181,6 @@ type methodFixture struct {
 
 func newMethodFixture(t *testing.T, regulators []byte, device string) *methodFixture {
 	t.Helper()
-	return newMethodFixtureOn(t, regulators, device, false)
-}
-
-func newMethodFixtureOn(t *testing.T, regulators []byte, device string, lent bool) *methodFixture {
-	t.Helper()
 	f := &methodFixture{
 		site:    &methodSite{registers: map[string][]byte{}, timers: map[string][]byte{}, devices: append([]byte{0x08}, regulators...)},
 		devices: registry.NewDeviceRegistry(vaillant.Default()),
@@ -201,7 +196,7 @@ func newMethodFixtureOn(t *testing.T, regulators []byte, device string, lent boo
 		wire := &retainedCallsWire{reply: f.site.reply}
 		bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
 		bus.Run(ctx)
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: f.devices, Lent: lent, Router: router.NewBusEventRouter(siteRouterBus{bus, f.site})}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: f.devices, Router: router.NewBusEventRouter(siteRouterBus{bus, f.site})}, nil
 	})
 	if err := f.tree.Registry.Reserve(semdriver.Namespace{Owner: Kind, Key: "ebusreg"}, []semdriver.InstanceKey{instanceMethodsKey}); err != nil {
 		t.Fatal(err)

@@ -414,7 +414,7 @@ func (f *methodFixture) stopBeforeWithdrawal(t *testing.T) (finish func()) {
 	}
 }
 
-// A call that is bound to the source admission of an instance on a lent bus is held at each of its exchanges.
+// A call that is bound to the source admission of an instance is held at each of its exchanges.
 // The instance starts stopping, with its admission still in place. The call must not begin another exchange.
 func TestInstanceMethodsBeginNoExchangeOnceTheInstanceStops(t *testing.T) {
 	// A schedule write reads the program back after its answer; the exchange held last is the write itself.
@@ -425,7 +425,7 @@ func TestInstanceMethodsBeginNoExchangeOnceTheInstanceStops(t *testing.T) {
 	for _, tc := range busMethodCalls {
 		for held := 1; held <= max(exchanges[tc.method], 1); held++ {
 			t.Run(fmt.Sprintf("%s/exchange %d", tc.method, held), func(t *testing.T) {
-				f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+				f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 				f.admit(t, 0x31, 0x36)
 				releaseB503TestFence(t, f.built)
 				waiting, resume := make(chan struct{}), make(chan struct{})
@@ -463,7 +463,7 @@ func TestInstanceRoutedWritesSendNothingOnceTheInstanceStops(t *testing.T) {
 			continue
 		}
 		t.Run(tc.method, func(t *testing.T) {
-			f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 			f.admit(t, 0x31, 0x36)
 			bound, resume := make(chan struct{}), make(chan struct{})
 			release := sync.OnceFunc(func() { close(resume) })
@@ -496,7 +496,7 @@ func TestInstanceB503CallsSendNothingOnceTheInstanceStops(t *testing.T) {
 			continue
 		}
 		t.Run(tc.method, func(t *testing.T) {
-			f := newMethodFixtureOn(t, []byte{0x15}, "XCTL0", true)
+			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 			f.admit(t, 0x31, 0x36)
 			releaseB503TestFence(t, f.built)
 			waiting, resume := make(chan struct{}), make(chan struct{})

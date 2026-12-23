@@ -14,6 +14,16 @@
   or `field_position_unknown`). The `local` input also names the catalogues
   `appliance_information`, `outdoor_module`, `fan_demand`, `pump_roles`,
   `room_actions`, `holiday`, `legacy_timer` and `tunnel`.
+- A one-day holiday, a one-day bank holiday, a ventilation boost and a cylinder
+  boost that a circuit, zone or hot-water special-function register reports now
+  feed `thermal.overrun.one_day_away`, `thermal.overrun.one_day_at_home`,
+  `thermal.overrun.one_time_ventilation` and `thermal.overrun.one_time_dhw`.
+  The grade stays Hypothesis. A holiday, a bank holiday without the one-day
+  qualifier and a quick veto feed no element. The native point and the feed of
+  the circuit register `0x001D` of group `0x02` are now named
+  `circuit_special_function_mode`; `circuit_unknown_9` is removed without an
+  alias. A live 255 on that register now replaces the retained code, so it
+  withdraws the overrun.
 - Serve the standard eBUS services as read-only methods of the eBUS instance
   root node: `standard_services` (no argument), `standard_commands` (optional
   `pb`, 0 to 255), `standard_command` (`id`), `standard_decode` (`pb`, `sb`,

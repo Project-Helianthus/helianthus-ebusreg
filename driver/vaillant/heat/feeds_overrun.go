@@ -1,8 +1,9 @@
 package heat
 
 // OverrunFeeds are the special-function rows. A documented code feeds an
-// overrun only when its label states that overrun. The three overrun elements
-// no value table states are listed and are not fed.
+// overrun only when its label states that overrun. A quick veto, a holiday or
+// bank holiday without the one-day qualifier and the codes of the ventilation
+// rows other than party and system off keep their native value.
 func OverrunFeeds() []Feed {
 	families := families700720()
 	zoneMin, zoneMax := indexedInstance()
@@ -19,15 +20,15 @@ func OverrunFeeds() []Feed {
 		},
 		{
 			ID: "overrun.circuit", Subject: "system", Group: 0x02, Register: 0x001D,
-			InstanceMin: zoneMin, InstanceMax: zoneMax, NativeName: "circuit_unknown_9",
+			InstanceMin: zoneMin, InstanceMax: zoneMax, NativeName: "circuit_special_function_mode",
 			Conversion: "symbol", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary, KeepNative: true,
 			Codes: map[string][]FeedCode{
 				"controller-700": {
 					{Value: 0, Label: "no quick mode", None: true},
 					{Value: 2, Label: "party", Token: "active", Element: "thermal.overrun.party"},
-					{Value: 4, Label: "one-day holiday"},
-					{Value: 5, Label: "one-day bank holiday"},
-					{Value: 6, Label: "cylinder boost"},
+					{Value: 4, Label: "one-day holiday", Token: "active", Element: "thermal.overrun.one_day_away"},
+					{Value: 5, Label: "one-day bank holiday", Token: "active", Element: "thermal.overrun.one_day_at_home"},
+					{Value: 6, Label: "cylinder boost", Token: "active", Element: "thermal.overrun.one_time_dhw"},
 					{Value: 255, Label: "no action needed", None: true},
 				},
 				"controller-720": {
@@ -76,32 +77,17 @@ func OverrunFeeds() []Feed {
 				},
 			},
 		},
-		{
-			ID: "overrun.one_time_ventilation", Subject: "system", NativeName: "one_time_ventilation",
-			NoMatch: true, Grade: "Unknown", SourceRank: sourceRankPrimary,
-			Gap: "thermal.overrun.one_time_ventilation is not stated by a value table",
-		},
-		{
-			ID: "overrun.one_day_away", Subject: "system", NativeName: "one_day_away",
-			NoMatch: true, Grade: "Unknown", SourceRank: sourceRankPrimary,
-			Gap: "thermal.overrun.one_day_away is not stated by a value table",
-		},
-		{
-			ID: "overrun.one_day_at_home", Subject: "system", NativeName: "one_day_at_home",
-			NoMatch: true, Grade: "Unknown", SourceRank: sourceRankPrimary,
-			Gap: "thermal.overrun.one_day_at_home is not stated by a value table",
-		},
 	}
 }
 
 func zoneOverrun700() []FeedCode {
 	return []FeedCode{
 		{Value: 0, Label: "NoQuickMode", None: true},
-		{Value: 1, Label: "VentilationBoost"},
+		{Value: 1, Label: "VentilationBoost", Token: "active", Element: "thermal.overrun.one_time_ventilation"},
 		{Value: 3, Label: "Party", Token: "active", Element: "thermal.overrun.party"},
 		{Value: 4, Label: "QuickVeto"},
-		{Value: 5, Label: "OneDayHoliday"},
-		{Value: 6, Label: "OneDayBankHoliday"},
+		{Value: 5, Label: "OneDayHoliday", Token: "active", Element: "thermal.overrun.one_day_away"},
+		{Value: 6, Label: "OneDayBankHoliday", Token: "active", Element: "thermal.overrun.one_day_at_home"},
 		{Value: 7, Label: "Holiday"},
 		{Value: 8, Label: "BankHoliday"},
 		{Value: 10, Label: "SystemOff", Token: "active", Element: "thermal.overrun.hvac_system_off"},
@@ -111,7 +97,7 @@ func zoneOverrun700() []FeedCode {
 func zoneOverrun720() []FeedCode {
 	return []FeedCode{
 		{Value: 0, Label: "NoSpecialFunctionActive", None: true},
-		{Value: 1, Label: "VentilationBoost"},
+		{Value: 1, Label: "VentilationBoost", Token: "active", Element: "thermal.overrun.one_time_ventilation"},
 		{Value: 4, Label: "QuickVeto"},
 		{Value: 7, Label: "Holiday"},
 		{Value: 10, Label: "SystemOff", Token: "active", Element: "thermal.overrun.hvac_system_off"},
@@ -122,8 +108,8 @@ func dhwOverrunCodes() []FeedCode {
 	return []FeedCode{
 		{Value: 0, Label: "NoSpecialFunctionActive", None: true},
 		{Value: 3, Label: "Party", Token: "active", Element: "thermal.overrun.party"},
-		{Value: 5, Label: "One day holiday"},
-		{Value: 6, Label: "One day bank holiday"},
+		{Value: 5, Label: "One day holiday", Token: "active", Element: "thermal.overrun.one_day_away"},
+		{Value: 6, Label: "One day bank holiday", Token: "active", Element: "thermal.overrun.one_day_at_home"},
 		{Value: 7, Label: "Holiday"},
 		{Value: 8, Label: "BankHoliday"},
 		{Value: 9, Label: "OneTimeTankloading", Token: "active", Element: "thermal.overrun.one_time_dhw"},

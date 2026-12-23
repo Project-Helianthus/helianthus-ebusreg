@@ -216466,7 +216466,7 @@
         "instance_scope": "unqualified",
         "register": 29
       },
-      "current_name": "circuit_unknown_9",
+      "current_name": "circuit_special_function_mode",
       "target": null,
       "kind": "canonical_value",
       "roles": [],
@@ -216477,20 +216477,20 @@
       "value_class": null,
       "unit": null,
       "status": "provisional",
-      "open_question": "Candidate interpretations, unconfirmed on the wire: a DHW quick mode, or a frost protection threshold; the catalog decodes a float32 in °C; unresolved.",
+      "open_question": "Candidate circuit special function mode and family enumeration; the meaning and the value table are unconfirmed on the wire.",
       "consumer_files": [
         "vrc-explorer/src/helianthus_vrc_explorer/data/b524_docs_catalog_names.csv"
       ],
       "native_evidence": {
         "legacy_name": "circuit_dhw_quick_mode",
         "display_alias": null,
-        "raw_form": "02|001D|circuit_unknown_9|circuit_dhw_quick_mode|true",
+        "raw_form": "02|001D|circuit_special_function_mode|circuit_dhw_quick_mode|true",
         "representation_grade": "Proven",
         "grade": "Hypothesis",
         "semantics_grade": "Unknown",
         "physical_qualification": "Unknown"
       },
-      "runtime_name": "circuit_unknown_9",
+      "runtime_name": "circuit_special_function_mode",
       "runtime_aliases": false,
       "native_evidence_role": "Documentary correspondence only; never a runtime lookup or fallback source."
     },

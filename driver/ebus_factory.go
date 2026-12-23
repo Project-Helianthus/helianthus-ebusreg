@@ -34,6 +34,7 @@ type Factory struct {
 	startingKeys     map[semdriver.InstanceKey]int
 	startOptions     map[semdriver.InstanceKey]instanceStartOptions
 	adapterCarries   map[semdriver.InstanceKey]*adaptermux.Carry
+	adapterSyn       map[semdriver.InstanceKey]*adapterSynCarry
 	retiredRollout   map[semdriver.InstanceKey]BusRolloutCounters
 	ownedTransport   bool
 	startupClock     func() time.Time
@@ -62,6 +63,7 @@ func NewFactoryWithTransport(open func(context.Context, owner.Config) (owner.Sub
 		startingKeys:     make(map[semdriver.InstanceKey]int),
 		startOptions:     make(map[semdriver.InstanceKey]instanceStartOptions),
 		adapterCarries:   make(map[semdriver.InstanceKey]*adaptermux.Carry),
+		adapterSyn:       make(map[semdriver.InstanceKey]*adapterSynCarry),
 		retiredRollout:   make(map[semdriver.InstanceKey]BusRolloutCounters),
 		open:             open,
 	}
@@ -115,6 +117,7 @@ func (f *Factory) Plan(cfg semdriver.Config) ([]semdriver.InstancePlan, error) {
 	f.planned[plan.Instance] = decoded
 	if f.adapterCarries[plan.Instance] == nil {
 		f.adapterCarries[plan.Instance] = &adaptermux.Carry{}
+		f.adapterSyn[plan.Instance] = &adapterSynCarry{}
 	}
 	f.mu.Unlock()
 	return []semdriver.InstancePlan{plan}, nil
@@ -170,6 +173,7 @@ func (f *Factory) constructLocked(key semdriver.InstanceKey) (semdriver.Instance
 		awaitAdmission: options.awaitAdmission,
 		stepped:        steppedPass{enabled: options.holdPolling},
 		adapterCarry:   f.adapterCarries[key],
+		adapterSyn:     f.adapterSyn[key],
 	}
 	f.instances[key] = built
 	return built, nil

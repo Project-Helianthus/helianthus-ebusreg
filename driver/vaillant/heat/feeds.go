@@ -192,9 +192,16 @@ func Apply(feed Feed, reading Reading) Outcome {
 	}
 	out.Freshness = freshnessOf(reading)
 	switch feed.Conversion {
-	case "celsius", "percent", "bar", "hours", "valve":
+	case "celsius", "percent", "bar", "bar_gauge", "per_second", "hours", "valve":
 		return applyQuantity(feed, reading, out)
 	case "symbol":
+		return applySymbol(feed, reading, out)
+	case "low_byte_symbol":
+		// The reply has one or two bytes and the low byte carries the code.
+		if reading.Code != nil {
+			low := *reading.Code & 0xff
+			reading.Code = &low
+		}
 		return applySymbol(feed, reading, out)
 	case "maintenance":
 		return applyMaintenance(feed, reading, out)
@@ -713,6 +720,16 @@ func convertNative(conversion string, number semreg.Decimal) (semreg.Decimal, se
 	case "bar":
 		product, ok := decimalShiftExponent(number, 5)
 		return product, "unit.pascal", ok
+	case "bar_gauge":
+		// The pack's pressures are absolute: one standard atmosphere is added.
+		product, ok := decimalShiftExponent(number, 5)
+		if !ok {
+			return semreg.Decimal{}, "", false
+		}
+		absolute, ok := decimalShift(product, 101325, 0)
+		return absolute, "unit.pascal", ok
+	case "per_second":
+		return number, "unit.reciprocal_second", number.Validate() == nil
 	case "hours":
 		if number.Coefficient == counterWithoutValue && number.Exponent10 == 0 {
 			return semreg.Decimal{}, "", false

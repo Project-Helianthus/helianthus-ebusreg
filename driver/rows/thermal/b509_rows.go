@@ -40,7 +40,13 @@ type B509Row struct {
 	Layout                               roweval.Layout
 }
 
-// B509Rows returns the native refrigerant and compressor rows.
+// interfaceValueOffset is the bit at which the value of a heat pump interface
+// unit reply starts, after the head 02 01 REG TYPE.
+const interfaceValueOffset = 32
+
+// B509Rows returns the native refrigerant and compressor rows and the air inlet
+// temperature of the heat pump interface unit. The layout of an interface unit
+// row places its value in the whole reply, after the reply head.
 func B509Rows() []B509Row {
 	signedTemperatureLayout := func() roweval.Layout {
 		l := layout(16, "signed")
@@ -53,6 +59,10 @@ func B509Rows() []B509Row {
 	unsignedLong := ulg
 	unsignedLong.Sentinels = map[uint64]string{0xffffffff: "unavailable"}
 	exp := layout(32, "float32")
+	interfaceExp := exp
+	interfaceExp.BitOffset = interfaceValueOffset
+	interfaceWord := word
+	interfaceWord.BitOffset = interfaceValueOffset
 	raw := roweval.Layout{}
 	// Direct pressure sensors put the bar value first and retain the trailing status in the raw reply.
 	return []B509Row{
@@ -69,16 +79,18 @@ func B509Rows() []B509Row {
 		{direct("\xe8\x00"), "compressor_minimum_start_interval", "s", "seconds", "Hypothesis", "", false, unsignedLong},
 		{direct("\xe9\x01"), "refrigerant_low_pressure_maximum", "", "ULG", "Hypothesis", "unit, limit or recorded maximum, and pressure side unresolved", false, ulg},
 		{direct("\x80\x00"), "compressor_energy_integral", "", "value", "Hypothesis", "codec and unit unresolved", false, raw},
-		{dataPoint("\x0d\x0a"), "compressor_speed", "", "EXP", "Hypothesis", "revolutions per minute or per second unresolved", true, exp},
-		{dataPoint("\x6a\x09"), "refrigerant_high_pressure", "bar", "EXP", "Hypothesis", "absolute or gauge reference unresolved", true, exp},
-		{dataPoint("\x98\x08"), "compressor_inlet_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
-		{dataPoint("\xa2\x08"), "compressor_outlet_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
-		{dataPoint("\xa7\x0e"), "refrigerant_evaporation_temperature", "°C", "tempv", "Hypothesis", "", true, signedTemperatureLayout()},
-		{dataPoint("\xc2\x0b"), "compressor_operating_time", "h", "word", "Hypothesis", "", true, word},
-		{dataPoint("\xc3\x0b"), "compressor_start_count", "count", "word", "Hypothesis", "", true, word},
-		{dataPoint("\xa6\x0e"), "refrigerant_condensation_temperature", "°C", "tempv", "Hypothesis", "diagnostic flow or condensation temperature unresolved", false, signedTemperatureLayout()},
-		{dataPoint("\xac\x08"), "electronic_expansion_valve_outlet_temperature", "°C", "tempv", "Hypothesis", "expansion valve outlet or environment-circuit heat-exchanger inlet unresolved", false, signedTemperatureLayout()},
-		{dataPoint("\xa9\x0e"), "refrigerant_superheat", "K", "tempv", "Hypothesis", "equivalence to register 8D00 unresolved", false, signedTemperatureLayout()},
+		{dataPoint("\x0d\x0a"), "compressor_speed", "rev/s", "EXP", "Hypothesis", "", true, interfaceExp},
+		// The interface unit reports this pressure as a gauge pressure.
+		{dataPoint("\x6a\x09"), "refrigerant_high_pressure", "bar", "EXP", "Hypothesis", "", true, interfaceExp},
+		{dataPoint("\x98\x08"), "compressor_inlet_temperature", "°C", "tempv", "Hypothesis", "", true, interfaceExp},
+		{dataPoint("\xa2\x08"), "compressor_outlet_temperature", "°C", "tempv", "Hypothesis", "", true, interfaceExp},
+		{dataPoint("\xa7\x0e"), "refrigerant_evaporation_temperature", "°C", "tempv", "Hypothesis", "", true, interfaceExp},
+		{dataPoint("\xc2\x0b"), "compressor_operating_time", "h", "word", "Hypothesis", "", true, interfaceWord},
+		{dataPoint("\xc3\x0b"), "compressor_start_count", "count", "word", "Hypothesis", "", true, interfaceWord},
+		{dataPoint("\xa6\x0e"), "refrigerant_condensation_temperature", "°C", "tempv", "Hypothesis", "diagnostic flow or condensation temperature unresolved", false, interfaceExp},
+		{dataPoint("\xac\x08"), "electronic_expansion_valve_outlet_temperature", "°C", "tempv", "Hypothesis", "expansion valve outlet or environment-circuit heat-exchanger inlet unresolved", false, interfaceExp},
+		{dataPoint("\xa9\x0e"), "refrigerant_superheat", "K", "tempv", "Hypothesis", "equivalence to register 8D00 unresolved", false, interfaceExp},
+		{dataPoint("\xde\x08"), "air_inlet_temperature", "°C", "tempv", "Hypothesis", "", false, interfaceExp},
 	}
 }
 
@@ -94,6 +106,7 @@ func RefrigerantReads(class string, source, target byte) []protocol.Frame {
 }
 
 // B509Table returns the decodable native rows and the evaporation temperature binding.
+// The table does not check the reply head of an interface unit reading; EvaluateB509 does.
 func B509Table(policy semreg.PolicyID) roweval.Table[B509Selector] {
 	selector := dataPoint("\xa7\x0e")
 	table := roweval.Table[B509Selector]{}

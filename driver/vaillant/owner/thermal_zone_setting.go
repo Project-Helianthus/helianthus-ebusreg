@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
@@ -224,6 +225,94 @@ func unverifiedZoneWrite(completion semdriver.Completion) semdriver.Completion {
 	completion.Readback = nil
 	completion.Outcome = operation.OutcomeIndeterminate
 	return completion
+}
+
+// runThermalSetting serializes one setting with polling, publishes what its
+// exchange read and attaches the committed fact as the readback. at is the
+// receipt of the reading that shows the requested effect.
+func (p *vaillantSemanticPoller) runThermalSetting(ctx, installation context.Context, session semdriver.Session, dispatch semdriver.Dispatch,
+	current func(context.Context) bool, exchange func(context.Context) (semdriver.Completion, time.Time),
+) (semdriver.Completion, error) {
+	p.pollMu.Lock()
+	defer p.pollMu.Unlock()
+	if !current(ctx) {
+		return semdriver.Completion{Outcome: operation.OutcomeFailedNoContact}, nil
+	}
+	reqCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(installation, cancel)
+	defer stop()
+	defer cancel()
+	completion, at := exchange(reqCtx)
+	if completion.Dispatch == nil {
+		return completion, nil
+	}
+	var published bool
+	var err error
+	if current(reqCtx) {
+		published, err = p.publishThermalGraph()
+	}
+	if completion.Readback == nil {
+		return completion, err
+	}
+	if !published || at.IsZero() || !attachSettingReadback(reqCtx, session, dispatch, &completion, at, p.now) || !current(reqCtx) {
+		return unverifiedZoneWrite(completion), err
+	}
+	return completion, nil
+}
+
+func (r controllerConfigRoute) settingOwner(admitted bool, dispatch semdriver.Dispatch) writes.Owner {
+	return writes.Owner{
+		Admitted: admitted, Origin: r.source, Controller: r.target,
+		Source: dispatch.Route.SourceID, Epoch: dispatch.Route.SourceEpochID, Generation: dispatch.Route.DriverGeneration,
+	}
+}
+
+func (r controllerConfigRoute) writeFrame(write controllerConfigWrite) protocol.Frame {
+	s := write.selector
+	return r.frame(buildB524WriteSelector(s.Opcode, s.Group, s.Instance, s.Register, write.payload))
+}
+
+// readSetting reads one register of a setting and retains the value for its
+// fact. at is zero when the value was not retained.
+func (r controllerConfigRoute) readSetting(ctx context.Context, transport writes.Transport, selector input.B524Selector) (value []byte, at time.Time, ok bool) {
+	p := r.poller
+	if !r.current(ctx, selector, false) {
+		return nil, time.Time{}, false
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, r.timeout())
+	defer cancel()
+	frame := r.frame(buildB524ReadSelector(selector.Opcode, selector.Group, selector.Instance, selector.Register))
+	reply, err := transport.Send(reqCtx, frame)
+	if err != nil || reply == nil || !r.current(ctx, selector, false) {
+		return nil, time.Time{}, false
+	}
+	value, ok = exactControllerReply(selector, reply.Data)
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	p.observeControllerWriteAccess(frame, selector, r.witness, reply.Data)
+	fresh := p.prepareSemanticReadWatch(engine.NewB524WatchKey(r.target, selector.Opcode, selector.Group, selector.Instance, selector.Register))
+	if selector.Group == localDHW.group {
+		return value, p.retainThermalDHW(frame, selector.Register, r.witness, reply.Data, fresh), true
+	}
+	record := input.Record{Selector: selector, Request: frame.Data, Reply: slices.Clone(reply.Data), Replied: true,
+		Source: frame.Source, Target: frame.Target, Clock: p.now()}
+	var result input.Result
+	if selector.Register == zoneSpecialFunctionState {
+		// The reply has one or two bytes, least significant first.
+		if len(value) != 1 && len(value) != 2 {
+			return nil, time.Time{}, false
+		}
+		code := uint64(value[0])
+		if len(value) == 2 {
+			code |= uint64(value[1]) << 8
+		}
+		result = input.Result{Value: input.Value{Text: strconv.FormatUint(code, 10)}, Reply: record.Reply, AcquiredAt: record.Clock}
+	} else if result = decodeThermalRegister(record); result.Outcome != input.OutcomeValue {
+		return value, time.Time{}, true
+	}
+	p.retainControllerResult(frame, selector, r.witness, result, fresh)
+	return value, result.AcquiredAt, true
 }
 
 var _ writes.Transport = (*protocol.Bus)(nil)

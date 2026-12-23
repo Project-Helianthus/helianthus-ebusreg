@@ -66,6 +66,8 @@ func compareCatalogues(t *testing.T, frozen frozenSession) {
 		{"B507_neighbour", "b5070980", bytePtr(0), "", ""},
 		{"B516_statistics", "b51610020000030400000050c347aa", nil, "value_kwh", "100"},
 		{"B516_unknown_period", "b516100a0000030400000050c347", nil, "grade", `"Hypothesis"`},
+		{"B505_feedback", "b5053001", nil, "fields",
+			`{"feedback":{"logical_position":3,"raw":"AQ==","number":1,"label":"accepted","grade":"Hypothesis"}}`},
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			logical := hexBytes(t, v.logical)

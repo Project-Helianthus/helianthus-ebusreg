@@ -287,6 +287,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 			if payload, ok := sweepPayload(key.RegisterSelector, reply.Data); ok {
 				receivedAt = p.now()
 				p.observeSweptControllerRead(request, read, witness, reply.Data, receivedAt, maxAge)
+				p.retainDHWHeatSource(request, read.Selector, witness, reply.Data, payload, maxAge)
 				return payload, nil
 			}
 		}

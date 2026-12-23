@@ -636,6 +636,10 @@ func (w *steppedPassWire) Write(symbols []byte) (int, error) {
 
 func (w *steppedPassWire) reply() {
 	command := w.command
+	// Nobody acknowledges a broadcast.
+	if command[1] == protocol.AddressBroadcast {
+		return
+	}
 	var response []byte
 	switch command[3] {
 	case 0x24:

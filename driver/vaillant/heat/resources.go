@@ -37,7 +37,10 @@ type Statement struct {
 	Cylinders          []Cylinder
 	HeatPumps          []Pump
 	// PumpReadings are the refrigerant and compressor readings of the heat pumps.
-	PumpReadings []DHWReading
+	PumpReadings     []DHWReading
+	DHWBoilerDemands []DHWBoilerDemand
+	// DHWHeatPumps holds one hot-water register reply of each heat pump.
+	DHWHeatPumps []DHWReading
 }
 
 // Zone is one present zone. Assignment is the circuit-assignment register.

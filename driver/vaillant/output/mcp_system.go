@@ -181,7 +181,6 @@ func MCPSystemFromGraphQL(status *SystemStatus) *MCPSystemStatus {
 		return nil
 	}
 	return &MCPSystemStatus{
-		legacyPlanes: cloneLegacyPlanePtr(status.legacyPlanes),
 		State: &MCPSystemState{
 			SystemOff:                      CloneBoolPtr(status.State.SystemOff),
 			SystemWaterPressure:            CloneFloatPtr(status.State.SystemWaterPressure),

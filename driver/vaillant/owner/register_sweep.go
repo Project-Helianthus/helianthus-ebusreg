@@ -287,6 +287,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 			if payload, ok := sweepPayload(key.RegisterSelector, reply.Data); ok {
 				receivedAt = p.now()
 				p.observeSweptControllerRead(request, read, witness, reply.Data, receivedAt, maxAge)
+				p.retainDHWHeatSource(request, read.Selector, witness, reply.Data, payload, maxAge)
 				return payload, nil
 			}
 		}
@@ -476,6 +477,8 @@ func (p *vaillantSemanticPoller) readRefrigerantRegister(ctx context.Context, de
 	p.retainSweepSample(sweepKey{device.target, read.Selector}, witness,
 		sweepSample{read: read, raw: payload, at: at, freshness: engine.WatchFreshnessProfileStateFast})
 	p.retainRefrigerantReading(device, request, witness, reply.Data, at)
+	// One of these registers also shows the heat pump as a source of hot water.
+	p.retainDHWHeatSource(request, read.Selector, witness, reply.Data, payload, thermal.RefrigerantCycle)
 }
 
 func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, session semdriver.Session,

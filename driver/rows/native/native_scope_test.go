@@ -100,7 +100,9 @@ func assertNativeScopeBindings(t *testing.T, selectors []string) {
 		if !slices.Contains(selectors, selector) {
 			continue
 		}
-		if feed.Element != "" {
+		// The hot-water state of the special function is stated by the DHW feeds.
+		hotWaterState := selector == "0201000F" && (feed.Element == "thermal.dhw.boost_state" || feed.Element == "thermal.dhw.one_time_overrun")
+		if feed.Element != "" && !hotWaterState {
 			t.Errorf("%s unexpectedly binds %s", selector, feed.Element)
 		}
 		for family, values := range feed.Codes {

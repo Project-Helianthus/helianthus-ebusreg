@@ -144,7 +144,6 @@ func TestVaillantCatalogueDecodeSimulatorADC(t *testing.T) {
 		{"other operation", selection, append([]byte{0xb5, 0x20, 1}, logical[3:]...)},
 		{"short logical object", selection, logical[:17]},
 		{"negative alternative", `"local":{"view":"simulator_adc_negative"}`, logical},
-		{"no local selection", `"primary":181,"secondary":32,"operation":0`, logical},
 		{"B51B CRC reply has no budget selection", `"primary":181,"secondary":27,"operation":11`, []byte{0xb5, 0x1b, 0x0b, 0x34, 0x12}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,6 +153,15 @@ func TestVaillantCatalogueDecodeSimulatorADC(t *testing.T) {
 			}
 		})
 	}
+	// Without a local selection the B520 reply has its catalogue view and not
+	// the simulator projection.
+	t.Run("no local selection", func(t *testing.T) {
+		reply := callLocalCatalogue(t, logical, `"primary":181,"secondary":32,"operation":0`)
+		if !reply.Found || bytes.Contains(reply.Decode, []byte(`"representation_grade"`)) ||
+			bytes.Contains(reply.Decode, []byte(`"unknown13"`)) {
+			t.Fatalf("unexpected decode = %s", reply.Decode)
+		}
+	})
 }
 
 func callLocalCatalogue(t *testing.T, logical []byte, selection string) VaillantCatalogueReply {

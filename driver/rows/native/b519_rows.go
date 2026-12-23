@@ -18,6 +18,7 @@ type catalogueReplyInput struct {
 	Logical     []byte               `json:"logical"`
 	Subselector *byte                `json:"subselector,omitempty"`
 	Local       *localCatalogueInput `json:"local,omitempty"`
+	replyContext
 }
 
 // DeclareVaillantCatalogueDecode registers retained reply decoding and explicitly
@@ -31,9 +32,9 @@ func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semd
 			return nil, err
 		}
 		if reply.Local != nil {
-			return decodeLocalCatalogue(*reply.Local, reply.Logical)
+			return decodeLocalCatalogue(*reply.Local, reply.replyContext, reply.Logical)
 		}
-		result, err := decodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Subselector, reply.Logical)
+		result, err := decodeVaillantCatalogue(reply.Primary, reply.Secondary, reply.Operation, reply.Subselector, reply.replyContext, reply.Logical)
 		if err != nil {
 			return nil, err
 		}
@@ -42,20 +43,23 @@ func DeclareVaillantCatalogueDecode(registry semdriver.NativeRegistry, node semd
 }
 
 // VaillantCatalogueReply carries the catalogue interpretation beside the input
-// bytes. Found reports whether a catalogue projection matched.
+// bytes. Found reports whether a catalogue projection matched. Reason says why
+// the reply gave no value for a field that the catalogue knows.
 type VaillantCatalogueReply struct {
 	Found  bool            `json:"found"`
 	Raw    []byte          `json:"raw"`
 	Decode json.RawMessage `json:"decode,omitempty"`
+	Reason string          `json:"reason,omitempty"`
 }
 
 // DecodeVaillantCatalogue interprets a retained logical reply. The operation
 // comes from the corresponding request, and the raw input is retained independently.
 func DecodeVaillantCatalogue(primary, secondary, operation byte, logical []byte) (VaillantCatalogueReply, error) {
-	return decodeVaillantCatalogue(primary, secondary, operation, nil, logical)
+	return decodeVaillantCatalogue(primary, secondary, operation, nil, replyContext{}, logical)
 }
 
-func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *byte, logical []byte) (VaillantCatalogueReply, error) {
+func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *byte,
+	context replyContext, logical []byte) (VaillantCatalogueReply, error) {
 	result := VaillantCatalogueReply{Raw: bytes.Clone(logical)}
 	if primary != 0xb5 {
 		return result, nil
@@ -128,6 +132,9 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 				Reason   string                `json:"reason,omitempty"`
 			}{reply.Row.Name, reply.Row.Level, reply.Fields, reply.Channels, string(reply.Reason)})
 		}
+	}
+	if !result.Found && err == nil {
+		err = decodeRemainingCatalogue(&result, secondary, operation, subselector, context, logical)
 	}
 	return result, err
 }

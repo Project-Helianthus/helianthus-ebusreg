@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `decode_vaillant_catalogue` decodes retained replies of B504, B505, B506,
+  B50E, B50F, B510, B511, B513, B514, B515, B51A, B51C, B51D, B520, B521, B522,
+  B525 and B531, and further operations of B503, B507, B509, B512 and B555. A
+  decode holds documented fields, catalogue views and candidate rows, each with
+  its grade and none selected among alternatives, beside the raw bytes; no
+  request is sent. The optional `family`, `variant`, `direction` and `register`
+  members narrow the candidates. A new `reason` member says why a reply gave no
+  value (`reply_too_short`, `reply_prefix_mismatch`, `reply_extent_unexpected`
+  or `field_position_unknown`). The `local` input also names the catalogues
+  `appliance_information`, `outdoor_module`, `fan_demand`, `pump_roles`,
+  `room_actions`, `holiday`, `legacy_timer` and `tunnel`.
 - Serve the standard eBUS services as read-only methods of the eBUS instance
   root node: `standard_services` (no argument), `standard_commands` (optional
   `pb`, 0 to 255), `standard_command` (`id`), `standard_decode` (`pb`, `sb`,

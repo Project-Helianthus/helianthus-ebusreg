@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -247,4 +248,59 @@ func TestSetHoldReadbackDecidesTheOutcome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The state poll keeps the hold offered after the reading of the acquisition
+// and of the register sweep has passed its own freshness.
+func TestSetHoldStaysOfferedAcrossStatePolls(t *testing.T) {
+	for _, family := range []string{"controller-700", "controller-720"} {
+		t.Run(family, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			controller := vetoController(2)
+			wire := controller.wire()
+			poller := settingPoller(ctx, wire, family, selectedZone)
+			poller.stateInterval = time.Minute
+			// The simulated clock stays behind the clock of the host.
+			start := time.Now().Add(-10 * time.Minute)
+			var elapsed time.Duration
+			poller.nowFn = func() time.Time { return start.Add(elapsed) }
+			session, _ := startSettingPoller(t, ctx, wire, poller, family, selectedZone)
+			for poll := 1; poll <= 4; poll++ {
+				elapsed = time.Duration(poll) * poller.stateInterval
+				before := len(wire.sentFrames())
+				poller.refreshState(ctx)
+				if !slices.ContainsFunc(wire.sentFrames()[before:], func(frame []byte) bool { return bytes.Equal(frame, readFrame(vetoState)) }) {
+					t.Fatalf("poll %d did not read the hold state", poll)
+				}
+				// The next poll may be late by most of an interval.
+				for _, late := range []time.Duration{0, 59 * time.Second} {
+					elapsed = time.Duration(poll)*poller.stateInterval + late
+					if published, err := poller.publishThermalGraph(); !published || err != nil {
+						t.Fatalf("publication %v, error %v", published, err)
+					}
+					if !holdAvailable(t, ctx, session) {
+						t.Fatalf("hold not offered at %v", elapsed)
+					}
+				}
+			}
+		})
+	}
+}
+
+func holdAvailable(t *testing.T, ctx context.Context, session semdriver.Session) bool {
+	t.Helper()
+	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, snap := range cut.Snapshots {
+		for _, capability := range snap.Capabilities {
+			if capability.Definition.ID == "thermal.capability.set_hold" && capability.Availability == semreg.AvailabilityAvailable {
+				return true
+			}
+		}
+	}
+	return false
 }

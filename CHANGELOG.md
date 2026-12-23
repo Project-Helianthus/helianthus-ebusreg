@@ -30,7 +30,10 @@
   offers no mode operation. A hold is the quick veto. Its write sequences come
   from published sources and are not confirmed on a bus. The zone facts
   `thermal.hold.state`, `thermal.hold.setpoint` and `thermal.hold.duration` show
-  it. Move `helianthus-semreg` to the version that admits these operations.
+  it. The state poll reads the hold state of a zone with a writable quick veto,
+  and that reading stays fresh for two state intervals, so the hold stays offered
+  between polls. Move `helianthus-semreg` to the version that admits these
+  operations.
 - Add `query.watch_summary` and `query.bus_protocol_specimens` to the eBUS query
   view. The first holds the summary of watched registers, the second the
   retained sample telegrams of every protocol family. The optional `family`

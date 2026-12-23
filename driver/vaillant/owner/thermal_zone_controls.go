@@ -17,6 +17,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/systemconfig"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/writes"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
@@ -95,6 +96,38 @@ func (p *vaillantSemanticPoller) thermalZoneControls(ctx context.Context, sessio
 		}
 	}
 	return modes, holds
+}
+
+// refreshZoneHoldState reads the quick veto state of a zone that can be offered
+// a hold. The register sweep alone does not renew the reading in time.
+func (p *vaillantSemanticPoller) refreshZoneHoldState(ctx context.Context, zone byte) {
+	p.mu.Lock()
+	session, target := p.installationSession, p.controller
+	p.mu.Unlock()
+	if p.bus == nil || p.reg == nil || session == nil || target == 0 {
+		return
+	}
+	witness := p.nativeDeviceWitness(target)
+	control := zoneControl{route: (boundControllerConfig{poller: p, target: target, authority: witness.IdentityAuthority}).route(), session: session, zone: zone}
+	if control.route.witness != witness || !control.route.current(ctx, control.selector(zoneQuickVetoTemp), true) {
+		return
+	}
+	p.readMu.Lock()
+	defer p.readMu.Unlock()
+	control.route.readSetting(ctx, p.bus, control.selector(zoneSpecialFunctionState))
+}
+
+// zoneHoldFreshnessLocked keeps the quick veto state of a zone with a writable
+// quick veto fresh from one state poll to the next, with one interval to spare.
+func (p *vaillantSemanticPoller) zoneHoldFreshnessLocked(selector input.B524Selector, witness registry.QualifiedIdentityWitness, fresh time.Duration) time.Duration {
+	if selector.Opcode != localZones.opcode || selector.Group != localZones.group || selector.Register != zoneSpecialFunctionState {
+		return fresh
+	}
+	setpoint := zoneControl{zone: selector.Instance}.selector(zoneQuickVetoTemp)
+	if p.controllerWriteWitnesses[setpoint].witness != witness {
+		return fresh
+	}
+	return max(fresh, 2*p.stateInterval)
 }
 
 // refuseSetting ends a request before anything is written. The operation

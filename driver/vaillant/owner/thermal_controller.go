@@ -60,6 +60,7 @@ func (p *vaillantSemanticPoller) retainControllerResult(request protocol.Frame, 
 		prior.result.AcquiredAt.After(result.AcquiredAt) {
 		return
 	}
+	fresh = p.zoneHoldFreshnessLocked(selector, witness, fresh)
 	state.samples[selector] = dhwThermalSample{witness: witness, source: request.Source, result: result, fresh: fresh}
 }
 

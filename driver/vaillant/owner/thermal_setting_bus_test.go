@@ -161,7 +161,8 @@ func sweepZoneStates(ctx context.Context, p *vaillantSemanticPoller, family stri
 		request := read.Request(zoneTestSource, zoneTestTarget)
 		request.FrameType = protocol.FrameTypeInitiatorTarget
 		if reply, err := p.bus.Send(ctx, request); err == nil && reply != nil {
-			p.observeSweptControllerRead(request, read, witness, reply.Data, p.now(), 5*time.Minute)
+			_, fresh := p.sweepFreshness(sweepWatch(sweepKey{zoneTestTarget, read.Selector}), read.Selector.Opcode)
+			p.observeSweptControllerRead(request, read, witness, reply.Data, p.now(), fresh)
 		}
 	}
 }
@@ -177,7 +178,12 @@ func startSettingSession(t *testing.T, ctx context.Context, wire *zoneWire, fami
 // startSettingOwner also returns the poller behind the session.
 func startSettingOwner(t *testing.T, ctx context.Context, wire *zoneWire, family string, zones ...byte) (semdriver.Session, *vaillantSemanticPoller) {
 	t.Helper()
-	poller := settingPoller(ctx, wire, family, zones...)
+	return startSettingPoller(t, ctx, wire, settingPoller(ctx, wire, family, zones...), family, zones...)
+}
+
+// startSettingPoller starts the session of a prepared poller.
+func startSettingPoller(t *testing.T, ctx context.Context, wire *zoneWire, poller *vaillantSemanticPoller, family string, zones ...byte) (semdriver.Session, *vaillantSemanticPoller) {
+	t.Helper()
 	poller.thermalGraph = &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
 	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1), acquire: func(ctx context.Context) {
 		poller.readDhwUint16(ctx, dhwOperationMode)

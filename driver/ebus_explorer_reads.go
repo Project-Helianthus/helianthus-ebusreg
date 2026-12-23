@@ -130,6 +130,16 @@ func (f *Factory) ExplorerIdentificationChunk(key string, ctx context.Context, s
 	return acquired.ExplorerIdentificationChunk(dispatch, source, target, chunk)
 }
 
+// explorerIdentify sends one identification request (07 04) to target for the device record.
+func (f *Factory) explorerIdentify(key string, ctx context.Context, source, target byte) ([]byte, error) {
+	acquired, dispatch, cancel, err := f.explorerAcquisition(key, ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	return acquired.ExplorerIdentification(dispatch, source, target)
+}
+
 type explorerAdmitted struct {
 	acquired *owner.Acquisition
 	dispatch context.Context

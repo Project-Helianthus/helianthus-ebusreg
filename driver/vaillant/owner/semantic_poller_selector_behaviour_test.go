@@ -654,6 +654,7 @@ func TestVaillantOwnerRefreshDiscoveryPrimesDHWBeforeStartupZoneScan(t *testing.
 		return &protocol.Frame{Data: data}, nil
 	}
 
+	poller.startupPrimingBudget = testStartupPrimingBudget
 	poller.refreshDiscovery(context.Background())
 
 	if len(selectors) == 0 {

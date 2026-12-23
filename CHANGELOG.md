@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- CI: the tests run in three parts side by side, and the job `test` reports
+  their result. A package whose product code starts no goroutine runs without
+  the race detector, except its tests that start one; `driver`,
+  `driver/vaillant/owner`, `driver/replay` and `registry` keep it for all tests.
+  `scripts/ci_test_parts.py check` fails unless every listed test runs exactly
+  once. Tests that only waited for real time set shorter waits.
 - Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
   the eBUS instance root node. It reads the identification, the B509 registers
   `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to

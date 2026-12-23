@@ -101,6 +101,7 @@ func TestStartupAdmissionSelectsAndProbesBeforeBinding(t *testing.T) {
 				`{"broadcast_listen":true,"scan":true,"startup_probe_targets":[8]}`, stream, func(frame protocol.Frame) []byte {
 					return []byte{1, 'D', 'E', 'V', '0', '8', 1, 0, 1, 0}
 				})
+			built.listenWarmup = testListenWarmup
 			hintRead := make(chan struct{})
 			hint := func() (byte, bool) {
 				close(hintRead)

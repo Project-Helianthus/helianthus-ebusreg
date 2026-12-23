@@ -221,6 +221,9 @@ type vaillantSemanticPoller struct {
 	// nil waits on the wall clock. Offline scenarios keep pauses on a
 	// simulated clock.
 	pauseFn func(context.Context, time.Duration) bool
+	// startupPrimingBudget shortens the startup priming retries for an
+	// offline scenario; zero keeps semanticStartupPrimingBudget.
+	startupPrimingBudget time.Duration
 
 	// b524WidthMismatchLoggedAt holds, per logged selector, when the last
 	// width mismatch line was written.

@@ -98,9 +98,13 @@ func (f *busFixture) admit(source, companion byte) {
 	}
 }
 
+// busDiscoveryWindow ends a discovery step. The scripted wire never completes
+// the startup priming, which retries until the step ends.
+const busDiscoveryWindow = 2 * time.Second
+
 func (f *busFixture) discover() {
 	f.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), steppedRefreshWatchdog)
+	ctx, cancel := context.WithTimeout(context.Background(), busDiscoveryWindow)
 	defer cancel()
 	if err := f.instance.RunRefreshStep(ctx, "discovery"); err != nil {
 		f.t.Fatal(err)

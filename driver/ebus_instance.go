@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -29,6 +30,10 @@ type instance struct {
 	// enh is set for an owned ENH connection: once it is fenced the connection is closed for good, so the
 	// instance cannot be admitted again and is rebuilt instead.
 	enh *enhShutdown
+
+	// listenWarmup and passiveRecoveryHysteresis shorten waits for a test; zero keeps the product waits.
+	listenWarmup              time.Duration
+	passiveRecoveryHysteresis time.Duration
 
 	// beforeCloseOutcome is a test barrier between the close step's timeout and the sample of the shutdown outcome.
 	beforeCloseOutcome func()

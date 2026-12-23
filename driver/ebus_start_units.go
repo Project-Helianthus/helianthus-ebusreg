@@ -88,12 +88,15 @@ func (units *startupUnits) fail(name string, err error) func() {
 }
 
 func (i *instance) startInstancePassiveLane(ctx context.Context, cfg owner.Config, substrate owner.Substrate, acquired *owner.Acquisition) (*passiveLane, error) {
-	lane, err := startPassiveLane(ctx, cfg, substrate, acquired)
+	lane, err := startPassiveLane(ctx, cfg, substrate, acquired, i.passiveRecoveryHysteresis)
 	if err == nil && i.factory.ownedTransport {
 		lane, err = startOwnedBroadcastRouting(ctx, cfg, substrate, lane)
 	}
 	if err == nil && lane == nil && substrate.PassiveTransport != nil {
 		lane, err = startReportingSourceLane(ctx, cfg, substrate)
+	}
+	if lane != nil {
+		lane.listenWarmup = i.listenWarmup
 	}
 	return lane, err
 }

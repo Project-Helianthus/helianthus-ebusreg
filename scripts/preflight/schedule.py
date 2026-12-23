@@ -51,7 +51,7 @@ PUBLIC_REPOSITORIES = {
 }
 
 RETAINED_COMMANDS = {
-    "test": "go test -race -count=1 -timeout 40m ./...",
+    "test": "python3 scripts/ci_test_parts.py run --part all",
     "size-ratchet": "python3 scripts/check_size_ratchet.py",
     "behavior-names": "python3 scripts/check_behavior_names.py --check",
     "readability": "python3 scripts/check_go_lint_baseline.py --check",

@@ -47,6 +47,7 @@ func TestOwnedPassiveBroadcastReachesEnergyStoreAndSink(t *testing.T) {
 func testOwnedPassiveBroadcast(t *testing.T, options string) {
 	t.Helper()
 	built, session := constructSubstrateFixture(t, NewFactory(), "broadcast", passiveFixtureTransport, options)
+	built.listenWarmup = testListenWarmup
 	active, activePeer := net.Pipe()
 	passive, passivePeer := net.Pipe()
 	for _, conn := range []net.Conn{active, activePeer, passive, passivePeer} {

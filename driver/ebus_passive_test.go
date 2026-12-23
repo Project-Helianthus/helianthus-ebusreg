@@ -32,6 +32,7 @@ func TestFactoryPassiveLaneFeedsScheduledReadsAndAppliesExternalWritePolicy(t *t
 		engine.ObserveFirstExternalWritePolicyInvalidateOnly,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			testPassiveScheduledPressure(t, policy)
 		})
 	}
@@ -44,6 +45,7 @@ func testPassiveScheduledPressure(t *testing.T, policy engine.ObserveFirstExtern
 	options := bytes.ReplaceAll([]byte(passiveStateOptions), []byte("record_only"), []byte(policy))
 	options = append(options[:len(options)-1], `,"startup_source_override":49}`...)
 	f := constructPassiveFixture(t, string(options), passiveFixtureTransport, stream)
+	f.built.passiveRecoveryHysteresis = time.Second
 	f.built.HoldPolling()
 	f.built.SetPollTiming(time.Now, func(context.Context, time.Duration) bool { return true })
 	startSteppedPassFixture(t, f.built, f.session)
@@ -237,6 +239,7 @@ func TestFactoryOwnedPassiveLaneDialsOnceAndReleasesConnection(t *testing.T) {
 		return active, nil
 	}
 	f.built.HoldPolling()
+	f.built.listenWarmup = testListenWarmup
 	startSteppedPassFixture(t, f.built, f.session)
 	if f.built.passive == nil || f.dials.Load() != 1 {
 		t.Fatalf("owned passive startup: lane=%v dials=%d", f.built.passive != nil, f.dials.Load())

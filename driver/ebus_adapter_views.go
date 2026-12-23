@@ -2,6 +2,7 @@ package driver
 
 import (
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
@@ -17,7 +18,8 @@ type AdapterDiagnostics struct {
 	carry   *adaptermux.Carry
 }
 
-// AdapterTxnSnapshot holds transaction counters and inactive reason counts.
+// AdapterTxnSnapshot holds transaction counters, inactive reason counts and bus access totals.
+// Its maps are copies that the caller owns.
 type AdapterTxnSnapshot struct {
 	SynSuppressedPreEcho               uint64
 	SynSeenDuringGrantWindow           uint64
@@ -30,6 +32,19 @@ type AdapterTxnSnapshot struct {
 	ForeignInitiatorReleases           uint64
 	EscapePairLeadFailures             uint64
 	EscapePairSuffixFailures           uint64
+	// SessionDiscontinuities is keyed by consumer session: "gateway", "passive" and the number of each
+	// connected external session. The entry of an external session ends with its session.
+	SessionDiscontinuities map[string]uint64
+	UpstreamReconnects     uint64
+	// ContendedSelections is keyed by the winning side: "gateway" or "external".
+	ContendedSelections map[string]uint64
+	// RetainedBids is keyed by how a kept bid ended: "granted" or "not_granted".
+	RetainedBids map[string]uint64
+	// StartHandoffs is keyed by initiator.
+	StartHandoffs map[byte]uint64
+	// ResponderEvents is keyed by local responder event: "late", "stage_discard", "stale", "window_send",
+	// "nack", "retransmit" or "competing".
+	ResponderEvents map[string]uint64
 }
 
 // V8AdminEvent describes a classifier event using string labels for its kind and FSM state.
@@ -151,7 +166,34 @@ func (d AdapterDiagnostics) CumulativeActiveTxnSnapshot() AdapterTxnSnapshot {
 		ForeignInitiatorReleases:           snapshot.ForeignInitiatorReleases,
 		EscapePairLeadFailures:             snapshot.EscapePairLeadFailures,
 		EscapePairSuffixFailures:           snapshot.EscapePairSuffixFailures,
+		SessionDiscontinuities:             copyAdapterCounts(snapshot.SessionDiscontinuities),
+		UpstreamReconnects:                 snapshot.UpstreamReconnects,
+		ContendedSelections: map[string]uint64{
+			"gateway":  snapshot.ContendedSelectionsGatewayWon,
+			"external": snapshot.ContendedSelectionsExternalWon,
+		},
+		RetainedBids: map[string]uint64{
+			"granted":     snapshot.RetainedBidsGranted,
+			"not_granted": snapshot.RetainedBidsNotGranted,
+		},
+		StartHandoffs: copyAdapterCounts(snapshot.StartHandoffs),
+		ResponderEvents: map[string]uint64{
+			"late":          snapshot.Responder.Late,
+			"stage_discard": snapshot.Responder.StageDiscard,
+			"stale":         snapshot.Responder.Stale,
+			"window_send":   snapshot.Responder.WindowSend,
+			"nack":          snapshot.Responder.Nack,
+			"retransmit":    snapshot.Responder.Retransmit,
+			"competing":     snapshot.Responder.Competing,
+		},
 	}
+}
+
+// copyAdapterCounts returns a copy that is never nil.
+func copyAdapterCounts[K comparable](counts map[K]uint64) map[K]uint64 {
+	out := make(map[K]uint64, len(counts))
+	maps.Copy(out, counts)
+	return out
 }
 
 // LiveEscapePairFailures returns the current lead and suffix failure counts and the carry's generation number.

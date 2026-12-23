@@ -284,7 +284,7 @@ func TestZoneTemperatureMethodReportsRefusalAndUnchangedReadback(t *testing.T) {
 			poller := h.factory.poller
 			witness := poller.nativeDeviceWitness(zoneTestTarget)
 			writer := boundControllerConfig{poller: poller, target: zoneTestTarget, authority: witness.IdentityAuthority}
-			err := writer.SetControllerConfig(h.ctx, "set_zone_config", &zone, "heating_zone_room_manual_temperature_setpoint", "21.5")
+			_, err := writer.SetControllerConfig(h.ctx, "set_zone_config", &zone, "heating_zone_room_manual_temperature_setpoint", "21.5")
 			if !tc.check(err) {
 				t.Fatalf("method = %v; frames %x", err, h.regulator.wire.sentFrames())
 			}

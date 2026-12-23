@@ -131,6 +131,8 @@ func (p *vaillantSemanticPoller) fallbackDiscoveryAllowed(controller byte) bool 
 }
 
 func (p *vaillantSemanticPoller) refreshDiscovery(ctx context.Context) {
+	// Heat pumps and function modules need no B524 root: register them on every path.
+	defer p.registerBusDevices()
 	// Regulator capability is always recomputed, even when no B524 root is found.
 	regCap := p.findRegulatorCapability()
 	boilerAddress := p.findBoilerAddress()

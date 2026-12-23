@@ -307,3 +307,129 @@ func TestNativePointIdentityUsesCompleteAuthority(t *testing.T) {
 		})
 	}
 }
+
+// One device keeps one node name. Each step changes one field of the identity.
+func TestVaillantBusDeviceNameFollowsIdentity(t *testing.T) {
+	p := &vaillantSemanticPoller{}
+	name := func(class string, target byte, deviceID, serial string) semreg.ResourceID {
+		return p.busDeviceName(class, target, busIdentity{manufacturer: "VAILLANT", deviceID: deviceID, serial: serial})
+	}
+	const module, other = "function_module_vr_70", "function_module_vr_71"
+	first := name(module, 0x52, "VR_70", "test-one")
+	if moved := name(module, 0x53, "VR_70", "test-one"); moved != first {
+		t.Fatalf("moved device = %s, want %s", moved, first)
+	}
+	seen := map[semreg.ResourceID]string{first: "first"}
+	distinct := func(change string, got semreg.ResourceID) {
+		t.Helper()
+		if previous, ok := seen[got]; ok {
+			t.Fatalf("%s reused the name %s of %s", change, got, previous)
+		}
+		seen[got] = change
+	}
+	distinct("another serial", name(module, 0x53, "VR_70", "test-two"))
+	distinct("another device", name(module, 0x53, "VR_71", "test-one"))
+	distinct("another class", name(other, 0x53, "VR_70", "test-one"))
+
+	positioned := name(module, 0x26, "VR_70", "")
+	if positioned != "native.function_module_vr_70.address_26" || name(module, 0x26, "VR_70", "") != positioned {
+		t.Fatalf("name without a serial = %s", positioned)
+	}
+	distinct("no serial", positioned)
+	distinct("another position without a serial", name(module, 0x27, "VR_70", ""))
+	distinct("another device without a serial", name(module, 0x26, "VR_71", ""))
+	distinct("another class without a serial", name(other, 0x26, "VR_70", ""))
+	if late := name(module, 0x26, "VR_70", "test-late"); late != positioned {
+		t.Fatalf("late serial = %s, want %s", late, positioned)
+	}
+	if moved := name(module, 0x28, "VR_70", "test-late"); moved != positioned {
+		t.Fatalf("moved after a late serial = %s, want %s", moved, positioned)
+	}
+	// The other device at this position already holds the suffix 2.
+	if next := name(module, 0x26, "VR_70", ""); next != positioned+".3" {
+		t.Fatalf("new device at the old position = %s", next)
+	}
+}
+
+func TestVaillantBusDeviceCommandRequiresTheSameIdentity(t *testing.T) {
+	const target = 0x52
+	module := registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "VR_70", SerialNumber: "test-module"}
+	raw := &acquisitionTransport{done: make(chan struct{})}
+	t.Cleanup(func() { _ = raw.Close() })
+	p := &vaillantSemanticPoller{
+		reg: newTestRegistry(module), source: 0x31,
+		installationCtx: context.Background(), bus: protocol.NewBus(raw, protocol.BusConfig{}, 1),
+	}
+	var devices []NativeDevice
+	p.registerNativeDevice = func(current NativeDevice) error { devices = append(devices, current); return nil }
+	p.registerBusDevices()
+	if len(devices) != 1 || devices[0].ModuleFamily != 3 || devices[0].HeatPump || devices[0].PointSample != nil {
+		t.Fatalf("function module devices = %+v", devices)
+	}
+	route := devices[0].Command
+	access, err := route(context.Background())
+	if err != nil || access.Source != 0x31 || access.Target != target {
+		t.Fatalf("command route = %+v, %v", access, err)
+	}
+	// The guard refuses before the bus is asked: a bus failure wraps the same
+	// sentinel and adds its own text.
+	refusedByRoute := func(access native.DeviceAccess, frame protocol.Frame) {
+		t.Helper()
+		_, err := access.Send(context.Background(), frame)
+		if !errors.Is(err, errDeviceCommandRoute) || err.Error() != errDeviceCommandRoute.Error() {
+			t.Fatalf("frame %+v reached the bus or was refused with %v", frame, err)
+		}
+	}
+	refusedByRoute(access, protocol.Frame{Source: 0x33, Target: target, Primary: 0xb5, Secondary: 0x23})
+	refusedByRoute(access, protocol.Frame{Source: 0x31, Target: 0x26, Primary: 0xb5, Secondary: 0x23})
+	p.SetSourceAndCompanion(0x33, 0)
+	refusedByRoute(access, protocol.Frame{Source: 0x31, Target: target, Primary: 0xb5, Secondary: 0x23})
+	if access, err = route(context.Background()); err != nil || access.Source != 0x33 {
+		t.Fatalf("command route after the source changed = %+v, %v", access, err)
+	}
+	p.reg = newTestRegistry(module)
+	if _, err := route(context.Background()); err != nil {
+		t.Fatalf("the same identity was refused: %v", err)
+	}
+	for field, change := range map[string]func(*registry.DeviceInfo){
+		"manufacturer": func(info *registry.DeviceInfo) { info.Manufacturer = "Other" },
+		"device":       func(info *registry.DeviceInfo) { info.DeviceID = "VR_71" },
+		"serial":       func(info *registry.DeviceInfo) { info.SerialNumber = "replacement" },
+		"no serial":    func(info *registry.DeviceInfo) { info.SerialNumber = "" },
+		"address":      func(info *registry.DeviceInfo) { info.Address = 0x26 },
+	} {
+		changed := module
+		change(&changed)
+		p.reg = newTestRegistry(changed)
+		if _, err := route(context.Background()); !errors.Is(err, errDeviceCommandRoute) {
+			t.Fatalf("changed %s refused with %v", field, err)
+		}
+		refusedByRoute(access, protocol.Frame{Source: 0x33, Target: target, Primary: 0xb5, Secondary: 0x23})
+	}
+}
+
+// The symbolic write is offered on the controller and the boiler nodes as well.
+func TestVaillantControllerAndBoilerHaveCommandRoutes(t *testing.T) {
+	const controller, boiler = 0x15, 0x08
+	p := &vaillantSemanticPoller{
+		reg: newTestRegistry(
+			registry.DeviceInfo{Address: controller, Manufacturer: "Vaillant", DeviceID: "test-controller", SerialNumber: "test-controller"},
+			registry.DeviceInfo{Address: boiler, Manufacturer: "Vaillant", DeviceID: "test-boiler", SerialNumber: "test-boiler"},
+		),
+		controller: controller, boilerAddress: boiler, source: 0x31, installationCtx: context.Background(),
+	}
+	var targets []byte
+	p.registerNativeDevice = func(device NativeDevice) error {
+		access, err := device.Command(context.Background())
+		if err != nil || access.Source != 0x31 || device.HeatPump || device.ModuleFamily != 0 {
+			t.Fatalf("command route = %+v, %+v, %v", access, device, err)
+		}
+		targets = append(targets, access.Target)
+		return nil
+	}
+	draft := p.thermalDraftLocked()
+	p.registerNativeDevices(draft, p.thermalStatement(draft))
+	if string(targets) != string([]byte{controller, boiler}) {
+		t.Fatalf("devices with a command route = %x", targets)
+	}
+}

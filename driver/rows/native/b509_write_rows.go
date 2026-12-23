@@ -12,41 +12,6 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-// DeclareBoilerPhoneWrite exposes the eight-byte B509 installer phone field on a boiler
-// whose documented register map includes that field.
-func DeclareBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
-	// protocols/vaillant/ebus-vaillant-b509-boiler-register-map.md
-	return registry.Method(node, semdriver.MethodSpec{
-		Local: "set_installer_phone_number", Schema: "ebusreg.installer_phone_write", Scope: scope,
-	}, func(ctx context.Context, input []byte) ([]byte, error) {
-		const width = 8
-		var data []byte
-		if err := json.Unmarshal(input, &data); err != nil {
-			return nil, err
-		}
-		if len(data) != width {
-			return nil, fmt.Errorf("B509: installer phone field requires %d bytes", width)
-		}
-		frame := protocol.Frame{
-			FrameType: protocol.FrameTypeInitiatorTarget, Source: source, Target: target,
-			Primary: 0xb5, Secondary: 9, Data: append([]byte{0x0e, 0x81, 0x04}, data...),
-		}
-		if _, err := send(ctx, frame); err != nil {
-			return nil, err
-		}
-		frame.Data = []byte{0x0d, 0x81, 0x04}
-		reply, err := send(ctx, frame)
-		if err != nil {
-			return nil, err
-		}
-		if reply == nil || !matchesBoilerPhoneReply(reply.Data, data) {
-			return nil, fmt.Errorf("B509: installer phone readback mismatch")
-		}
-		return json.Marshal(data)
-	})
-}
-
 // EncodeBoilerPhoneNumber encodes the pre-port B509 installer phone value.
 func EncodeBoilerPhoneNumber(text string) ([]byte, string, error) {
 	var digits []byte
@@ -69,9 +34,11 @@ func EncodeBoilerPhoneNumber(text string) ([]byte, string, error) {
 	return payload, string(digits), nil
 }
 
-// DeclareQualifiedBoilerPhoneWrite preserves the pre-port text argument on a resolved boiler.
+// DeclareQualifiedBoilerPhoneWrite preserves the pre-port text argument on a resolved boiler
+// whose documented register map includes the eight-byte installer phone field.
 func DeclareQualifiedBoilerPhoneWrite(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	resolve func(context.Context) (BoilerConfigAccess, error)) error {
+	// protocols/vaillant/ebus-vaillant-b509-boiler-register-map.md
 	return registry.Method(node, semdriver.MethodSpec{
 		Local: "set_installer_phone_number", Schema: "ebusreg.boiler_phone_number", Scope: scope,
 	}, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -129,22 +96,15 @@ func matchesBoilerPhoneReply(reply, expected []byte) bool {
 	}
 }
 
-// DeclareBoilerConfigWrites exposes the documented numeric boiler settings.
-// The 0x4904 alias requires a resolved device contract before it can be exposed.
-func DeclareBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
-	return DeclareQualifiedBoilerConfigWrites(registry, node, scope, func(context.Context) (BoilerConfigAccess, error) {
-		return BoilerConfigAccess{Source: source, Target: target, Send: send}, nil
-	})
-}
-
 // BoilerConfigAccess is one resolved source and boiler target for a numeric setting exchange.
 type BoilerConfigAccess struct {
 	Source, Target byte
 	Send           func(context.Context, protocol.Frame) (*protocol.Frame, error)
 }
 
-// DeclareQualifiedBoilerConfigWrites resolves the qualified target for each invocation.
+// DeclareQualifiedBoilerConfigWrites exposes the documented numeric boiler settings and resolves
+// the qualified target for each invocation.
+// The 0x4904 alias requires a resolved device contract before it can be exposed.
 func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	resolve func(context.Context) (BoilerConfigAccess, error)) error {
 	for _, row := range boilerConfigWriteRows {

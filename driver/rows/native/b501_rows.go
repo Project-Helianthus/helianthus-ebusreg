@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
@@ -55,7 +54,7 @@ func decodeLegacyReply(secondary byte) (json.RawMessage, error) {
 
 // DeclareLegacySymbolicWrite exposes the B501 symbolic write envelope with caller-supplied data.
 func DeclareLegacySymbolicWrite(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
+	route DeviceRoute) error {
 	return registry.Method(node, semdriver.MethodSpec{
 		Local: "write_legacy_symbolic", Schema: "ebusreg.b501_symbolic_write", Scope: scope,
 	}, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -70,10 +69,7 @@ func DeclareLegacySymbolicWrite(registry semdriver.NativeRegistry, node semdrive
 			return nil, fmt.Errorf("B501: a symbolic address and write data are required")
 		}
 		payload := binary.LittleEndian.AppendUint16([]byte{0xc0, 0}, *args.Address)
-		reply, err := send(ctx, protocol.Frame{
-			FrameType: protocol.FrameTypeInitiatorTarget, Source: source, Target: target,
-			Primary: 0xb5, Secondary: 1, Data: append(payload, args.Data...),
-		})
+		reply, err := route.command(ctx, 1, append(payload, args.Data...))
 		if err != nil {
 			return nil, err
 		}

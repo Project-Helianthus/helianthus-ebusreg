@@ -9,6 +9,27 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// DeviceAccess is the route of one command to a resolved device, read when the command is called.
+type DeviceAccess struct {
+	Source, Target byte
+	Send           func(context.Context, protocol.Frame) (*protocol.Frame, error)
+}
+
+// DeviceRoute resolves the current route of a device. It fails when no frame may be sent to it.
+type DeviceRoute func(context.Context) (DeviceAccess, error)
+
+// command sends one Vaillant service request on the route that is current now.
+func (route DeviceRoute) command(ctx context.Context, secondary byte, data []byte) (*protocol.Frame, error) {
+	access, err := route(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return access.Send(ctx, protocol.Frame{
+		FrameType: protocol.FrameTypeInitiatorTarget, Source: access.Source, Target: access.Target,
+		Primary: 0xb5, Secondary: secondary, Data: data,
+	})
+}
+
 type vaillantWriteRow struct {
 	name          string
 	secondary     byte
@@ -42,9 +63,9 @@ var moduleWrites = map[byte]vaillantWriteRow{
 
 // DeclareHeatPumpWrites exposes the B512 output commands and power-limit query on a resolved heat-pump node.
 func DeclareHeatPumpWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
+	route DeviceRoute) error {
 	for _, row := range heatPumpWrites {
-		if err := row.declare(registry, node, scope, source, target, send); err != nil {
+		if err := row.declare(registry, node, scope, route); err != nil {
 			return err
 		}
 	}
@@ -53,12 +74,12 @@ func DeclareHeatPumpWrites(registry semdriver.NativeRegistry, node semdriver.Nod
 
 // DeclareModuleWrites exposes the B523 relay, PWM and mixer commands for the resolved module family.
 func DeclareModuleWrites(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	family, source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
+	family byte, route DeviceRoute) error {
 	row, ok := moduleWrites[family]
 	if !ok {
 		return fmt.Errorf("B523: unknown module family %d", family)
 	}
-	if err := row.declare(registry, node, scope, source, target, send); err != nil {
+	if err := row.declare(registry, node, scope, route); err != nil {
 		return err
 	}
 	circuits := byte(2)
@@ -69,11 +90,11 @@ func DeclareModuleWrites(registry semdriver.NativeRegistry, node semdriver.NodeR
 		name: "set_module_mixer", secondary: 0x23, operation: 2, width: 3, feedbackWidth: 2,
 		valid: func(data []byte) bool { return data[0] < circuits && data[1] <= 5 },
 	}
-	return mixer.declare(registry, node, scope, source, target, send)
+	return mixer.declare(registry, node, scope, route)
 }
 
 func (row vaillantWriteRow) declare(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) error {
+	route DeviceRoute) error {
 	return registry.Method(node, semdriver.MethodSpec{
 		Local: semdriver.MemberID(row.name), Schema: "ebusreg.vaillant_output_write", Scope: scope,
 	}, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -84,10 +105,7 @@ func (row vaillantWriteRow) declare(registry semdriver.NativeRegistry, node semd
 		if len(data) != row.width || (row.valid != nil && !row.valid(data)) {
 			return nil, fmt.Errorf("%s: invalid output arguments", row.name)
 		}
-		reply, err := send(ctx, protocol.Frame{
-			FrameType: protocol.FrameTypeInitiatorTarget, Source: source, Target: target,
-			Primary: 0xb5, Secondary: row.secondary, Data: append([]byte{row.operation}, data...),
-		})
+		reply, err := route.command(ctx, row.secondary, append([]byte{row.operation}, data...))
 		if err != nil {
 			return nil, err
 		}

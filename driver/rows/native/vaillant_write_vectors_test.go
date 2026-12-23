@@ -42,9 +42,9 @@ func TestVaillantOutputWriteRows(t *testing.T) {
 		}
 		var err error
 		if tc.module == 0 {
-			err = DeclareHeatPumpWrites(registry, semdriver.NodeRef{}, "device", 1, 2, send)
+			err = DeclareHeatPumpWrites(registry, semdriver.NodeRef{}, "device", fixedRoute(1, 2, send))
 		} else {
-			err = DeclareModuleWrites(registry, semdriver.NodeRef{}, "device", tc.module, 1, 2, send)
+			err = DeclareModuleWrites(registry, semdriver.NodeRef{}, "device", tc.module, fixedRoute(1, 2, send))
 		}
 		method := registry.methods[tc.name]
 		if err != nil || sends != 0 || method == nil {
@@ -103,7 +103,7 @@ func TestVaillantModuleMixerWrite(t *testing.T) {
 			}
 			return &protocol.Frame{Data: feedback}, nil
 		}
-		if err := DeclareModuleWrites(registry, semdriver.NodeRef{}, "device", family, 1, 2, send); err != nil {
+		if err := DeclareModuleWrites(registry, semdriver.NodeRef{}, "device", family, fixedRoute(1, 2, send)); err != nil {
 			t.Fatal(err)
 		}
 		method := registry.methods["set_module_mixer"]
@@ -145,7 +145,7 @@ func TestVaillantLegacySymbolicWriteEnvelope(t *testing.T) {
 		}
 		return &protocol.Frame{Data: reply}, nil
 	}
-	if err := DeclareLegacySymbolicWrite(reg, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+	if err := DeclareLegacySymbolicWrite(reg, semdriver.NodeRef{}, "device", fixedRoute(1, 2, send)); err != nil {
 		t.Fatal(err)
 	}
 	method := reg.methods["write_legacy_symbolic"]
@@ -161,5 +161,11 @@ func TestVaillantLegacySymbolicWriteEnvelope(t *testing.T) {
 	var raw []byte
 	if err != nil || sends != 1 || json.Unmarshal(out, &raw) != nil || !bytes.Equal(raw, reply) {
 		t.Fatalf("symbolic reply %s, error %v, requests %d", out, err, sends)
+	}
+}
+
+func fixedRoute(source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) DeviceRoute {
+	return func(context.Context) (DeviceAccess, error) {
+		return DeviceAccess{Source: source, Target: target, Send: send}, nil
 	}
 }

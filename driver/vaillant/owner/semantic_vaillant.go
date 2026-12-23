@@ -104,6 +104,8 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 type vaillantSemanticPoller struct {
 	registerSweep        registerSweepState
 	registerNativeDevice func(NativeDevice) error
+	busDeviceMu          sync.Mutex
+	busDeviceNames       []busDeviceName
 
 	scheduler *engine.SemanticReadScheduler
 	tasks     *semanticTaskScheduler

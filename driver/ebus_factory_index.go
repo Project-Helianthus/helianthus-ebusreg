@@ -110,7 +110,7 @@ vaillant/heat/feeds_zone.go FoXLLzd8lU7ektKmr/EhVjQV7ks9HyoDSgNACM5Bb70 ZoneFeed
 vaillant/heat/held_records.go lQWLH2u/lQLMPiOVYaqUP3ySDWEsk5nnu8Iw+ksL78I
 vaillant/heat/program_publication.go UXGGK56ldVk6gbEoazF6UauRW1VtNDQ9/mnF6pV4e+U programWeekdays
 vaillant/heat/published_resources.go Mk+GUbdLNFvpmXZBSkBB/ptI9+ZJ1fbCWcvFx1vSxD8
-vaillant/heat/publisher.go uvoSkgOTY2MRutS8zAToldDr6kkiw1jG0sZbBQGyTHk
+vaillant/heat/publisher.go hL2D7W4Xd2o0YXpu0OERi9uU3HgPU8KuNH8E73ZvNdI
 vaillant/heat/relations.go gzoKpirg1OIjclM3Utm/UER8kyWBaZT0EC5RbktUpuY
 vaillant/heat/resources.go 0nta1yAXR/oFg9e4/gFD/vr7rWyfesxSTydO+8Ncvpo DeviceResource
 vaillant/heat/zone_settings.go 0oiVtDAHA3dbYJ4p+LN0dEB1H+zEMGftUVwgsJlBUw0 zoneSettingKinds

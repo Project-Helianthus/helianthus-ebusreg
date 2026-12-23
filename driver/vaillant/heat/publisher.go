@@ -117,12 +117,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			return
 		}
 		if batch.Sequence == "1" {
-			batch.SourceUpserts = []semreg.SourceDescriptor{{
-				SourceID: source, SourceEpochID: epoch, ProtocolID: "ebus.native",
-				ProfileID: "ebusreg.vaillant.thermal", ProfileVersion: "1",
-				RegistryEvidence: evidenceRef(index.rootEvidence), StartedAt: batch.ObservedAt,
-				State: semreg.SourceCurrent, Revision: "1",
-			}}
+			batch.SourceUpserts = []semreg.SourceDescriptor{thermalSource(batch, evidenceRef(index.rootEvidence))}
 		}
 		binding := rootBinding(index.root)
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
@@ -130,11 +125,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		if buildErr != nil {
 			return
 		}
-		batch.BindingUpserts = []semreg.NativeBinding{{
-			BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID,
-			SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration,
-			NativeResource: evidenceRef(index.rootEvidence), State: semreg.BindingCurrent, Revision: "1",
-		}}
+		batch.BindingUpserts = []semreg.NativeBinding{thermalRootBinding(batch, binding, evidenceRef(index.rootEvidence))}
 		root := index.root
 		links := []semreg.IdentityLink{{
 			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
@@ -216,6 +207,25 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	boiler.commit(&p.boiler)
 	committed = true
 	return false, nil
+}
+
+// thermalSource describes the source of a batch, which its first batch declares.
+func thermalSource(batch *semreg.PublicationBatch, evidence semreg.EvidenceRef) semreg.SourceDescriptor {
+	return semreg.SourceDescriptor{
+		SourceID: batch.SourceID, SourceEpochID: batch.SourceEpochID, ProtocolID: "ebus.native",
+		ProfileID: "ebusreg.vaillant.thermal", ProfileVersion: "1",
+		RegistryEvidence: evidence, StartedAt: batch.ObservedAt,
+		State: semreg.SourceCurrent, Revision: "1",
+	}
+}
+
+// thermalRootBinding is the current binding of the root resource.
+func thermalRootBinding(batch *semreg.PublicationBatch, binding semreg.NativeBindingID, evidence semreg.EvidenceRef) semreg.NativeBinding {
+	return semreg.NativeBinding{
+		BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID,
+		SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration,
+		NativeResource: evidence, State: semreg.BindingCurrent, Revision: "1",
+	}
 }
 
 func (p *Publisher) commitZoneSettings(settings map[zoneSettingKey]managedSetting, capabilities map[zoneSettingRef]semreg.CapabilityInstance) {

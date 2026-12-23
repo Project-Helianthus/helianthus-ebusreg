@@ -3,25 +3,23 @@ package owner
 import (
 	"context"
 	"errors"
-	"sync"
 
 	b503 "github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
 
-	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
 const (
-	historyKindError          = "error"
-	historyKindService        = "service"
-	historyAmbiguityUnknown   = "unknown"
-	historyCodeDecode         = "decode"
-	historyCodeTransport      = "transport"
-	historyCodeEcho           = "echo"
-	historyListDefault        = 5
-	historyListMinimum        = 1
-	historyListMaximum        = 16
-	historyQualificationLevel = "Unknown"
+	historyKindError     = "error"
+	historyKindService   = "service"
+	historyCodeDecode    = "decode"
+	historyCodeTransport = "transport"
+	historyCodeEcho      = "echo"
+	historyListDefault   = 5
+	historyListMinimum   = 1
+	historyListMaximum   = 16
+	// historyRecordLength is the length of the category-form record, which carries no index echo.
+	historyRecordLength = 8
 )
 
 var (
@@ -46,11 +44,9 @@ func readErrorHistoryList(ctx context.Context, dispatcher *RawFrameDispatcher, t
 	for index := 0; index < count; index++ {
 		requested := uint8(index)
 		read, readErr := readErrorHistory(ctx, dispatcher, target, &requested)
-		if readErr != nil || read.ReturnedIndex == nil || *read.ReturnedIndex != requested {
+		// A successful read echoes the requested index or is a record without an echo.
+		if readErr != nil {
 			list.Stop = historyStop(requested, read, readErr)
-			if readErr == nil {
-				readErr = errHistoryEcho
-			}
 			return list, readErr
 		}
 		list.Items = append(list.Items, read)
@@ -69,7 +65,7 @@ func historyLimit(limit *int) (int, error) {
 }
 
 func readStockHistory(ctx context.Context, dispatcher *RawFrameDispatcher, target byte, kind string, index *uint8) (output.HistoryRead, error) {
-	read := output.HistoryRead{Kind: kind, Ambiguity: historyAmbiguityUnknown}
+	read := output.HistoryRead{Kind: kind}
 	if index != nil {
 		requested := *index
 		read.RequestedIndex = &requested
@@ -83,6 +79,11 @@ func readStockHistory(ctx context.Context, dispatcher *RawFrameDispatcher, targe
 		return read, err
 	}
 	read.Raw = append([]byte(nil), response...)
+	// Only an indexed request has the category form (protocols/vaillant/ebus-vaillant-b503.md).
+	if index != nil && len(response) == historyRecordLength {
+		read.CategoryRecord = true
+		return read, nil
+	}
 	record, decErr := decodeStockHistory(kind, response)
 	if decErr != nil {
 		read.DecodeError = decErr.Error()
@@ -129,7 +130,7 @@ func historyStop(index uint8, read output.HistoryRead, err error) *output.Histor
 		Slots:         append([]output.HistorySlot(nil), read.Slots...),
 	}
 	switch {
-	case err == nil || errors.Is(err, errHistoryEcho):
+	case errors.Is(err, errHistoryEcho):
 		stop.Code = historyCodeEcho
 		stop.Detail = errHistoryEcho.Error()
 		if len(read.Slots) > 0 {
@@ -141,9 +142,7 @@ func historyStop(index uint8, read output.HistoryRead, err error) *output.Histor
 		stop.Detail = read.DecodeError
 	default:
 		stop.Code = historyCodeTransport
-		if err != nil {
-			stop.Detail = err.Error()
-		}
+		stop.Detail = err.Error()
 	}
 	return stop
 }
@@ -154,133 +153,4 @@ func cloneHistoryIndex(index *uint8) *uint8 {
 	}
 	value := *index
 	return &value
-}
-
-func historyOwnerRecord(reads []output.HistoryRead, list *output.HistoryList, flags []output.HistoryFlagReading, categories []output.HistoryCategoryReading, branches []output.HistoryBranchReading) output.HistoryOwnerRecord {
-	return output.HistoryOwnerRecord{
-		Reads:      reads,
-		List:       list,
-		Flags:      flags,
-		Categories: categories,
-		Branches:   branches,
-		Ambiguity:  historyAmbiguityUnknown,
-	}
-}
-
-func historyField(key catalogvaillant.B503HistoryFlagKey) (catalogvaillant.B503HistoryField, bool, error) {
-	return catalogvaillant.B503HistoryLookup(key)
-}
-
-func qualifyHistoryField(key catalogvaillant.B503HistoryFlagKey, raw byte) (output.HistoryFlagReading, bool, error) {
-	field, found, err := historyField(key)
-	reading := output.HistoryFlagReading{
-		Field:         key.B503HistoryFlagField,
-		Raw:           []byte{raw},
-		Qualification: historyQualificationLevel,
-	}
-	if err != nil || !found {
-		reading.Level = historyQualificationLevel
-		reading.Unresolved = true
-		return reading, found, err
-	}
-	reading.Level = field.B503HistoryFlagGrade
-	if label, ok := field.B503HistoryFlagEnumeration[int(raw)]; ok {
-		reading.Label = label
-	} else if field.B503HistoryFlagOtherwise != nil {
-		reading.Label = *field.B503HistoryFlagOtherwise
-	} else if len(field.B503HistoryFlagEnumeration) > 0 {
-		reading.Unresolved = true
-	}
-	if len(field.B503HistoryFlagBits) > 0 || len(field.B503HistoryFlagReserved) > 0 {
-		reserved := map[int]bool{}
-		for _, bit := range field.B503HistoryFlagReserved {
-			reserved[bit] = true
-		}
-		for bit := 0; bit < 8; bit++ {
-			name := field.B503HistoryFlagBits[bit]
-			reading.Bits = append(reading.Bits, output.HistoryFlagBit{
-				Index:    bit,
-				Name:     name,
-				Set:      raw&(1<<uint(bit)) != 0,
-				Reserved: reserved[bit],
-			})
-		}
-	}
-	return reading, true, nil
-}
-
-func qualifyHistoryCategory(key catalogvaillant.B503TextCategoryKey, raw byte) (output.HistoryCategoryReading, bool, error) {
-	entry, found, err := catalogvaillant.B503TextCategoryLookup(key)
-	reading := output.HistoryCategoryReading{
-		Variant:   key.B503TextCategoryVariant,
-		Raw:       raw,
-		Ambiguity: historyAmbiguityUnknown,
-	}
-	if err != nil || !found {
-		reading.Level = historyQualificationLevel
-		reading.Unresolved = true
-		return reading, found, err
-	}
-	reading.Level = entry.B503TextCategoryGrade
-	label, named := entry.B503TextCategoryLabels[raw]
-	reading.Named = named
-	if named && label != nil {
-		reading.Label = *label
-		reading.Labelled = true
-	}
-	if !reading.Labelled {
-		reading.Unresolved = true
-	}
-	return reading, true, nil
-}
-
-func qualifyHistoryBranch(fields catalogvaillant.B503HistoryBranchFields) output.HistoryBranchReading {
-	view := catalogvaillant.B503HistoryBranchHistory(fields)
-	reading := output.HistoryBranchReading{
-		Marker:   fields.B503HistoryBranchMarker,
-		State:    view.B503HistoryBranchState,
-		Meaning:  view.B503HistoryBranchMeaning,
-		Complete: view.B503HistoryBranchComplete,
-	}
-	for _, component := range view.B503HistoryBranchComponents {
-		reading.Components = append(reading.Components, output.HistoryBranchComponent{State: component.B503HistoryBranchState})
-	}
-	return reading
-}
-
-func retainHistory(p *vaillantSemanticPoller, record output.HistoryOwnerRecord) {
-	if p == nil {
-		return
-	}
-	historyMu.Lock()
-	defer historyMu.Unlock()
-	cloned := record.GraphQL()
-	historyHeld[p] = &cloned
-}
-
-func retainedHistory(p *vaillantSemanticPoller) *output.HistoryOwnerRecord {
-	if p == nil {
-		return nil
-	}
-	historyMu.Lock()
-	defer historyMu.Unlock()
-	record := historyHeld[p]
-	if record == nil {
-		return nil
-	}
-	cloned := record.GraphQL()
-	return &cloned
-}
-
-var (
-	historyMu   sync.Mutex
-	historyHeld = map[*vaillantSemanticPoller]*output.HistoryOwnerRecord{}
-)
-
-func bindHistorySurfaces(status *output.SystemStatus, record output.HistoryOwnerRecord) *output.MCPSystemStatus {
-	if status == nil {
-		return nil
-	}
-	status.SetHistory(&record)
-	return output.MCPSystemFromGraphQL(status)
 }

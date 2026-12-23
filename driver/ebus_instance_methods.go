@@ -13,6 +13,7 @@ import (
 	buserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 )
@@ -422,9 +423,11 @@ type b503FailureReply struct {
 	Error *b503Failure `json:"error"`
 }
 
+// b503SlotsReply carries the raw slots and, for an error or history entry, what the entry holds.
 type b503SlotsReply struct {
 	FirstActiveError *int   `json:"first_active_error"`
 	Slots            []*int `json:"slots"`
+	*native.B503Entry
 }
 
 type b503RecordReply struct {
@@ -550,7 +553,7 @@ func b503ReadFailure(err *B503ReadError, unavailable string) *b503Failure {
 func (m instanceMethods) b503Slots(read func(string, context.Context, byte) (B503Current, *B503ReadError)) func(context.Context, byte, b503Target) (any, *b503Failure) {
 	return func(ctx context.Context, target byte, _ b503Target) (any, *b503Failure) {
 		value, err := read(string(m.key), ctx, target)
-		return b503SlotsReply{value.FirstActiveError, value.Slots}, b503ReadFailure(err, "TRANSPORT_DOWN")
+		return b503SlotsReply{value.FirstActiveError, value.Slots, value.Entry}, b503ReadFailure(err, "TRANSPORT_DOWN")
 	}
 }
 
@@ -566,7 +569,7 @@ func (m instanceMethods) b503Record(read func(string, context.Context, byte, *by
 }
 
 func newB503RecordReply(record B503HistoryRecord) b503RecordReply {
-	return b503RecordReply{record.Index, b503SlotsReply{record.FirstActiveError, record.Slots}}
+	return b503RecordReply{record.Index, b503SlotsReply{record.FirstActiveError, record.Slots, record.Entry}}
 }
 
 func (m instanceMethods) b503ErrorsHistory(ctx context.Context, target byte, args b503HistoryArguments) (any, *b503Failure) {

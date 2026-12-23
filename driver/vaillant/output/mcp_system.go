@@ -185,7 +185,6 @@ func MCPSystemFromGraphQL(status *SystemStatus) *MCPSystemStatus {
 	return &MCPSystemStatus{
 		Ventilation:    cloneVentilation(status.Ventilation),
 		Catalogue:      cloneFamilyCatalogue(status.Catalogue),
-		history:        cloneHistoryPtr(status.history),
 		functionModule: cloneFunctionModulePtr(status.functionModule),
 		legacyPlanes:   cloneLegacyPlanePtr(status.legacyPlanes),
 		State: &MCPSystemState{

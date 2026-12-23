@@ -100,6 +100,8 @@ func TestVaillantB509BoilerConfigWrites(t *testing.T) {
 	}{
 		{"maximum_heating_flow_temperature_setpoint", "55.1", "81", "55.0625", []byte{0xa5, 0}, []byte{0x71, 3}, true},
 		{"maximum_dhw_flow_temperature_setpoint", "30", "29", "30", []byte{0x0f, 4}, []byte{0xe0, 1}, false},
+		{"maximum_dhw_flow_temperature_setpoint", "75", "80.0625", "75", []byte{0x0f, 4}, []byte{0xb0, 4}, false},
+		{"maximum_dhw_flow_temperature_setpoint", "80", "80.0625", "80", []byte{0x0f, 4}, []byte{0, 5}, false},
 		{"heating_partial_load_power", "40", "40.1", "40", []byte{7, 4}, []byte{40}, false},
 		{"dhw_partial_load_power", "0", "-1", "0", []byte{8, 4}, []byte{0}, false},
 	} {

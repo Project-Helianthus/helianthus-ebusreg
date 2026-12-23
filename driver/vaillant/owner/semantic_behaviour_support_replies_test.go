@@ -229,6 +229,18 @@ func cfgKeysBoilerCases() []cfgKeysCase {
 			published: cfgKeysBoilerFloat(func(c output.BoilerConfig) *float64 { return c.FlowsetHwcMaxC }), want: 59.0,
 		},
 		{
+			key: "maximum_dhw_flow_temperature_setpoint", value: "75",
+			seed:   map[uint16][]byte{0x0F04: {0x00, 0x03}},
+			writes: []cfgKeysWrite{cfgKeysB509(0x0F04, 0xB0, 0x04)}, readback: true,
+			published: cfgKeysBoilerFloat(func(c output.BoilerConfig) *float64 { return c.FlowsetHwcMaxC }), want: 75.0,
+		},
+		{
+			key: "maximum_dhw_flow_temperature_setpoint", value: "80",
+			seed:   map[uint16][]byte{0x0F04: {0x00, 0x03}},
+			writes: []cfgKeysWrite{cfgKeysB509(0x0F04, 0x00, 0x05)}, readback: true,
+			published: cfgKeysBoilerFloat(func(c output.BoilerConfig) *float64 { return c.FlowsetHwcMaxC }), want: 80.0,
+		},
+		{
 			key: "heating_partial_load_power", value: "18",
 			seed:   map[uint16][]byte{0x0704: {0x0A}},
 			writes: []cfgKeysWrite{cfgKeysB509(0x0704, 0x12)}, readback: true,

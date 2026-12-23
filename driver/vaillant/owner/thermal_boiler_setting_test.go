@@ -83,6 +83,78 @@ func TestThermalBoilerCeilingsConfirmAddressedReadback(t *testing.T) {
 	}
 }
 
+// The route limits come from the native write rows. The hot-water charging
+// ceiling is written up to 80 °C, and one DATA2c step above it is never sent.
+func TestThermalBoilerCeilingRouteLimits(t *testing.T) {
+	for _, c := range []struct {
+		name, suffix, min, max, requested string
+		register                          byte
+		wire                              []byte // nil: refused before it is sent
+	}{
+		{"dhw 75", "heat_generator_dhw_charging_flow_temperature_maximum", "30315", "35315", "34815", 0x0f, []byte{0xb0, 0x04}},
+		{"dhw 80", "heat_generator_dhw_charging_flow_temperature_maximum", "30315", "35315", "35315", 0x0f, []byte{0x00, 0x05}},
+		{"dhw 80.0625", "heat_generator_dhw_charging_flow_temperature_maximum", "30315", "35315", "3532125", 0x0f, nil},
+		{"heating 80", "heat_generator_heating_flow_temperature_maximum", "29315", "35315", "35315", 0x0e, []byte{0x00, 0x05}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			var written []byte
+			wire := &zoneWire{respond: func(frame []byte) []byte {
+				if !bytes.HasPrefix(frame, []byte{0x31, 0x08, 0xb5, 0x09}) || len(frame) < 8 || frame[7] != 4 {
+					return nil
+				}
+				if frame[5] == 0x0e {
+					written = bytes.Clone(frame[8:10])
+					return []byte{0x0e, frame[6], 4}
+				}
+				if frame[6] == c.register && written != nil {
+					return append([]byte{0x0d, frame[6], 4}, written...)
+				}
+				return []byte{0x0d, frame[6], 4, 0x20, 0x03}
+			}}
+			session, _ := startBoilerCeilingSession(t, ctx, wire)
+			request := boilerCeilingRequest(t, ctx, session, c.suffix)
+			cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range cut.SettingRoutes {
+				if route.Operation.ID != request.Operation.ID {
+					continue
+				}
+				wantMin := semreg.Decimal{Coefficient: c.min, Exponent10: -2}
+				wantMax := semreg.Decimal{Coefficient: c.max, Exponent10: -2}
+				if route.Limits == nil || route.Limits.Min.Number != wantMin || route.Limits.Max.Number != wantMax {
+					t.Fatalf("limits = %+v, want %v to %v", route.Limits, wantMin, wantMax)
+				}
+			}
+			exponent := int32(-2)
+			if len(c.requested) == 7 {
+				exponent = -4
+			}
+			request.Arguments[0].Value.Quantity.Number = semreg.Decimal{Coefficient: c.requested, Exponent10: exponent}
+			before := len(wire.sentFrames())
+			if c.wire == nil {
+				assertBoilerCeilingNotSent(t, ctx, session, request)
+				if frames := wire.sentFrames()[before:]; len(frames) != 0 {
+					t.Fatalf("refused value reached the bus: %x", frames)
+				}
+				return
+			}
+			result, err := session.ScopedOperations().Invoke(ctx, request)
+			frames := wire.sentFrames()[before:]
+			if err != nil || result.KernelOutcome != operation.OutcomeApplied || result.ReadbackRelation != operation.ReadbackConfirms {
+				t.Fatalf("result = %+v, %v, frames %x", result, err, frames)
+			}
+			wantWrite := append([]byte{0x31, 0x08, 0xb5, 0x09, 5, 0x0e, c.register, 0x04}, c.wire...)
+			if len(frames) != 2 || !bytes.Equal(frames[0], wantWrite) {
+				t.Fatalf("frames %x, want write %x and one readback", frames, wantWrite)
+			}
+		})
+	}
+}
+
 func TestBoilerWritesStopAtWithdrawalFence(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

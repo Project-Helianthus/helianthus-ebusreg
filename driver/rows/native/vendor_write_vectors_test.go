@@ -36,6 +36,9 @@ func TestEbusVendorNamespaceWrites(t *testing.T) {
 		{"wolf", "0x19", "heat_request_status", `{"state":170,"setpoint":60,"pressure":[16]}`, `{"state":-1}`, VendorCommand{5, 7}, []byte{170, 60, 16}},
 		{"wolf", "0x19", "boiler_setpoint_transfer", `{"celsius":40,"forced_output":2,"status":3}`, `{"celsius":"bad"}`, VendorCommand{8, 0}, []byte{0x80, 2, 2, 3}},
 		{"wolf", "0x19", "service_parameter_write", `{"id":[132,34,0],"value":80,"trailer":[1,2,3,4]}`, `{"id":[40,13,0],"value":80,"trailer":[1,2,3,4]}`, VendorCommand{0x50, 0x23}, []byte{0x84, 0x22, 80, 0, 1, 2, 3, 4}},
+		{"wolf", "0x19", "solar_status", `{"status":5,"ignored":0,"rest":[1]}`, `{"status":256,"ignored":0}`, VendorCommand{0x50, 0x14}, []byte{5, 0, 1}},
+		{"wolf", "0x19", "solar_pump", `{"on":true,"ignored":0}`, `{"on":1,"ignored":0}`, VendorCommand{0x50, 0x17}, []byte{0xbd, 0}},
+		{"wolf", "0x19", "solar_power", `{"watts":1.5,"yield_high":7,"yield_sum_low":9}`, `{"watts":200,"yield_high":0,"yield_sum_low":0}`, VendorCommand{0x50, 0x18}, []byte{0x80, 1, 7, 9}},
 		{"weishaupt", "0x10", "date_time", `{"outdoor_c":10,"seconds":59,"minutes":0,"hours":23,"day":1,"month":1,"weekday":1,"year":25}`, `{"outdoor_c":10,"seconds":60,"minutes":0,"hours":23,"day":1,"month":1,"weekday":1,"year":25}`, VendorCommand{7, 0}, []byte{0, 10, 0x59, 0, 0x23, 1, 1, 1, 0x25}},
 		{"kromschroeder", "0x50", "memory_write", `{"id":[88,1,4],"value":[7]}`, `{"id":[88,1],"value":[7]}`, VendorCommand{0x50, 1}, []byte{0x58, 1, 4, 7}},
 		{"brink", "Brink", "parameter_write", `{"id":10,"value":4320}`, `{"id":15,"value":256}`, VendorCommand{0x40, 0x80}, []byte{10, 0xe0, 0x10}},
@@ -49,8 +52,12 @@ func TestEbusVendorNamespaceWrites(t *testing.T) {
 			profile := requireVendor(t, tt.manufacturer, tt.vendor)
 			reg := vendorWriteRegistry{methods: make(map[semdriver.MemberID]semdriver.NativeMethod)}
 			var sent []protocol.Frame
-			if err := DeclareVendorWrites(reg, semdriver.NodeRef{}, "device", profile, 0x31,
-				func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			if err := DeclareVendorWrites(reg, semdriver.NodeRef{}, "device", profile,
+				func(_ context.Context, request func(byte) (protocol.Frame, error)) (*protocol.Frame, error) {
+					frame, err := request(0x31)
+					if err != nil {
+						return nil, err
+					}
 					sent = append(sent, frame)
 					if frame.Target == protocol.AddressBroadcast {
 						return nil, nil

@@ -80,12 +80,12 @@ func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
 func TestDhwModeSessionRenewsExpiredWriteWitness(t *testing.T) {
 	read := []byte{0x31, 0x15, 0xb5, 0x24, 6, 2, 0, 1, 0, 3, 0}
 	write := []byte{0x31, 0x15, 0xb5, 0x24, 8, 2, 1, 1, 0, 3, 0, 2, 0}
-	for _, readOnly := range []bool{false, true} {
-		t.Run(fmt.Sprintf("read-only=%t", readOnly), func(t *testing.T) {
+	for _, clearBit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("attribute-bit-clear=%t", clearBit), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			wire := dhwSettingWire(write, read, []byte{0, 0}, "matching")
-			if readOnly {
+			if clearBit {
 				respond := wire.respond
 				reads := 0
 				wire.respond = func(frame []byte) []byte {
@@ -107,10 +107,6 @@ func TestDhwModeSessionRenewsExpiredWriteWitness(t *testing.T) {
 			result, err := session.ScopedOperations().Invoke(ctx, request)
 			wantOutcome, wantDelivery := operation.OutcomeApplied, operation.DeliverySent
 			wantFrames := [][]byte{read, write, read}
-			if readOnly {
-				wantOutcome, wantDelivery = operation.OutcomeFailedNoContact, ""
-				wantFrames = [][]byte{read}
-			}
 			if err != nil || result.KernelOutcome != wantOutcome || result.Delivery != wantDelivery {
 				t.Fatalf("mode result %+v, error %v, want %s and %s", result, err, wantOutcome, wantDelivery)
 			}

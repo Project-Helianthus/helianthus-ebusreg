@@ -15,7 +15,6 @@ import (
 // openDeclarations are written and not yet connected. An entry leaves the list
 // with the change that connects it.
 var openDeclarations = []string{
-	"driver/rows/native.DeclareVendorWrites",
 	"driver/rows/thermal.B509Table",
 	"driver/rows/thermal.RefrigerantReads",
 	"driver/vaillant/heat.PumpFeeds",

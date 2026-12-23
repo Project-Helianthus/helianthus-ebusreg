@@ -59,7 +59,7 @@ func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
 		wantError  bool
 	}{
 		{"matching setting", 2, 1, "19.5", protocol.RequestSent, false, 1, 1, false},
-		{"read-only setting", 0, 1, "19.5", protocol.RequestSent, false, 0, 1, true},
+		{"attribute bit clear", 0, 1, "19.5", protocol.RequestSent, false, 1, 1, false},
 		{"neighboring setting", 2, 2, "19.5", protocol.RequestSent, false, 0, 1, true},
 		{"outside shipped bounds", 2, 1, "101", protocol.RequestSent, false, 0, 0, true},
 		{"delivery unknown", 2, 1, "19.5", protocol.RequestDeliveryUnknown, false, 1, 0, true},
@@ -80,9 +80,6 @@ func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
 			bus := &controllerConfigBus{
 				reply: reply, delivery: tc.delivery,
 				refresh: binary.LittleEndian.AppendUint32([]byte{0, 1, 3, 0x22, 0}, math.Float32bits(19.5)),
-			}
-			if tc.flags == 0 {
-				bus.refresh = reply
 			}
 			if tc.replace {
 				bus.afterWrite = func() { p.SetSourceAndCompanion(source+1, 0) }
@@ -117,7 +114,7 @@ func TestControllerHumidityWriteRefreshesOnlyMissingOrExpiredWitness(t *testing.
 	const target, source = byte(0x15), byte(0x31)
 	const freshness = 5 * time.Minute
 	read, write := []byte{2, 0, 0, 0, 0x0e, 0}, []byte{2, 1, 0, 0, 0x0e, 0, 55, 0}
-	writable, readOnly := []byte{2, 0, 0x0e, 0, 60, 0}, []byte{0, 0, 0x0e, 0, 60, 0}
+	writable, clearBit := []byte{2, 0, 0x0e, 0, 60, 0}, []byte{0, 0, 0x0e, 0, 60, 0}
 	for _, tc := range []struct {
 		name        string
 		age         time.Duration
@@ -130,7 +127,7 @@ func TestControllerHumidityWriteRefreshesOnlyMissingOrExpiredWitness(t *testing.
 		{name: "current", age: freshness - time.Nanosecond, wantFrames: [][]byte{write, read}},
 		{name: "expired", age: freshness, refresh: writable, wantFrames: [][]byte{read, write, read}},
 		{name: "missing", missing: true, refresh: writable, wantFrames: [][]byte{read, write, read}},
-		{name: "read only", age: freshness, refresh: readOnly, wantFrames: [][]byte{read}, wantRefusal: true},
+		{name: "attribute bit clear", age: freshness, refresh: clearBit, wantFrames: [][]byte{read, write, read}},
 		{name: "read failure", age: freshness, refreshErr: errors.New("scripted read failure"), wantFrames: [][]byte{read}, wantRefusal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,13 +173,12 @@ func TestControllerHumidityWriteWitnessUsesReplyLayout(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		reply       []byte
-		prior       bool
 		wantWitness bool
 	}{
 		// The matching instance-echo reply is from the recorded humidity read.
 		{name: "matching instance echo", reply: []byte{0x01, 0x00, 0x00, 0x0e, 0x00, 0x3c, 0x00}, wantWitness: true},
 		{name: "different instance echo", reply: []byte{0x01, 0x01, 0x00, 0x0e, 0x00, 0x3c, 0x00}},
-		{name: "attribute bit clear", reply: []byte{0x01, 0x00, 0x0e, 0x00, 0x3c, 0x00}, prior: true},
+		{name: "attribute bit clear", reply: []byte{0x01, 0x00, 0x0e, 0x00, 0x3c, 0x00}, wantWitness: true},
 		{name: "attribute bit set", reply: writableReply, wantWitness: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -192,12 +188,6 @@ func TestControllerHumidityWriteWitnessUsesReplyLayout(t *testing.T) {
 				controller: target, source: source, installationCtx: ctx, installationSession: &energyCatalogueSession{},
 			}
 			witness := poller.nativeDeviceWitness(target)
-			if tc.prior {
-				poller.observeControllerWriteAccess(read, selector, witness, writableReply)
-				if _, ok := poller.controllerWriteWitnesses[selector]; !ok {
-					t.Fatal("expected a write witness before observing the clear attribute bit")
-				}
-			}
 			poller.observeControllerWriteAccess(read, selector, witness, tc.reply)
 			if got, ok := poller.controllerWriteWitnesses[selector]; ok != tc.wantWitness || ok && got.witness != witness {
 				t.Fatalf("reply %x: got write witness %v (present %t), want present %t", tc.reply, got, ok, tc.wantWitness)
@@ -235,7 +225,7 @@ func TestControllerSystemSwitchSeparatesForwardWriteFromReadback(t *testing.T) {
 		reply     []byte
 		wantError string
 	}{
-		{name: "read-only", wantError: errControllerConfigRoute.Error()},
+		{name: "attribute bit clear", reply: []byte{0, 0, 7, 0, 1}},
 		{name: "same switch", flags: 2, reply: []byte{2, 0, 7, 0, 1}},
 		{name: "unavailable readback", flags: 2, wantError: "B524 configuration write sent, readback unverified"},
 		{name: "wrong readback width", flags: 2, reply: []byte{2, 0, 7, 0, 1, 0xff}, wantError: "B524 configuration write sent, readback unverified"},
@@ -246,12 +236,6 @@ func TestControllerSystemSwitchSeparatesForwardWriteFromReadback(t *testing.T) {
 			_, err := write.set(ctx, bus, "thermal.operation.set_mode", nil, "", "off")
 			if (err == nil) != (tc.wantError == "") || (err != nil && err.Error() != tc.wantError) {
 				t.Fatalf("dispatch = %v, want %q", err, tc.wantError)
-			}
-			if tc.flags == 0 {
-				if len(bus.write) != 0 || len(bus.read) != 1 {
-					t.Fatalf("read-only switch must receive a single read: %+v %+v", bus.write, bus.read)
-				}
-				return
 			}
 			if len(bus.write) != 1 || len(bus.read) != 1 ||
 				!bytes.Equal(bus.write[0].Data, []byte{2, 1, 0, 0, 7, 0, 1}) ||

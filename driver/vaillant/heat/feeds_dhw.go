@@ -36,6 +36,22 @@ func DhwFeeds() []Feed {
 			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
 			Gap: "hot-water special function state stays native",
 		},
+		// The same register as dhw.special_function: that row keeps the native
+		// value, these two say what the state means for the hot-water circuit.
+		{
+			ID: "dhw.boost_state", Subject: "dhw", Group: 0x01, Register: 0x000F,
+			InstanceMin: min, InstanceMax: max, NativeName: "dhw_special_function_state",
+			Element: "thermal.dhw.boost_state", Conversion: "symbol", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary, KeepNative: true,
+			Codes: dhwStateCodes("active"),
+		},
+		{
+			ID: "dhw.one_time_overrun", Subject: "dhw", Group: 0x01, Register: 0x000F,
+			InstanceMin: min, InstanceMax: max, NativeName: "dhw_special_function_state",
+			Element: "thermal.dhw.one_time_overrun", Conversion: "symbol", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary, KeepNative: true,
+			Codes: dhwStateCodes("running"),
+		},
 		{
 			ID: "dhw.mode", Subject: "dhw", Group: 0x01, Register: 0x0003,
 			InstanceMin: min, InstanceMax: max, NativeName: "dhw_operating_mode",
@@ -79,4 +95,18 @@ func DhwFeeds() []Feed {
 			Gap: "differential sensor has no cylinder identity",
 		},
 	}
+}
+
+// dhwStateCodes gives each documented special-function code its state. Only
+// the one-time tank loading, code 9, has the loading token.
+func dhwStateCodes(loading string) map[string][]FeedCode {
+	var codes []FeedCode
+	for _, code := range dhwOverrunCodes() {
+		token := "inactive"
+		if code.Value == 9 {
+			token = loading
+		}
+		codes = append(codes, FeedCode{Value: code.Value, Label: code.Label, Token: token})
+	}
+	return map[string][]FeedCode{"controller-700": codes, "controller-720": codes}
 }

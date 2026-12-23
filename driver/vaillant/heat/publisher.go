@@ -107,7 +107,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
-			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
+			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, dhwSources{}, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
 			boiler = p.boiler.stage(batch, nil, nil, "", "")
@@ -138,7 +138,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
 			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
 		}}
-		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
+		observed := statementDHWSources(statement)
+		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings, observed)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
 		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
@@ -158,10 +159,11 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		upserts = append([]semreg.IdentityLink(nil), carried...)
 		published = publishedResources(statement, index, batch.ResourceUpserts, carried, committedLinks)
 		var readings []DHWReading
+		var sources dhwSources
 		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
-			readings = statement.DHWReadings
+			readings, sources = statement.DHWReadings, observed
 		}
-		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
+		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, sources, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
 		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)

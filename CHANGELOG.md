@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: the jobs that wait for `classify` use `!cancelled()` in place of
+  `always()`, so GitHub can stop them when their run is cancelled.
 - Report the bus access totals of the adapter multiplexer in
   `AdapterTxnSnapshot`: `SessionDiscontinuities`, `UpstreamReconnects`,
   `ContendedSelections` (`gateway`, `external`), `RetainedBids` (`granted`,

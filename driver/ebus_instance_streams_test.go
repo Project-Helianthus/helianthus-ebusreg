@@ -169,8 +169,10 @@ func TestInstanceRootNodeListsEachStreamOnce(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, instanceStreamNames) {
-		t.Fatalf("the instance root node lists streams %v, want %v", names, instanceStreamNames)
+	want := append(slices.Clone(instanceStreamNames), explorerProgressStream)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Fatalf("the instance root node lists streams %v, want %v", names, want)
 	}
 }
 
@@ -581,7 +583,7 @@ func TestInstanceStartsOnAHostWithoutTheStreamingPort(t *testing.T) {
 	}
 	startSteppedPassFixture(t, built, session)
 	registered := session.registry.(*indexedRegistry)
-	if len(registered.members) == 0 || len(registered.view.Records) == 0 || len(registered.rootMethods) != len(instanceMethodNames)+len(standardMethodNames) {
+	if len(registered.members) == 0 || len(registered.view.Records) == 0 || len(registered.rootMethods) != len(instanceMethodNames)+len(standardMethodNames)+len(explorerMethodNames) {
 		t.Fatalf("registered %d attributes, %d view records and %d methods",
 			len(registered.members), len(registered.view.Records), len(registered.rootMethods))
 	}

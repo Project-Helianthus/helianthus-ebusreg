@@ -467,8 +467,8 @@ func TestInstanceRootNodeListsEachMethodOnce(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	// The standard service methods have no old GraphQL field, so they are not in the recorded set.
-	want := append(slices.Clone(instanceMethodNames), standardMethodNames...)
+	// The standard service and Explorer methods have no old GraphQL field, so they are not in the recorded set.
+	want := slices.Concat(instanceMethodNames, standardMethodNames, explorerMethodNames)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Fatalf("the instance root node lists %v, want %v", names, want)

@@ -149,8 +149,8 @@ func TestVaillantRegisterSweepUsesIdleOwnerReadSlots(t *testing.T) {
 			}
 			a := &Acquisition{poller: p}
 			reg := &sweepTestNamespace{}
-			err := native.DeclareRetainedRegisters(reg, semdriver.NodeRef{}, "device",
-				func() []native.RetainedRegister { return a.RetainedRegisters(0x15) }, func() time.Time { return now.Add(time.Second) })
+			err := native.DeclareScopedRetainedRegisters(reg, semdriver.NodeRef{}, "device",
+				func() ([]native.RetainedRegister, error) { return a.RetainedRegisters(0x15), nil }, func() time.Time { return now.Add(time.Second) })
 			if err != nil {
 				t.Fatal(err)
 			}

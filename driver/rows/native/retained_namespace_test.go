@@ -39,8 +39,8 @@ func TestRetainedRegistersNamespaceSelectsDetachedReplies(t *testing.T) {
 	snapshot := []RetainedRegister{mismatch, good, short, unexpected}
 
 	registry := &recordingRegistry{}
-	if err := DeclareRetainedRegisters(registry, semdriver.NodeRef{}, "device",
-		func() []RetainedRegister { return snapshot }, func() time.Time { return now }); err != nil {
+	if err := DeclareScopedRetainedRegisters(registry, semdriver.NodeRef{}, "device",
+		func() ([]RetainedRegister, error) { return snapshot, nil }, func() time.Time { return now }); err != nil {
 		t.Fatal(err)
 	}
 	if err := registry.spec.Validate(); err != nil || registry.spec.Local != "retained_registers" {

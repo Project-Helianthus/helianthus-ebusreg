@@ -14,6 +14,9 @@ const (
 	explorerB509Primary   = vaillantB509Primary
 	explorerB509Secondary = vaillantB509Secondary
 
+	explorerIdentificationPrimary   = byte(0x07)
+	explorerIdentificationSecondary = byte(0x04)
+
 	// ExplorerB524OpcodeLocal is the B524 read profile of the controller's own groups.
 	ExplorerB524OpcodeLocal = vaillantB524OpcodeLocal
 	// ExplorerB524OpcodeRemote is the B524 read profile of the remote device slot groups.
@@ -89,6 +92,11 @@ func (a *Acquisition) ExplorerIdentificationChunk(dispatch context.Context, sour
 		return nil, a.explorerProfileError(dispatch, source, "identification chunk", chunk)
 	}
 	return a.explorerExchange(dispatch, source, target, explorerB509Primary, explorerB509Secondary, []byte{chunk})
+}
+
+// ExplorerIdentification sends one identification request (07 04) and returns the response data.
+func (a *Acquisition) ExplorerIdentification(dispatch context.Context, source, target byte) ([]byte, error) {
+	return a.explorerExchange(dispatch, source, target, explorerIdentificationPrimary, explorerIdentificationSecondary, nil)
 }
 
 func explorerB524Opcode(opcode byte) bool {

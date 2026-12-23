@@ -30,6 +30,8 @@ var portalContributionMembers = []struct{ member, kind, label string }{
 	{"explorer_scan_cancel", "action", "Cancel register scan"},
 	{"explorer_read", "action", "Read register"},
 	{"explorer_identification", "action", "Read serial number"},
+	{"devices_without_profile", "action", "Devices without profile"},
+	{"record_device", "action", "Record device for a report"},
 	{"standard_services", "action", "Standard services"},
 	{"standard_commands", "action", "Standard commands"},
 	{"standard_command", "action", "Standard command"},

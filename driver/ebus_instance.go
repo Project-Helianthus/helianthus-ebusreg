@@ -66,6 +66,7 @@ type instance struct {
 	addressObserver  RuntimeStateObserver
 	addressTableDone chan struct{}
 	lateDevices      *lateDevicePromoter
+	vendor           *vendorDevices
 	revalidationDone chan struct{}
 	startupScan      startupScanOptions
 	scanSignals      StartupScanSignals
@@ -209,7 +210,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, manualAdmission)
 		roots = append(roots, inventory.roots(runCtx)...)
-		err = i.registerNative(runCtx, registry, acquired, roots)
+		err = i.registerNative(runCtx, session, registry, substrate, acquired, roots)
 	}
 	if err != nil {
 		rollbackStart(acquired, passive, cancel, substrate, adapter)
@@ -259,6 +260,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.substrate = substrate
 	i.adapterMux, i.enh = adapter.mux, adapter.enh
 	i.passive = passive
+	i.startVendorConsumer(runCtx)
 	i.sourceHooks = hooks
 	i.startupScan = planned.startupScan
 	i.startLateDevices()
@@ -281,10 +283,16 @@ func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel con
 }
 
 // registerNative registers the indexed views and device rows first, then the root-node methods and streams.
-func (i *instance) registerNative(runCtx context.Context, registry semdriver.NativeRegistry, acquired *owner.Acquisition, roots []output.QueryViewRoot) error {
-	if err := registerFactoryIndex(registry, i.key, acquired, roots...); err != nil {
+func (i *instance) registerNative(runCtx context.Context, session semdriver.Session, registry semdriver.NativeRegistry,
+	substrate owner.Substrate, acquired *owner.Acquisition, roots []output.QueryViewRoot) error {
+	nodes, err := registerFactoryDevices(registry, i.key, acquired, roots...)
+	if err != nil {
 		return err
 	}
+	// The other makers' devices are read after the scheduled reads, in the
+	// idle time of the scheduler.
+	i.vendor = newVendorDevices(substrate.Registry, nodes, newVendorFlow(session, i.key))
+	acquired.BindIdleWork(i.vendor.idle)
 	if err := registerInstanceMethods(registry, i, acquired); err != nil {
 		return err
 	}

@@ -459,6 +459,8 @@ func (p *vaillantSemanticPoller) readRefrigerantRegister(ctx context.Context, de
 		p.registerSweep.storeSample(key, sample)
 	}
 	p.retainRefrigerantReading(device, request, witness, reply.Data, at)
+	// One of these registers also shows the heat pump as a source of hot water.
+	p.retainDHWHeatSource(request, read.Selector, witness, reply.Data, payload, thermal.RefrigerantCycle)
 }
 
 func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, session semdriver.Session,

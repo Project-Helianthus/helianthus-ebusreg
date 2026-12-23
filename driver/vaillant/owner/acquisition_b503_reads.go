@@ -7,6 +7,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 )
@@ -15,13 +16,17 @@ import (
 type B503Current struct {
 	FirstActiveError *int
 	Slots            []*int
+	// Entry says what the current error entry holds. A current service read has none.
+	Entry *native.B503Entry
 }
 
-// B503HistoryRecord contains the returned index and its decoded slots.
+// B503HistoryRecord contains the returned index, its decoded slots and what the entry holds.
+// A record with a marker has no slots and no index echo: its index is the requested one.
 type B503HistoryRecord struct {
 	Index            int
 	FirstActiveError *int
 	Slots            []*int
+	Entry            *native.B503Entry
 }
 
 // B503HistoryFailure describes where a history list stopped.
@@ -48,7 +53,13 @@ func (e *B503ReadError) Error() string { return e.Message }
 
 // ErrorsGet reads the current error slots.
 func (a *Acquisition) ErrorsGet(ctx context.Context, target byte) (B503Current, *B503ReadError) {
-	return a.readB503Current(ctx, target, b503.EncodeCurrentError(), b503.DecodeCurrentError)
+	payload := b503.EncodeCurrentError()
+	current, err := a.readB503Current(ctx, target, payload, b503.DecodeCurrentError)
+	if err == nil {
+		entry := native.InterpretB503Slots(payload[1], current.FirstActiveError != nil)
+		current.Entry = &entry
+	}
+	return current, err
 }
 
 // ServiceCurrentGet reads the current service slots.
@@ -146,6 +157,12 @@ func b503HistoryResult(read output.HistoryRead, err error) (B503HistoryRecord, *
 }
 
 func b503HistoryRecord(read output.HistoryRead) B503HistoryRecord {
+	// The second request byte is the category.
+	category := historyRequest(read.Kind, nil)[1]
+	if read.CategoryRecord {
+		entry := native.InterpretB503HistoryRecord(category, read.Raw)
+		return B503HistoryRecord{Index: int(*read.RequestedIndex), Entry: &entry}
+	}
 	record := B503HistoryRecord{Index: int(*read.ReturnedIndex), Slots: make([]*int, len(read.Slots))}
 	for index, slot := range read.Slots {
 		if !slot.Empty {
@@ -157,6 +174,8 @@ func b503HistoryRecord(read output.HistoryRead) B503HistoryRecord {
 			}
 		}
 	}
+	entry := native.InterpretB503Slots(category, record.FirstActiveError != nil)
+	record.Entry = &entry
 	return record
 }
 

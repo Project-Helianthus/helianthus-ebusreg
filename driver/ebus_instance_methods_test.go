@@ -38,7 +38,9 @@ type methodSite struct {
 	registers map[string][]byte
 	timers    map[string][]byte
 	devices   []byte
-	hold      func(protocol.Frame)
+	// records holds the history indexes that answer with a record of the category form.
+	records map[byte][]byte
+	hold    func(protocol.Frame)
 	// route runs before the router hands a request of the instance to the bus.
 	route func()
 }
@@ -143,6 +145,8 @@ func (s *methodSite) monitor(data []byte) []byte {
 		return []byte{0xab, 0x01}
 	case data[0] == 0:
 		return slots
+	case len(data) == 3 && s.records[data[2]] != nil:
+		return s.records[data[2]]
 	case len(data) == 3:
 		return append([]byte{data[2]}, slots...)
 	}
@@ -316,6 +320,7 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 			f.site.mode = recorded.mode
 			for i, arguments := range recorded.arguments {
 				got, want := f.call(t, recorded.method, arguments), recordedResult(decodeMethodJSON(t, recorded.results[i]))
+				withoutEntries(t, recorded.method, got)
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("%s returned\n%v, recorded\n%v", arguments, got, want)
 				}
@@ -339,6 +344,90 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 	for _, method := range instanceMethodNames {
 		if !covered[method] {
 			t.Errorf("no recorded behaviour of %s", method)
+		}
+	}
+}
+
+// withoutEntries takes the entry interpretation, which the old fields did not have, out of each error
+// or history entry, so that the rest compares with the recording. It checks what it takes out.
+func withoutEntries(t *testing.T, method string, result any) {
+	t.Helper()
+	category, listed := map[string]map[string]any{
+		"vaillant_errors":          {"raw": 1.0, "grade": "Hypothesis"},
+		"vaillant_error_history":   {"raw": 1.0, "grade": "Hypothesis"},
+		"vaillant_errors_history":  {"raw": 1.0, "grade": "Hypothesis"},
+		"vaillant_service_history": {"raw": 2.0, "grade": "Hypothesis", "label": "predictive maintenance"},
+	}[method]
+	if !listed {
+		return
+	}
+	document := result.(map[string]any)
+	entries := []any{document}
+	if records, ok := document["records"].([]any); ok {
+		entries = records
+	}
+	for _, value := range entries {
+		entry := value.(map[string]any)
+		slots, ok := entry["slots"].([]any)
+		if !ok {
+			continue // A failed call has no entry.
+		}
+		state := "no_item"
+		if slices.ContainsFunc(slots, func(slot any) bool { return slot != nil }) {
+			state = "code_only"
+		}
+		if entry["state"] != state || !reflect.DeepEqual(entry["category"], category) {
+			t.Errorf("%s entry is %v of %v, want %s of %v", method, entry["state"], entry["category"], state, category)
+		}
+		delete(entry, "state")
+		delete(entry, "category")
+	}
+}
+
+// The history methods interpret the record that they just read, with one request for each record.
+func TestInstanceHistoryMethodsSayWhatEachEntryHolds(t *testing.T) {
+	const (
+		failures    = `"category":{"raw":1,"grade":"Hypothesis"}`
+		maintenance = `"category":{"raw":2,"grade":"Hypothesis","label":"predictive maintenance"}`
+		slotless    = `"first_active_error":null,"slots":null,"grade":"Hypothesis"`
+		absent      = `"state":"no_item","marker":0,"raw_hex":"00ffffffffffffff"`
+		codeOnly    = `"state":"code_only","marker":1,"code":4660,"raw_hex":"01ffffffffff3412"`
+		dated       = `"state":"calendar_components","marker":2,"code":281,"raw_hex":"0259233112261901","date":{` +
+			`"minute":{"raw":89,"state":"candidate","value":59},"hour":{"raw":35,"state":"candidate","value":23},` +
+			`"day":{"raw":49,"state":"candidate","value":31},"month":{"raw":18,"state":"candidate","value":12},` +
+			`"year":{"raw":38,"state":"candidate","value":26}}`
+		unnamed = `"marker":7,"raw_hex":"0700000000000100"`
+	)
+	entry := func(index int, category, parts string) string {
+		return fmt.Sprintf(`{"index":%d,%s,%s,%s}`, index, slotless, category, parts)
+	}
+	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+	f.admit(t, 0x31, 0x36)
+	f.site.records = map[byte][]byte{
+		0: {0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		1: {1, 0xff, 0xff, 0xff, 0xff, 0xff, 0x34, 0x12},
+		2: {2, 0x59, 0x23, 0x31, 0x12, 0x26, 0x19, 0x01},
+		3: {7, 0, 0, 0, 0, 0, 1, 0},
+	}
+	for _, tc := range []struct {
+		method, arguments, want string
+		requests                int
+	}{
+		{"vaillant_error_history", `{"index":0}`, entry(0, failures, absent), 1},
+		{"vaillant_error_history", `{"index":1}`, entry(1, failures, codeOnly), 1},
+		{"vaillant_error_history", `{"index":2}`, entry(2, failures, dated), 1},
+		{"vaillant_error_history", `{"index":3}`, entry(3, failures, unnamed), 1},
+		{"vaillant_service_history", `{"index":2}`, entry(2, maintenance, dated), 1},
+		{"vaillant_errors_history", `{"limit":4}`, `{"failure":null,"records":[` + strings.Join([]string{
+			entry(0, failures, absent), entry(1, failures, codeOnly), entry(2, failures, dated), entry(3, failures, unnamed),
+		}, ",") + `]}`, 4},
+	} {
+		retainedCallsFrames(f.built)
+		if got, want := f.call(t, tc.method, tc.arguments), decodeMethodJSON(t, tc.want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %s returned\n%v, want\n%v", tc.method, tc.arguments, got, want)
+		}
+		if frames := retainedCallsFrames(f.built); len(frames) != tc.requests {
+			t.Errorf("%s %s sent %v, want %d requests", tc.method, tc.arguments, frames, tc.requests)
 		}
 	}
 }

@@ -26,6 +26,7 @@ type Statement struct {
 	HotWater           bool
 	DHWReadings        []DHWReading
 	ControllerReadings []DHWReading
+	Programs           []Program
 	ZoneBindings       []byte
 	ZoneSetpoints      map[byte]ZoneSetpoint
 	ZoneModes          map[byte]semdriver.Executor

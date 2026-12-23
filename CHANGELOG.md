@@ -17,6 +17,24 @@
   input selects one family: it is the number that the family's four hex digits
   spell, so family `0704` is 1796. Without watched registers or samples the
   fields are empty.
+- Register device nodes for Vaillant heat pumps, heat-pump interface units and
+  the function modules VR 70 and VR 71, also for a device that reports no serial
+  number; the node name of such a device comes from its bus address. These
+  devices and the controller and boiler nodes take explicit commands:
+  `write_legacy_symbolic` on every one of them; `read_power_limits`,
+  `set_accessory_relays`, `set_circulation_pump`, `set_diverter_valve`,
+  `set_heating_pump` and `set_io_expander` on a heat pump; `set_module_outputs`
+  and `set_module_mixer` on a function module. Each call sends one frame with the
+  source address admitted at the time of the call; nothing sends a command on its
+  own. A device without a serial number has no retained replies.
+- Change `DeclareHeatPumpWrites`, `DeclareModuleWrites` and
+  `DeclareLegacySymbolicWrite` to take a `DeviceRoute` in place of a fixed
+  source, target and send function. Remove `DeclareBoilerPhoneWrite`,
+  `DeclareBoilerConfigWrites` and `DeclareRetainedRegisters`: use
+  `DeclareQualifiedBoilerPhoneWrite`, `DeclareQualifiedBoilerConfigWrites` and
+  `DeclareScopedRetainedRegisters`.
+- A test fails for a declared operation, row table or feed table that no
+  production code uses.
 - Remove the eBUS factory that started an instance on a bus lent by the host,
   with its passive observation and watch-efficiency attachments, startup scan
   barrier, bus view provider, boiler flow admission and substrate ownership

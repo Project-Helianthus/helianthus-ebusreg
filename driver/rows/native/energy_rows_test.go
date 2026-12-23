@@ -305,14 +305,14 @@ func TestVaillantExplicitOutputWritesSendOnlyWhenInvoked(t *testing.T) {
 	case "b501-symbolic-write":
 		raw := []byte{0x42}
 		const address = uint16(4660)
-		if err := DeclareLegacySymbolicWrite(reg, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+		if err := DeclareLegacySymbolicWrite(reg, semdriver.NodeRef{}, "device", fixedRoute(1, 2, send)); err != nil {
 			t.Fatal(err)
 		}
 		input := witnessJSON(t, map[string]any{"address": address, "data": raw})
 		callExplicitWrite(t, caseID, reg.methods["write_legacy_symbolic"], input, raw, fmt.Sprintf("address=%d,explicit-write", address), &sent, 1)
 	case "b512-op0f-explicit-output":
 		raw := []byte{3, 2}
-		if err := DeclareHeatPumpWrites(reg, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+		if err := DeclareHeatPumpWrites(reg, semdriver.NodeRef{}, "device", fixedRoute(1, 2, send)); err != nil {
 			t.Fatal(err)
 		}
 		callExplicitWrite(t, caseID, reg.methods["set_io_expander"], witnessJSON(t, raw), raw, "explicit-write", &sent, 0x12)

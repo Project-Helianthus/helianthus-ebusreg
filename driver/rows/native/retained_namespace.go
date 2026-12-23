@@ -24,15 +24,6 @@ type registerObservation struct {
 	DecodeDetail *nativepoints.DecodeError `json:"decode_detail,omitempty"`
 }
 
-// DeclareRetainedRegisters exposes a device's detached sweep snapshot through
-// the native registry. The snapshot callback supplies retained entries only.
-func DeclareRetainedRegisters(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
-	snapshot func() []RetainedRegister, now func() time.Time) error {
-	return DeclareScopedRetainedRegisters(registry, node, scope, func() ([]RetainedRegister, error) {
-		return snapshot(), nil
-	}, now)
-}
-
 // DeclareScopedRetainedRegisters exposes retained replies in the supplied device scope.
 func DeclareScopedRetainedRegisters(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID,
 	snapshot func() ([]RetainedRegister, error), now func() time.Time) error {

@@ -42,6 +42,9 @@ type factoryDeviceNode struct {
 	schedules   int
 	boilers     int
 	controllers int
+	symbolic    bool
+	heatPump    bool
+	module      bool
 	points      map[semdriver.NodeID]factoryPointNode
 	pointSet    native.RetainedPointSource
 }
@@ -70,6 +73,14 @@ func (n *factoryDeviceNode) boilerConfig(ctx context.Context) (native.BoilerConf
 	resolve := n.route.Load().device.BoilerConfig
 	if resolve == nil {
 		return native.BoilerConfigAccess{}, errors.New("boiler config device route is no longer admitted")
+	}
+	return resolve(ctx)
+}
+
+func (n *factoryDeviceNode) command(ctx context.Context) (native.DeviceAccess, error) {
+	resolve := n.route.Load().device.Command
+	if resolve == nil {
+		return native.DeviceAccess{}, errors.New("device command route is no longer admitted")
 	}
 	return resolve(ctx)
 }
@@ -165,8 +176,37 @@ func (d *factoryDevices) register(device owner.NativeDevice, schedule output.Sch
 			node.boilers++
 		}
 	}
+	if err := node.registerCommands(d.registry, device, scope); err != nil {
+		return err
+	}
 	if observed, ok := d.registry.(semdriver.ObservedNativeRegistry); ok && device.PointSample != nil && device.PointIdentity != "" && node.pointSet != pointSet(device) {
 		return node.registerPoints(observed, d.transport, device, scope)
+	}
+	return nil
+}
+
+// registerCommands declares the explicit commands of the device. Nothing calls them on its own.
+func (n *factoryDeviceNode) registerCommands(registry semdriver.NativeRegistry, device owner.NativeDevice, scope semdriver.ScopeID) error {
+	if device.Command == nil {
+		return nil
+	}
+	if !n.symbolic {
+		if err := native.DeclareLegacySymbolicWrite(registry, n.ref, scope, n.command); err != nil {
+			return err
+		}
+		n.symbolic = true
+	}
+	if device.HeatPump && !n.heatPump {
+		if err := native.DeclareHeatPumpWrites(registry, n.ref, scope, n.command); err != nil {
+			return err
+		}
+		n.heatPump = true
+	}
+	if device.ModuleFamily != 0 && !n.module {
+		if err := native.DeclareModuleWrites(registry, n.ref, scope, device.ModuleFamily, n.command); err != nil {
+			return err
+		}
+		n.module = true
 	}
 	return nil
 }

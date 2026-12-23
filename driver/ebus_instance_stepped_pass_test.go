@@ -571,6 +571,8 @@ type steppedPassWire struct {
 	requests         []string
 	requested        chan struct{}
 	firstRequest     sync.Once
+	// answer, when set, replaces the reply data of the requests it accepts.
+	answer func(command []byte) ([]byte, bool)
 }
 
 func (w *steppedPassWire) observe(event protocol.BusEvent) error {
@@ -642,6 +644,11 @@ func (w *steppedPassWire) reply() {
 		}
 	case 0x09:
 		response = []byte{0, 0}
+	}
+	if w.answer != nil {
+		if data, ok := w.answer(command); ok {
+			response = data
+		}
 	}
 	telegram := append([]byte{byte(len(response))}, response...)
 	w.pending = append(w.pending, protocol.SymbolAck)

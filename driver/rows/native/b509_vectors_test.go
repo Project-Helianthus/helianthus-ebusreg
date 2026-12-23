@@ -3,7 +3,6 @@ package native
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -12,51 +11,54 @@ import (
 )
 
 func TestVaillantB509BoilerPhoneWrite(t *testing.T) {
-	raw := []byte{0xde, 0xad, 0xbe, 0xef, 0xff, 0xff, 0xff, 0xff}
-	input, err := json.Marshal(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	payload := []byte{0x12, 0x34, 0x56, 0x78, 0xff, 0xff, 0xff, 0xff}
+	const input, result = `"12345678"`, `"12345678"`
 	for _, tc := range []struct {
 		name     string
 		readback []byte
 		ok       bool
 	}{
-		{"raw", raw, true},
-		{"address echo", append([]byte{0x81, 0x04}, raw...), true},
-		{"operation echo", append([]byte{0x0d, 0x81, 0x04}, raw...), true},
-		{"neighbor", append([]byte{0x81, 0x05}, raw...), false},
-		{"mismatch", append([]byte{0xff}, raw[1:]...), false},
-		{"short", raw[1:], false},
+		{"raw", payload, true},
+		{"address echo", append([]byte{0x81, 0x04}, payload...), true},
+		{"operation echo", append([]byte{0x0d, 0x81, 0x04}, payload...), true},
+		{"neighbor", append([]byte{0x81, 0x05}, payload...), false},
+		{"mismatch", append([]byte{0x21}, payload[1:]...), false},
+		{"short", payload[1:], false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := &recordingRegistry{}
 			var sent [][]byte
-			send := func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			resolve := fixedBoilerRoute(1, 2, func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
 				if frame.Primary != 0xb5 || frame.Secondary != 9 || frame.Source != 1 || frame.Target != 2 {
 					t.Fatalf("frame = %+v", frame)
 				}
 				sent = append(sent, bytes.Clone(frame.Data))
 				if len(sent) == 1 {
-					return &protocol.Frame{}, nil
+					return &protocol.Frame{Data: []byte{0x0e, 0x81, 0x04}}, nil
 				}
 				return &protocol.Frame{Data: tc.readback}, nil
-			}
-			if err := DeclareBoilerPhoneWrite(registry, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+			})
+			if err := DeclareQualifiedBoilerPhoneWrite(registry, semdriver.NodeRef{}, "device", resolve); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := registry.method(context.Background(), []byte(`""`)); err == nil || len(sent) != 0 {
+			if _, err := registry.method(context.Background(), []byte("null")); err == nil || len(sent) != 0 {
 				t.Fatalf("rejected operation made %d sends, err %v", len(sent), err)
 			}
-			result, err := registry.method(context.Background(), input)
-			if (err == nil) != tc.ok || (tc.ok && !bytes.Equal(result, input)) {
-				t.Fatalf("write = %s, %v", result, err)
+			got, err := registry.method(context.Background(), []byte(input))
+			if (err == nil) != tc.ok || (tc.ok && string(got) != result) {
+				t.Fatalf("write = %s, %v", got, err)
 			}
-			if len(sent) != 2 || !bytes.Equal(sent[0], []byte{0x0e, 0x81, 4, 0xde, 0xad, 0xbe, 0xef, 255, 255, 255, 255}) ||
+			if len(sent) != 2 || !bytes.Equal(sent[0], append([]byte{0x0e, 0x81, 4}, payload...)) ||
 				!bytes.Equal(sent[1], []byte{0x0d, 0x81, 4}) {
 				t.Fatalf("sent %x", sent)
 			}
 		})
+	}
+}
+
+func fixedBoilerRoute(source, target byte, send func(context.Context, protocol.Frame) (*protocol.Frame, error)) func(context.Context) (BoilerConfigAccess, error) {
+	return func(context.Context) (BoilerConfigAccess, error) {
+		return BoilerConfigAccess{Source: source, Target: target, Send: send}, nil
 	}
 }
 
@@ -124,7 +126,7 @@ func TestVaillantB509BoilerConfigWrites(t *testing.T) {
 					return &protocol.Frame{Data: tc.wire}, nil
 				}
 			}
-			if err := DeclareBoilerConfigWrites(registry, semdriver.NodeRef{}, "device", 1, 2, send); err != nil {
+			if err := DeclareQualifiedBoilerConfigWrites(registry, semdriver.NodeRef{}, "device", fixedBoilerRoute(1, 2, send)); err != nil {
 				t.Fatal(err)
 			}
 			method := registry.methods[tc.name]

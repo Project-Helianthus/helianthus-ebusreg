@@ -75,13 +75,28 @@ func decodeCurrentCategories(category byte, logical []byte) (json.RawMessage, er
 		Grade    string   `json:"grade"`
 		Label    *string  `json:"label,omitempty"`
 		Codes    []uint16 `json:"codes,omitempty"`
+		// The two readings below compete with the five slots. Neither is selected.
+		ListCodes   []uint16       `json:"list_codes,omitempty"`
+		LiveMonitor map[string]int `json:"live_monitor,omitempty"`
 	}{Category: category, Grade: named.Grade, Label: named.Label}
-	if (category == 1 || category == 2) && len(logical) == 13 &&
-		logical[0] == 0xb5 && logical[1] == 3 && logical[2] == 0 {
-		for i := 3; i < len(logical); i += 2 {
-			if code := binary.LittleEndian.Uint16(logical[i:]); code != 0xffff {
-				result.Codes = append(result.Codes, code)
+	if category >= 1 && category <= 5 && hasLogicalPrefix(3, 0, logical) {
+		body := logical[3:]
+		var codes []uint16
+		for i := 0; i+1 < len(body); i += 2 {
+			if code := binary.LittleEndian.Uint16(body[i:]); code != 0xffff {
+				codes = append(codes, code)
 			}
+		}
+		switch {
+		case len(body) == 10 && category <= 2:
+			result.Codes = codes
+		case len(body)%2 == 0:
+			result.ListCodes = codes
+		}
+		// Byte value 03 also names the live monitor, whose reply begins with a
+		// status byte and a function byte.
+		if category == 3 && len(body) >= 2 {
+			result.LiveMonitor = map[string]int{"status": int(body[0]), "function": int(body[1])}
 		}
 	}
 	return json.Marshal(result)

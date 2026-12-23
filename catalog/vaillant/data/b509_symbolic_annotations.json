@@ -1945,7 +1945,7 @@
     "instance_scope": "none",
     "class": "heat_pump_interface_unit",
     "name": "compressor_speed",
-    "unresolved": true,
+    "unresolved": false,
     "representation_grade": "Proven",
     "grade": "Hypothesis",
     "physical_qualification": "Unknown",
@@ -1954,8 +1954,9 @@
     "scale": null,
     "native_effect": "Unknown",
     "raw_fallback": "preserve-raw-bytes",
-    "raw_form": "heat_pump_interface_unit|54|54 02 00 0D 0A|compressor_speed||true",
-    "selector": "54 02 00 0D 0A"
+    "raw_form": "heat_pump_interface_unit|54|54 02 00 0D 0A|compressor_speed|rev/s|false",
+    "selector": "54 02 00 0D 0A",
+    "unit": "rev/s"
   },
   {
     "family": "Vaillant",
@@ -2044,7 +2045,7 @@
     "instance_scope": "none",
     "class": "heat_pump_interface_unit",
     "name": "electrical_input_power",
-    "unresolved": true,
+    "unresolved": false,
     "representation_grade": "Proven",
     "grade": "Hypothesis",
     "physical_qualification": "Unknown",
@@ -2053,8 +2054,9 @@
     "scale": null,
     "native_effect": "Unknown",
     "raw_fallback": "preserve-raw-bytes",
-    "raw_form": "heat_pump_interface_unit|54|54 02 00 5B 09|electrical_input_power||true",
-    "selector": "54 02 00 5B 09"
+    "raw_form": "heat_pump_interface_unit|54|54 02 00 5B 0D|electrical_input_power|W|false",
+    "selector": "54 02 00 5B 0D",
+    "unit": "W"
   },
   {
     "family": "Vaillant",
@@ -2093,7 +2095,7 @@
     "instance_scope": "none",
     "class": "heat_pump_interface_unit",
     "name": "building_pump_output_level",
-    "unresolved": true,
+    "unresolved": false,
     "representation_grade": "Proven",
     "grade": "Hypothesis",
     "physical_qualification": "Unknown",
@@ -2102,8 +2104,9 @@
     "scale": null,
     "native_effect": "Unknown",
     "raw_fallback": "preserve-raw-bytes",
-    "raw_form": "heat_pump_interface_unit|54|54 02 00 C5 09|building_pump_output_level||true",
-    "selector": "54 02 00 C5 09"
+    "raw_form": "heat_pump_interface_unit|54|54 02 00 C5 09|building_pump_output_level|%|false",
+    "selector": "54 02 00 C5 09",
+    "unit": "%"
   },
   {
     "family": "Vaillant",
@@ -2117,7 +2120,7 @@
     "instance_scope": "none",
     "class": "heat_pump_interface_unit",
     "name": "operating_status_code",
-    "unresolved": true,
+    "unresolved": false,
     "representation_grade": "Proven",
     "grade": "Hypothesis",
     "physical_qualification": "Unknown",
@@ -2126,7 +2129,7 @@
     "scale": null,
     "native_effect": "Unknown",
     "raw_fallback": "preserve-raw-bytes",
-    "raw_form": "heat_pump_interface_unit|54|54 02 00 53 0D|operating_status_code||true",
+    "raw_form": "heat_pump_interface_unit|54|54 02 00 53 0D|operating_status_code||false",
     "selector": "54 02 00 53 0D"
   },
   {

@@ -66,6 +66,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 	p.mu.Lock()
 	if p.source != source {
 		clear(p.dhwThermal.samples)
+		clear(p.dhwThermal.sources)
 		p.controllerThermal = controllerThermalState{}
 		p.thermalPrograms = thermalProgramState{}
 		clear(p.controllerWriteWitnesses)

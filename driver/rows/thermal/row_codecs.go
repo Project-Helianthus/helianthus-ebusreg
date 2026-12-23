@@ -1,6 +1,7 @@
 package thermal
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"strconv"
@@ -62,7 +63,16 @@ type B509Observation struct {
 	Evaluation roweval.Evaluation
 }
 
-// EvaluateB509 matches a reading, preserves its raw payload and evaluates it when a layout is available.
+// interfaceReplyHasValue reports whether reply is the reply with a value to the
+// data-point read body 54 02 00 REG TYPE: 02 01 REG TYPE and four value bytes.
+// The reply 02 08 REG TYPE carries no value.
+func interfaceReplyHasValue(body string, reply []byte) bool {
+	return len(reply) == 8 && bytes.HasPrefix(reply, []byte{body[1], 0x01, body[3], body[4]})
+}
+
+// EvaluateB509 matches a reading, preserves its raw payload and evaluates it when
+// a layout is available. The payload of a heat pump interface unit reading is the
+// whole reply; only the reply with a value for the selector is evaluated.
 func EvaluateB509(policy semreg.PolicyID, acquired roweval.Acquired[B509Selector]) (B509Observation, error) {
 	for _, row := range B509Rows() {
 		if row.Selector != acquired.Selector {
@@ -70,6 +80,9 @@ func EvaluateB509(policy semreg.PolicyID, acquired roweval.Acquired[B509Selector
 		}
 		out := B509Observation{Row: row, Raw: append([]byte(nil), acquired.Payload...)}
 		if row.Layout.Width == 0 || len(out.Raw) == 0 {
+			return out, nil
+		}
+		if row.Selector.Class == heatPumpInterface && !interfaceReplyHasValue(row.Selector.Body, out.Raw) {
 			return out, nil
 		}
 		acquired.Descriptors = descriptors[B509Selector]()

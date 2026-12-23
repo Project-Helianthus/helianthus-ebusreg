@@ -89,14 +89,14 @@ heat_pump|0D|0xE401|source_temperature_limit_at_maximum_flow|°C|false
 heat_pump|0D|0xE501|source_temperature_limit_slope||true
 heat_pump|0D|0xE901|refrigerant_low_pressure_maximum||true
 heat_pump|0D|0x8000|compressor_energy_integral||true
-heat_pump_interface_unit|54|54 02 00 0D 0A|compressor_speed||true
+heat_pump_interface_unit|54|54 02 00 0D 0A|compressor_speed|rev/s|false
 heat_pump_interface_unit|54|54 02 00 28 0A|electronic_expansion_valve_absolute_position|steps|true
 heat_pump_interface_unit|54|54 02 00 47 0A|fan_1_speed|rpm|false
 heat_pump_interface_unit|54|54 02 00 49 0A|fan_2_speed|rpm|false
-heat_pump_interface_unit|54|54 02 00 5B 09|electrical_input_power||true
+heat_pump_interface_unit|54|54 02 00 5B 0D|electrical_input_power|W|false
 heat_pump_interface_unit|54|54 02 00 BD 09|water_flow_rate|L/h|false
-heat_pump_interface_unit|54|54 02 00 C5 09|building_pump_output_level||true
-heat_pump_interface_unit|54|54 02 00 53 0D|operating_status_code||true
+heat_pump_interface_unit|54|54 02 00 C5 09|building_pump_output_level|%|false
+heat_pump_interface_unit|54|54 02 00 53 0D|operating_status_code||false
 heat_pump_interface_unit|54|54 02 00 6A 09|refrigerant_high_pressure|bar|false
 heat_pump_interface_unit|54|54 02 00 98 08|compressor_inlet_temperature|°C|false
 heat_pump_interface_unit|54|54 02 00 A2 08|compressor_outlet_temperature|°C|false

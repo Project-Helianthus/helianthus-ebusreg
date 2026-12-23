@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Run the register scan of the Portal Explorer through the eBUS instance root
+  node: `explorer_scan_start` (`target`; optional `kind` `b524` or `b509`,
+  `source`, `opcode`, `group_min`, `group_max`, `instance_max`, `register_max`,
+  `b509_addr_min`, `b509_addr_max`), `explorer_scan_status`,
+  `explorer_scan_results` (optional `offset`, `limit`), `explorer_scan_cancel`,
+  `explorer_read` (`target`, `addr`; `group` for B524; optional `kind`,
+  `source`, `opcode`, `instance`) and `explorer_identification` (`target`;
+  optional `source`). One instance runs one scan at a time. A cancelled scan,
+  and a scan of an instance that stops, sends nothing more and keeps its
+  results. A refused operation returns `{"error":{"code","message"}}` with the
+  code `INVALID_ARGUMENT`, `SOURCE_UNAVAILABLE`, `SCAN_RUNNING` or
+  `READ_PROFILE`.
+- Add the stream `explorer_scan_progress`. A subscriber first receives the
+  retained scan (`event` `state`) and then `start`, `step` and `end` events. A
+  `step` carries the progress and the one group or register result it added,
+  not the lists.
+- Add `Factory.PortalContribution`, which returns the description of an
+  instance's Portal page as `helianthus.gateway.portal-contribution/v1` JSON.
 - Report the bus access totals of the adapter multiplexer in
   `AdapterTxnSnapshot`: `SessionDiscontinuities`, `UpstreamReconnects`,
   `ContendedSelections` (`gateway`, `external`), `RetainedBids` (`granted`,

@@ -47,6 +47,8 @@ type vendorFixture struct {
 	mu     sync.Mutex
 	now    time.Time
 	frames []protocol.Frame
+	// answer, when set, replies before the answers of the three makers.
+	answer func(command []byte) ([]byte, bool)
 }
 
 func vendorWireAnswer(command []byte) ([]byte, bool) {
@@ -84,6 +86,11 @@ func startVendorFixture(t *testing.T, session func(semdriver.NativeRegistry) sem
 			return []byte{1, 0}, true
 		case command[3] == 0x23, command[3] == 0x12 && command[5] == 4:
 			return []byte{1}, true
+		}
+		if f.answer != nil {
+			if data, ok := f.answer(command); ok {
+				return data, true
+			}
 		}
 		return vendorWireAnswer(command)
 	}}
@@ -267,9 +274,10 @@ func TestEbusFactoryShowsTheDevicesOfOtherMakers(t *testing.T) {
 		}
 		reads[fmt.Sprintf("%02x:%02x%02x", frame.Target, frame.Primary, frame.Secondary)]++
 	}
-	// No request goes to the device of the unknown maker.
+	// The device of the unknown maker gets the one Brink recognition read, which
+	// it does not answer.
 	wrsolRAM := reads["fc:0900"]
-	want := map[string]int{"08:5022": 26, "fc:0704": 1, "fc:0900": wrsolRAM, "18:5000": 5}
+	want := map[string]int{"08:5022": 26, "26:4022": 1, "fc:0704": 1, "fc:0900": wrsolRAM, "18:5000": 5}
 	if fmt.Sprint(reads) != fmt.Sprint(want) || wrsolRAM < 2 {
 		t.Fatalf("documented reads = %v, want %v", reads, want)
 	}
@@ -340,12 +348,28 @@ func vendorFrames(frames []protocol.Frame) []protocol.Frame {
 	})
 }
 
-func TestEbusFactoryShowsNoDeviceForAnUnknownMaker(t *testing.T) {
-	brink := registry.DeviceInfo{Address: 0x3c, Manufacturer: "Brink", DeviceID: "synthetic"}
-	f := startVendorFixture(t, nil, syntheticUnknownMaker, brink)
-	f.step("idle")
-	if nodes, frames := f.nodes(), f.drain(); len(nodes) != 0 || len(frames) != 0 {
-		t.Fatalf("nodes = %v, reads = %+v", nodes, frames)
+func TestEbusFactoryAsksADeviceOfAnUnknownMakerOnce(t *testing.T) {
+	silent := registry.DeviceInfo{Address: 0x3c}
+	// The driver's own companion address is no device to ask.
+	own := registry.DeviceInfo{Address: 0x36}
+	f := startVendorFixture(t, nil, syntheticUnknownMaker, silent, own)
+	var asked []string
+	for _, frame := range f.idlePasses() {
+		if frame.Primary == 0x40 {
+			asked = append(asked, fmt.Sprintf("%02x>%02x %02x%02x %x", frame.Source, frame.Target, frame.Primary, frame.Secondary, frame.Data))
+		}
+	}
+	if want := []string{"31>26 4022 52", "31>3c 4022 52"}; !slices.Equal(asked, want) {
+		t.Fatalf("requests = %v, want %v", asked, want)
+	}
+	f.advance(time.Hour)
+	for _, frame := range f.idlePasses() {
+		if frame.Primary == 0x40 {
+			t.Fatalf("a device that did not answer was asked again: %+v", frame)
+		}
+	}
+	if nodes := f.nodes(); len(nodes) != 0 {
+		t.Fatalf("nodes = %v", nodes)
 	}
 }
 

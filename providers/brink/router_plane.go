@@ -121,6 +121,9 @@ func (m method) Build(params map[string]any) ([]byte, error) {
 	}
 }
 
+// maxFanMode is the highest value of the page's FanMode table (Boost).
+const maxFanMode byte = 3
+
 func buildSensorRead(params map[string]any) ([]byte, error) {
 	id, err := requireByte(params, "id")
 	if err != nil {
@@ -142,6 +145,9 @@ func buildFanMode(params map[string]any, encode func(byte) []byte) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	if mode > maxFanMode {
+		return nil, invalidParam("mode")
+	}
 	return encode(mode), nil
 }
 
@@ -152,6 +158,13 @@ func buildParameterWrite(params map[string]any) ([]byte, error) {
 	}
 	raw, ok := int64Param(params, "value")
 	if !ok {
+		return nil, invalidParam("value")
+	}
+	// The catalogue checks the wire width only; the range is the page's and is
+	// stated in physical values.
+	parameter, _ := brinkcat.ParameterByID(id)
+	if physical := float64(raw) / float64(parameter.Divisor); parameter.RangeKnown &&
+		(physical < parameter.Min || physical > parameter.Max) {
 		return nil, invalidParam("value")
 	}
 	payload, err := brinkcat.EncodeParameterWrite(id, raw)

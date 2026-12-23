@@ -116,19 +116,22 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 		units[field.Key.Local] = field.Unit
 	}
 	registry := registerTestQueryView(t, queryViewValues{})
-	if registry.spec.Root != "ebusreg_query" || len(registry.spec.Records) != 34 {
-		t.Fatalf("registered root %q and %d records, want ebusreg_query and 34 records", registry.spec.Root, len(registry.spec.Records))
+	if registry.spec.Root != "ebusreg_query" || len(registry.spec.Records) != 39 {
+		t.Fatalf("registered root %q and %d records, want ebusreg_query and 39 records", registry.spec.Root, len(registry.spec.Records))
 	}
 	seenRecords := make(map[string]bool)
 	for _, record := range registry.spec.Records {
 		localRecord, qualified := strings.CutPrefix(record.Name, "ebusreg_")
 		_, collides := legacy[record.Name]
-		if !qualified || legacy[localRecord] == nil || collides || seenRecords[record.Name] {
+		if !qualified || (legacy[localRecord] == nil && !strings.HasPrefix(localRecord, "legacy_")) || collides || seenRecords[record.Name] {
 			t.Fatalf("duplicate, unqualified or unknown record %q", record.Name)
 		}
 		seenRecords[record.Name] = true
 		for _, field := range record.Fields {
 			local := localRecord + "." + field.Name
+			if strings.HasPrefix(localRecord, "legacy_") || local == "query.legacy_controller" {
+				continue // The old schema has no older controller.
+			}
 			if !expected[local] {
 				t.Fatalf("unexpected or duplicate field %s", local)
 			}
@@ -151,11 +154,14 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 			}
 		}
 	}
-	if len(expected) != 0 || len(registry.readers) != 252 {
-		t.Fatalf("missing fields %v, registered %d readers, want 252", expected, len(registry.readers))
+	if len(expected) != 0 || len(registry.readers) != 273 {
+		t.Fatalf("missing fields %v, registered %d readers, want 273", expected, len(registry.readers))
 	}
-	t.Logf("checked all %d registered records and %d fields, %d of them against the legacy schema", len(seenRecords), len(registry.readers), len(registry.readers)-len(resourceJoinRecords))
+	t.Logf("checked all %d registered records and %d fields, %d of them against the legacy schema", len(seenRecords), len(registry.readers), len(registry.readers)-len(resourceJoinRecords)-legacyControllerMembers)
 }
+
+// legacyControllerMembers counts the members of the older controller.
+const legacyControllerMembers = 21
 
 func legacyQueryViewShape(local string, ref *schemaTypeRef, legacy map[string][]schemaField) semdriver.ViewType {
 	name := ref.named()
@@ -191,12 +197,14 @@ func legacyQueryViewShape(local string, ref *schemaTypeRef, legacy map[string][]
 
 type queryViewValues struct {
 	ViewSource
-	zones   []Zone
-	adapter *AdapterHardwareInfo
-	boiler  *BoilerStatus
+	zones      []Zone
+	adapter    *AdapterHardwareInfo
+	boiler     *BoilerStatus
+	controller *LegacyPlaneRecord
 }
 
 func (v queryViewValues) Zones() []Zone                             { return v.zones }
+func (v queryViewValues) LegacyController() *LegacyPlaneRecord      { return v.controller }
 func (v queryViewValues) AdapterHardwareInfo() *AdapterHardwareInfo { return v.adapter }
 func (v queryViewValues) BoilerStatus() *BoilerStatus               { return v.boiler }
 func (v queryViewValues) FunctionModuleSemanticMode() FunctionModuleSemanticMode {
@@ -234,7 +242,19 @@ func testRegisteredQueryViewPreservesNativeValues(t *testing.T) {
 			t.Errorf("%s = %s, %v, want %s", key, got, err, want)
 		}
 	}
+	value := 42.5
+	registry = registerTestQueryView(t, queryViewValues{controller: &LegacyPlaneRecord{Planes: []LegacyPlane{{Name: "heating", Reads: []LegacyRead{{
+		Method: "get_status", Raw: []byte{0x80, 0x2a}, RawHex: "802a", Sent: true,
+		Fields: []LegacyField{{Name: "circuit_temperature", RawHex: "802a", Value: &value, Valid: true, Grade: "Hypothesis", CircuitRoles: []string{"dhw-circuit: tank"}}},
+	}}}}}})
+	want := `{"operations":null,"planes":[{"name":"heating","reads":[{"fields":[{"circuit_roles":["dhw-circuit: tank"],"grade":"Hypothesis","name":"circuit_temperature","raw_hex":"802a","unit":"","valid":true,"value":42.5}],"method":"get_status","raw_hex":"802a","sent":true,"unresolved":""}]}]}`
+	if got, err := registry.readers["query.legacy_controller"](context.Background()); err != nil || string(got) != want {
+		t.Fatalf("older controller = %s, %v", got, err)
+	}
 	registry = registerTestQueryView(t, queryViewValues{})
+	if got, err := registry.readers["query.legacy_controller"](context.Background()); err != nil || string(got) != `null` {
+		t.Fatalf("absent older controller = %s, %v, want null", got, err)
+	}
 	if got, err := registry.readers["query.zones"](context.Background()); err != nil || string(got) != `null` {
 		t.Fatalf("nil zone list = %s, %v, want null", got, err)
 	}

@@ -34,6 +34,7 @@ func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 		unchanged   bool
 		expireSetup bool
 		expired     bool
+		clearBit    bool
 		want        operation.Outcome
 	}{
 		{name: "same zone", want: operation.OutcomeApplied},
@@ -41,15 +42,15 @@ func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 		{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
 		{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
 		{name: "expired witness renewed", expired: true, want: operation.OutcomeApplied},
-		{name: "expired witness read-only", expired: true, want: operation.OutcomeFailedNoContact},
+		{name: "expired witness, attribute bit clear", expired: true, clearBit: true, want: operation.OutcomeApplied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.expired, tc.want)
+			testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.expired, tc.clearBit, tc.want)
 		})
 	}
 }
 
-func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, expired bool, want operation.Outcome) {
+func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, expired, clearBit bool, want operation.Outcome) {
 	t.Helper()
 	fixtureCtx, cancelFixture := context.WithCancel(context.Background())
 	t.Cleanup(cancelFixture)
@@ -136,9 +137,9 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, exp
 			input.B524Selector{Opcode: 2, Group: 3, Instance: selectedZone, Register: 0x22, Operation: input.OperationRead},
 			binary.LittleEndian.AppendUint32([]byte{2, 3, 0x22, 0}, math.Float32bits(20)))
 	}
-	if want == operation.OutcomeFailedNoContact {
+	if clearBit {
 		wire.mu.Lock()
-		wire.readOnly = true
+		wire.clearBit = true
 		wire.mu.Unlock()
 	}
 	before := len(wire.sentFrames())
@@ -160,19 +161,16 @@ func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, exp
 			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
 		}
 	}
-	checkZoneSettingFrames(t, wire.sentFrames()[before:], expired, want)
+	checkZoneSettingFrames(t, wire.sentFrames()[before:], expired)
 }
 
-func checkZoneSettingFrames(t *testing.T, got [][]byte, expired bool, outcome operation.Outcome) {
+func checkZoneSettingFrames(t *testing.T, got [][]byte, expired bool) {
 	t.Helper()
 	read := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 6, 2, 0, 3, selectedZone, 0x22, 0}
 	write := []byte{zoneTestSource, zoneTestTarget, 0xb5, 0x24, 10, 2, 1, 3, selectedZone, 0x22, 0, 0, 0, 0xac, 0x41}
 	want := [][]byte{write, read}
 	if expired {
 		want = [][]byte{read, write, read}
-	}
-	if outcome == operation.OutcomeFailedNoContact {
-		want = [][]byte{read}
 	}
 	if !slices.EqualFunc(got, want, bytes.Equal) {
 		t.Fatalf("setting frames = %x, want %x", got, want)
@@ -249,7 +247,7 @@ type zoneWire struct {
 	value     uint32
 	wrongZone bool
 	unchanged bool
-	readOnly  bool
+	clearBit  bool
 	respond   func([]byte) []byte
 }
 
@@ -319,7 +317,7 @@ func (w *zoneWire) reply(frame []byte) []byte {
 		return reply
 	case bytes.Equal(body, []byte{0x02, 0x00, group, selectedZone, register, 0}):
 		reply := []byte{2, group, register, 0}
-		if w.readOnly {
+		if w.clearBit {
 			reply[0] = 0
 		}
 		if w.wrongZone && len(w.writes) > 0 {

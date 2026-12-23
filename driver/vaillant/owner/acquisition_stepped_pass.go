@@ -98,6 +98,8 @@ func (a *Acquisition) refreshStep(name string) (func(context.Context), error) {
 		return p.refreshRadioDevices, nil
 	case "function_module":
 		return p.refreshFunctionModuleSemantic, nil
+	case "legacy_controller":
+		return p.refreshLegacyController, nil
 	default:
 		return nil, fmt.Errorf("unknown Vaillant refresh step %q", name)
 	}

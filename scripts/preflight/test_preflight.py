@@ -203,6 +203,9 @@ def copy_tool(source, root):
     dest.mkdir(parents=True)
     for name in TOOL_FILES:
         shutil.copy(source / name, dest / name)
+    gotypes = source / "gotypes"
+    if gotypes.is_dir():
+        shutil.copytree(gotypes, dest / "gotypes")
     return dest / "main.py"
 
 

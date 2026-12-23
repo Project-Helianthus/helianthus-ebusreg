@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Report the bus access totals of the adapter multiplexer in
+  `AdapterTxnSnapshot`: `SessionDiscontinuities`, `UpstreamReconnects`,
+  `ContendedSelections` (`gateway`, `external`), `RetainedBids` (`granted`,
+  `not_granted`), `StartHandoffs` by initiator and `ResponderEvents` (`late`,
+  `stage_discard`, `stale`, `window_send`, `nack`, `retransmit`, `competing`).
+  `CumulativeActiveTxnSnapshot` keeps them across replaced generations and
+  returns the last totals without a running adapter; the entry of an external
+  session in `SessionDiscontinuities` ends with its session. This requires the
+  `helianthus-ebusgo` version that counts them.
 - Serve the standard eBUS services as read-only methods of the eBUS instance
   root node: `standard_services` (no argument), `standard_commands` (optional
   `pb`, 0 to 255), `standard_command` (`id`), `standard_decode` (`pb`, `sb`,

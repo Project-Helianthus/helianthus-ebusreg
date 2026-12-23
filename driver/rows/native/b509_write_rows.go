@@ -125,7 +125,7 @@ func DeclareQualifiedBoilerConfigWrites(registry semdriver.NativeRegistry, node 
 
 var boilerConfigWriteRows = [...]boilerConfigWriteRow{
 	{"maximum_heating_flow_temperature_setpoint", 0x0e04, 0xa500, 20, 80, 2},
-	{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 65, 2},
+	{"maximum_dhw_flow_temperature_setpoint", 0x0f04, 0, 30, 80, 2},
 	{"heating_partial_load_power", 0x0704, 0, 0, 40, 1},
 	{"dhw_partial_load_power", 0x0804, 0, 0, 40, 1},
 }

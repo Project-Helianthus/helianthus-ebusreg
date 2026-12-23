@@ -161,3 +161,25 @@ func TestVaillantOwnerConfigSetterNamesBoilerPumpModeKeepsItsBound(t *testing.T)
 		})
 	}
 }
+
+// The setter takes its temperature bounds from the native write rows and
+// refuses a value outside them before any bus request.
+func TestVaillantOwnerConfigSetterTemperatureBounds(t *testing.T) {
+	for _, c := range []struct{ key, value, want string }{
+		{"maximum_dhw_flow_temperature_setpoint", "80.0625", "out of range [30, 80]"},
+		{"maximum_dhw_flow_temperature_setpoint", "29.9375", "out of range [30, 80]"},
+		{"maximum_heating_flow_temperature_setpoint", "80.0625", "out of range [20, 80]"},
+	} {
+		t.Run(c.key+"/"+c.value, func(t *testing.T) {
+			bus := newCfgKeysFakeBus()
+			poller, _ := newCfgKeysPoller(t, bus)
+			success, message := cfgKeysSet(t, "set_boiler_config", poller, c.key, c.value)
+			if success || !strings.Contains(message, c.want) {
+				t.Fatalf("success=%v error=%q; want %q", success, message, c.want)
+			}
+			if requests, _, _ := bus.snapshot(); requests != 0 {
+				t.Fatalf("bus requests = %d; want none", requests)
+			}
+		})
+	}
+}

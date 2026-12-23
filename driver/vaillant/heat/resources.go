@@ -36,6 +36,9 @@ type Statement struct {
 	Circuits           []Circuit
 	Cylinders          []Cylinder
 	HeatPumps          []Pump
+	DHWBoilerDemands   []DHWBoilerDemand
+	// DHWHeatPumps holds one hot-water register reply of each heat pump.
+	DHWHeatPumps []DHWReading
 }
 
 // Zone is one present zone. Assignment is the circuit-assignment register.

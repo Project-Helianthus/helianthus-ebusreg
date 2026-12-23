@@ -294,6 +294,7 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 						Opcode: vaillantB509OpcodeRead, Register: addr,
 					}}
 					p.retainScheduledRegister(key, witness, payload, p.now())
+					p.retainDHWHeatSource(request, key.RegisterSelector, witness, response.Data, payload, watchRuntime.maxAge)
 				}
 			}
 			if observed && err == nil {

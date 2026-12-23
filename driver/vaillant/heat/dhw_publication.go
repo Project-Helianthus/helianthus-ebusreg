@@ -37,8 +37,8 @@ type publishedDHW struct {
 	revision  semreg.Uint64
 }
 
-func appendDHWBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading) semreg.NativeBindingID {
-	if index.hotWater == "" || len(readings) == 0 {
+func appendDHWBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading, sources dhwSources) semreg.NativeBindingID {
+	if index.hotWater == "" || len(readings) == 0 && sources.empty() {
 		return ""
 	}
 	return appendPositionedBinding(batch, links, index.hotWater, index.rootEvidence, groupSlot(1, 0))
@@ -68,7 +68,7 @@ func appendPositionedBinding(batch *semreg.PublicationBatch, links *[]semreg.Ide
 	return binding
 }
 
-func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, binding semreg.NativeBindingID, readings []DHWReading, producer semdriver.NodeRef, promotion semreg.Promotion) (map[semreg.CandidateID]publishedDHW, dhwSettings) {
+func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, binding semreg.NativeBindingID, readings []DHWReading, sources dhwSources, producer semdriver.NodeRef, promotion semreg.Promotion) (map[semreg.CandidateID]publishedDHW, dhwSettings) {
 	current := make(map[semreg.CandidateID]publishedDHW)
 	var settings dhwSettings
 	if index.hotWater != "" {
@@ -101,6 +101,7 @@ func (p *Publisher) stageDHW(batch *semreg.PublicationBatch, index graphIndex, b
 				settings.setpoint = p.stageDHWSetpoint(batch, producer, index.hotWater, candidate, reading)
 			}
 		}
+		p.stageDHWSources(batch, current, binding, index.hotWater, sources, promotion)
 	}
 	for id := range p.dhw {
 		if _, ok := current[id]; !ok {

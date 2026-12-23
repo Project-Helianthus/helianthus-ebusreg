@@ -86,7 +86,7 @@ func TestFactoryBusQueryFieldsMatchLegacySchema(t *testing.T) {
 	for _, field := range []string{"bus_summary", "bus_messages", "bus_periodicity", "bus_identification_evidence"} {
 		check("query", field)
 	}
-	if len(seen) != 20 || fieldCount != 120 || len(records) != 60 || len(left.members) != 409 || len(right.members) != 409 {
+	if len(seen) != 20 || fieldCount != 120 || len(records) != 65 || len(left.members) != 430 || len(right.members) != 430 {
 		t.Fatalf("bus registration: %d bus records, %d bus fields, %d total records and %d/%d readers", len(seen), fieldCount, len(records), len(left.members), len(right.members))
 	}
 	t.Logf("%d bus records and %d fields match the legacy shapes and both instance scopes", len(seen), fieldCount)

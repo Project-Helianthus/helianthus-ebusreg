@@ -527,3 +527,29 @@ func TestShorterHeatingReplyFormsKeepTheirOwnNames(t *testing.T) {
 		})
 	}
 }
+
+// Only the 11-byte reply that echoes day and channel names its timer bytes.
+func TestOtherTimerReplyExtentsCarryNoEchoFormValues(t *testing.T) {
+	method := catalogueMethod(t)
+	for _, tc := range []struct {
+		name, reason string
+		logical      []byte
+	}{
+		{"cut reply", replyReasonShort, []byte{0xb5, 0x15, 0x00, 0x01, 36, 132}},
+		{"template form", replyReasonPosition, []byte{0xb5, 0x15, 36, 132, 0, 0, 0, 0, 1}},
+		{"template form with ignored byte", replyReasonPosition, []byte{0xb5, 0x15, 0xff, 36, 132, 0, 0, 0, 0, 1}},
+		{"longer reply", replyReasonExtent, []byte{0xb5, 0x15, 0x00, 0x01, 36, 132, 0, 0, 0, 0, 1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := method(remainingInput("B515", tc.logical))
+			if !reply.Found || !bytes.Equal(reply.Raw, tc.logical) || reply.Reason != tc.reason {
+				t.Fatalf("reply found=%t raw=%x reason=%q, want %q", reply.Found, reply.Raw, reply.Reason, tc.reason)
+			}
+			for _, member := range []string{"fields", "views"} {
+				if got := decodedPath(t, reply.Decode, member); got != "absent" {
+					t.Errorf("%s = %s", member, got)
+				}
+			}
+		})
+	}
+}

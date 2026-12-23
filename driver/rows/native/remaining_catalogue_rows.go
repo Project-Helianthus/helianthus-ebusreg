@@ -70,6 +70,7 @@ type replyDecoder struct {
 	logical              []byte
 	prefixed             bool
 	short, positioned    bool
+	unnamed              bool // the reply form gives no byte a name
 	reason               string
 	matched              bool
 	out                  remainingReply
@@ -81,6 +82,7 @@ func decodeRemainingCatalogue(result *VaillantCatalogueReply, secondary, operati
 		context: context, logical: logical}
 	prefix := replyPrefixLength(secondary)
 	d.prefixed = replyHasPrefix(secondary, operation, logical)
+	d.timerForm()
 	d.documentedFields()
 	if err := d.views(); err != nil {
 		return err
@@ -241,6 +243,9 @@ func (d *replyDecoder) documentedFields() {
 			continue
 		}
 		d.matched = true
+		if d.unnamed {
+			continue
+		}
 		if d.secondary == 0x31 && d.prefixed && len(d.logical) > replyLimitExtent {
 			d.reason = replyReasonExtent
 			continue
@@ -258,6 +263,29 @@ func (d *replyDecoder) documentedFields() {
 			field := d.addField("heat_pump_supported", 4, 2, raw[1:])
 			*field.Number = *field.Number >> 6 & 1
 		}
+	}
+}
+
+// The B515 read reply that echoes day and channel has this logical extent. The
+// template form, with up to one ignored byte before the timer value, has 9 or 10.
+const (
+	replyTimerExtent   = 11
+	replyTemplateShort = 9
+)
+
+// timerForm withholds the echo-form names from a B515 reply of another extent.
+func (d *replyDecoder) timerForm() {
+	if d.secondary != 0x15 || !d.prefixed || len(d.logical) == replyTimerExtent {
+		return
+	}
+	d.matched, d.unnamed = true, true
+	switch {
+	case len(d.logical) > replyTimerExtent:
+		d.reason = replyReasonExtent
+	case len(d.logical) >= replyTemplateShort:
+		d.reason = replyReasonPosition
+	default:
+		d.short = true
 	}
 }
 
@@ -455,7 +483,7 @@ func (d *replyDecoder) views() error {
 	var selected []replyViewSpec
 	named := false
 	for _, spec := range replyViewSpecs() {
-		if spec.secondary != d.secondary || (spec.operations != nil && !slices.Contains(spec.operations, d.operation)) {
+		if d.unnamed || spec.secondary != d.secondary || (spec.operations != nil && !slices.Contains(spec.operations, d.operation)) {
 			continue
 		}
 		selected = append(selected, spec)

@@ -67,6 +67,7 @@ type instance struct {
 	scanRebuild      func() error
 	scanDelayed      sync.WaitGroup
 	ownedFlow        ownedBoilerFlowSlot
+	explorer         *explorerScans
 	fenceCleanups    fenceCleanupQueue
 	// admitMu orders host admissions and withdrawals, which call the hub, without holding mu across
 	// that call, so a fence never waits behind a slow host callback.
@@ -282,7 +283,10 @@ func (i *instance) registerNative(runCtx context.Context, registry semdriver.Nat
 	if err := registerInstanceMethods(registry, i, acquired); err != nil {
 		return err
 	}
-	return registerInstanceStreams(runCtx, registry, i, acquired)
+	if err := registerInstanceStreams(runCtx, registry, i, acquired); err != nil {
+		return err
+	}
+	return registerInstanceExplorer(runCtx, registry, i)
 }
 
 func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, manualAdmission bool) []output.QueryViewRoot {

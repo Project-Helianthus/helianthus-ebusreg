@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: the jobs that wait for `classify` use `!cancelled()` in place of
+  `always()`, so GitHub can stop them when their run is cancelled.
 - Run the register scan of the Portal Explorer through the eBUS instance root
   node: `explorer_scan_start` (`target`; optional `kind` `b524` or `b509`,
   `source`, `opcode`, `group_min`, `group_max`, `instance_max`, `register_max`,

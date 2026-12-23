@@ -461,6 +461,49 @@ func TestDocumentedHeatingAndTestRepliesHaveFields(t *testing.T) {
 	}
 }
 
+// The replies have the forms that the B511 service page shows for classes 01
+// and 02.
+func TestHeatPumpStatusRepliesHaveCandidateFields(t *testing.T) {
+	method := catalogueMethod(t)
+	for _, tc := range []struct {
+		name    string
+		logical []byte
+		want    map[string]string
+	}{
+		{"class 01", []byte{0xb5, 0x11, 0x01, 0x46, 0x42, 0x00, 0x80, 0xff, 0xff, 0x01, 0x20, 0xff}, map[string]string{
+			"fields.flow_temperature.value": `35`, "fields.flow_temperature.raw": `"Rg=="`, "fields.flow_temperature.grade": `"Hypothesis"`,
+			"fields.return_temperature.value": `33`, "fields.outdoor_temperature.value": `-128`, "fields.outdoor_temperature.raw": `"AIA="`,
+			"fields.dhw_temperature.value": `127.5`, "fields.tank_temperature.value": `127.5`,
+			"fields.flame_heating.number": `1`, "fields.flame_dhw_tapping.number": `0`, "fields.cooling_test_mode.number": `0`,
+			"fields.boiler_error.number": `0`, "fields.remote_reset_screen_enabled.number": `1`,
+			"fields.external_sensor_temperature.label": `"sensor-error"`, "fields.external_sensor_temperature.value": `absent`,
+			"fields.external_sensor_temperature.raw": `"/w=="`,
+		}},
+		{"class 01 external sensor", []byte{0xb5, 0x11, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0x51}, map[string]string{
+			"fields.external_sensor_temperature.value": `40.5`, "fields.external_sensor_temperature.unit": `"°C"`,
+		}},
+		{"class 02", []byte{0xb5, 0x11, 0x02, 0x03, 0x3c, 0x96, 0x46, 0x82, 0x78}, map[string]string{
+			"fields.status_info.number": `3`, "fields.status_info.grade": `"Hypothesis"`, "fields.status_info.raw": `"Aw=="`,
+			"fields.ch_setpoint_lower_limit.value": `30`, "fields.ch_setpoint_upper_limit.value": `75`,
+			"fields.dhw_setpoint_lower_limit.value": `35`, "fields.dhw_setpoint_upper_limit.value": `65`, "fields.dhw_setpoint.value": `60`,
+			"views.0.alternative": `"community-status02"`, "views.0.result.positions": `"unknown"`,
+			"views.0.result.raw": `[3,60,150,70,130,120]`, "views.0.result.grade": `"Hypothesis"`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := method(remainingInput("B511", tc.logical))
+			if !reply.Found || reply.Reason != "" || !bytes.Equal(reply.Raw, tc.logical) {
+				t.Fatalf("reply found=%t raw=%x reason=%q", reply.Found, reply.Raw, reply.Reason)
+			}
+			for path, want := range tc.want {
+				if got := decodedPath(t, reply.Decode, path); got != want {
+					t.Errorf("%s = %s, want %s", path, got, want)
+				}
+			}
+		})
+	}
+}
+
 // Every operation with a documented layout answers a long reply with fields and
 // a truncated one with the reason.
 func TestEveryDocumentedLayoutOperationIsDecoded(t *testing.T) {
@@ -470,6 +513,7 @@ func TestEveryDocumentedLayoutOperationIsDecoded(t *testing.T) {
 			0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
 			0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37},
 		0x06: {0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x11, 0x17, 0x1c, 0x1d, 0x1e, 0x1f, 0x20},
+		0x11: {0x01, 0x02},
 	}
 	for secondary, list := range operations {
 		for _, operation := range list {

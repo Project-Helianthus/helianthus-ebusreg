@@ -385,6 +385,13 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 		shift := 64 - 8*layout.width
 		value := float64(int64(number<<shift)>>shift) * layout.factor
 		field.Number, field.Value = nil, &value
+	case replyExternal:
+		if number == 0xff {
+			field.Number, field.Label, field.Unit = nil, "sensor-error", ""
+			break
+		}
+		value := float64(number) * layout.factor
+		field.Number, field.Value = nil, &value
 	default:
 		if layout.factor != 0 {
 			value := float64(number) * layout.factor
@@ -641,6 +648,20 @@ func (d *replyDecoder) typedViews() error {
 			}
 		}
 	case 0x11:
+		// The community reading of class 02 states no position, so it has no
+		// values. It stays unresolved beside the candidate fields.
+		if d.operation == 2 {
+			var data []byte
+			if d.prefixed {
+				data = d.logical[3:]
+			}
+			return d.typedView("competing-reading", "community-status02", map[string]any{
+				"meanings":  []string{"DHW mode", "maximum/current temperature pairs"},
+				"positions": "unknown",
+				"raw":       replyInts(data),
+				"grade":     replyGrade,
+			})
+		}
 		variants := map[byte][]string{0: {"op00-reserved", "op00-fan"}, 7: {"op07-base", "op07-extended-room"}}[d.operation]
 		named := slices.Contains(variants, d.context.Variant)
 		for _, variant := range variants {

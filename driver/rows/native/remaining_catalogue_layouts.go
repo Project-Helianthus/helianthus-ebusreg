@@ -1,6 +1,8 @@
 package native
 
-// The B504 and B506 service pages of helianthus-docs-ebus state these candidate
+import "slices"
+
+// The B504, B506 and B511 service pages of helianthus-docs-ebus state these candidate
 // reply layouts. The names are descriptive and are not canonical names. A
 // superseded row, an unused bit run and the unpositioned meanings are left out.
 
@@ -17,6 +19,8 @@ const (
 	// replyOutside is a signed temperature that reserves raw 8000.
 	replyOutside
 	replySigned
+	// replyExternal is a half-degree sensor that reserves raw FF for an error.
+	replyExternal
 )
 
 func byteAt(name string, position int) replyLayout {
@@ -63,6 +67,26 @@ func (l replyLayout) signed() replyLayout {
 func halfAt(name string, position int) replyLayout {
 	return byteAt(name, position).times(0.5).in("°C")
 }
+
+// replyFlags names consecutive bits of one byte, from bit 0.
+func replyFlags(position int, names ...string) []replyLayout {
+	layouts := make([]replyLayout, len(names))
+	for bit, name := range names {
+		layouts[bit] = bitsAt(name, position, bit, 1)
+	}
+	return layouts
+}
+
+// replyCompressorData is the candidate class 01 reply of B511.
+var replyCompressorData = slices.Concat(
+	[]replyLayout{halfAt("flow_temperature", 3), halfAt("return_temperature", 4), fineAt("outdoor_temperature", 5),
+		halfAt("dhw_temperature", 7), halfAt("tank_temperature", 8)},
+	replyFlags(9, "flame_heating", "flame_dhw_tapping", "flame_tank_loading", "chimney_sweep_test",
+		"solar_pump_running", "flame_warm_start", "dhw_active", "cooling_test_mode"),
+	replyFlags(10, "boiler_error", "maintenance_status", "legionella_protection", "resettable_error",
+		"refill_heating_water", "remote_reset_screen_enabled"),
+	[]replyLayout{{name: "external_sensor_temperature", position: 11, width: 1, codec: replyExternal, factor: 0.5, unit: "°C"}},
+)
 
 // sixteenthAt and fineAt are signed words in 1/16 and 1/256 degrees.
 func sixteenthAt(name string, position int) replyLayout {
@@ -164,6 +188,12 @@ var replyOperationLayouts = map[byte]map[byte][]replyLayout{
 		0x35: {byteAt("extended_solar_logging", 3)},
 		0x36: {byteAt("preheating_time2", 3).times(5).in("min")},
 		0x37: {bitsAt("dhw_request", 3, 0, 1), bitsAt("heating_request", 3, 1, 1), bitsAt("cooling_request", 3, 2, 1), byteAt("desired_flow_temperature", 4).in("°C")},
+	},
+	// Class 02 has a competing reading, which typedViews returns beside these.
+	0x11: {
+		0x01: replyCompressorData,
+		0x02: {byteAt("status_info", 3), halfAt("ch_setpoint_lower_limit", 4), halfAt("ch_setpoint_upper_limit", 5),
+			halfAt("dhw_setpoint_lower_limit", 6), halfAt("dhw_setpoint_upper_limit", 7), halfAt("dhw_setpoint", 8)},
 	},
 	0x06: {
 		0x04: sixteenths("vf1", "vf2", "rf", "sp1", "sp2"),

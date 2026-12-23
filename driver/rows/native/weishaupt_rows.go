@@ -3,7 +3,9 @@ package native
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
+	"sync"
 
 	weishauptcat "github.com/Project-Helianthus/helianthus-ebusreg/catalog/weishaupt"
 	"github.com/Project-Helianthus/helianthus-ebusreg/providers/weishaupt"
@@ -13,17 +15,33 @@ import (
 // protocols/weishaupt/weishaupt-wrsol.md
 func weishauptProfile(info registry.DeviceInfo) (VendorProfile, bool) {
 	switch strings.ToUpper(strings.TrimSpace(info.Manufacturer)) {
-	case "WEISHAUPT", "0X10", "0XC5":
+	case "0XC5":
+		// protocols/weishaupt/kromschroeder-5000.md documents the burner
+		// controllers of this maker byte, not the solar controller.
+		return burnerMemoryProfile("weishaupt", info), true
+	case "WEISHAUPT", "0X10":
 	default:
 		return VendorProfile{}, false
 	}
 	provider := weishaupt.NewProvider()
-	return VendorProfile{Name: "weishaupt", plane: provider.CreatePlanes(info)[0], Messages: []VendorMessage{
-		{Command: VendorCommand{0x07, 0x00}, Name: "date_time", Level: "documented", Passive: true, Write: true, decode: decodeWeishauptDateTime},
+	return VendorProfile{Name: "weishaupt", plane: provider.CreatePlanes(info)[0], reads: wrsolReads(), Messages: []VendorMessage{
+		{Command: VendorCommand{0x07, 0x00}, Name: "date_time", Level: "documented", Passive: true, Write: true, Received: true, decode: decodeWeishauptDateTime},
 		{Command: VendorCommand{0x07, 0x04}, Name: "identification", Level: "documented", Read: true},
 		{Command: VendorCommand{0x09, 0x00}, Name: "ram", Level: "documented", Read: true},
 	}}, true
 }
+
+// wrsolReads is the identification and one RAM read for each row of the page's
+// address map.
+var wrsolReads = sync.OnceValue(func() []VendorRead {
+	reads := []VendorRead{{Command: VendorCommand{0x07, 0x04}, Params: map[string]any{}}}
+	for address := 0; address <= math.MaxUint16; address++ {
+		if _, ok := weishauptcat.RAMByAddress(uint16(address)); ok {
+			reads = append(reads, VendorRead{Command: VendorCommand{0x09, 0x00}, Params: map[string]any{"address": uint16(address)}})
+		}
+	}
+	return reads
+})
 
 func decodeWeishauptDateTime(data []byte) (any, error) {
 	if len(data) != 9 {

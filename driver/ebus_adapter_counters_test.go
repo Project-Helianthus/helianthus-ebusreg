@@ -64,8 +64,10 @@ func TestAdapterDiagnosticsBusTotalsSurviveAReplacedGeneration(t *testing.T) {
 	// One hand-off and one adapter reset. This instance has no passive consumer, so it counts no passive boundary.
 	endAdapterViewTransaction(t, first, peer(), 0x31, 0x08)
 
+	// A reset counts the boundary of the external session after the one of "gateway", so wait for both.
 	before := awaitBusTotals(t, views, "live totals", func(totals AdapterTxnSnapshot) bool {
-		return totals.ResponderEvents["stale"] == 15 && totals.SessionDiscontinuities["gateway"] == 2
+		return totals.ResponderEvents["stale"] == 15 &&
+			totals.SessionDiscontinuities["gateway"] == 2 && totals.SessionDiscontinuities["1"] == 1
 	})
 	want := busTotals(1)
 	want.SessionDiscontinuities = map[string]uint64{"gateway": 2, "passive": 2, "1": 1}

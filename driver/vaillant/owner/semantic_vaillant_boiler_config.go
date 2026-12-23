@@ -49,9 +49,16 @@ const (
 
 var boilerConfigFieldSpecs = map[string]boilerConfigFieldSpec{
 	"maximum_heating_flow_temperature_setpoint": {addrs: []uint16{boilerB509FlowsetHcMaxC, boilerB509FlowsetHcMaxCFallback}, min: 20, max: 80, codec: boilerConfigCodecTempData2c},
-	"maximum_dhw_flow_temperature_setpoint":     {addrs: []uint16{boilerB509FlowsetHwcMaxC}, min: 30, max: 65, codec: boilerConfigCodecTempData2c},
+	"maximum_dhw_flow_temperature_setpoint":     boilerTemperatureFieldSpec(boilerB509FlowsetHwcMaxC),
 	"heating_partial_load_power":                {addrs: []uint16{boilerB509PartloadHcKw}, min: 0, max: 40, codec: boilerConfigCodecUCH},
 	"dhw_partial_load_power":                    {addrs: []uint16{boilerB509PartloadHwcKw}, min: 0, max: 40, codec: boilerConfigCodecUCH},
+}
+
+// boilerTemperatureFieldSpec takes the bounds of a setting from its native
+// write row.
+func boilerTemperatureFieldSpec(register uint16) boilerConfigFieldSpec {
+	min, max, _ := native.BoilerTemperatureBounds(register)
+	return boilerConfigFieldSpec{addrs: []uint16{register}, min: float64(min), max: float64(max), codec: boilerConfigCodecTempData2c}
 }
 
 // Boiler setter keys with a writer of their own codec. The 0x4904 key carries

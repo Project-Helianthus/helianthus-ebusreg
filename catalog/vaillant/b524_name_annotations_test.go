@@ -286,7 +286,7 @@ const b524NameAnnotationExpected = `
 02|001A|circuit_mixer_movement|false||f32|%
 02|001B|circuit_pump_unknown_8|true|A raw two-byte value related to the circuit pump; value class and meaning are not established.|u16|raw
 02|001C|circuit_adaptive_heating_curve_offset|false||f32|—
-02|001D|circuit_unknown_9|true|Candidate interpretations, unconfirmed on the wire: a DHW quick mode, or a frost protection threshold; the catalog decodes a float32 in °C; unresolved.|u8|enum
+02|001D|circuit_special_function_mode|true|Candidate circuit special function mode and family enumeration; the meaning and the value table are unconfirmed on the wire.|u8|enum
 02|001E|circuit_state|true|Candidate interpretation, unconfirmed on the wire: an enumeration of the circuit state (0 standby, 1 heating, 2 cooling, 3 DHW); the assignment rests on observed naming and the hardware confirmation is pending.|u16|enum
 02|001F|cooling_circuit_outdoor_temperature_limit_minimum|false||f32|°C
 02|0020|circuit_unknown_10|true|An observed one-byte raw value related to automatic heating and cooling; the meaning is not established.|u8|raw

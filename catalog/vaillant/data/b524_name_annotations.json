@@ -6637,13 +6637,13 @@
       "instance_scope": "unqualified",
       "register": 29
     },
-    "canonical_name": "circuit_unknown_9",
+    "canonical_name": "circuit_special_function_mode",
     "unresolved": true,
     "representation_grade": "Proven",
     "grade": "Hypothesis",
     "semantics_grade": "Unknown",
     "physical_qualification": "Unknown",
-    "open_question": "Candidate interpretations, unconfirmed on the wire: a DHW quick mode, or a frost protection threshold; the catalog decodes a float32 in °C; unresolved.",
+    "open_question": "Candidate circuit special function mode and family enumeration; the meaning and the value table are unconfirmed on the wire.",
     "wire": "u8",
     "decode": "enum"
   },

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
+  the eBUS instance root node. It reads the identification, the B509 registers
+  `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to
+  `0x0007` of group 0 from the admitted source and returns one JSON record with
+  `manifest`, `identification`, `b509`, `b524` and, on request, `frames`.
+  Without `include_pii` the record replaces the device ID, serial number and MAC
+  address and every run of three or more text characters in a reply, and the
+  manifest names what it replaced. A cancelled call sends nothing more. Nothing is stored or uploaded.
+- Add `devices_without_profile` to the eBUS instance root node. It lists the
+  registered devices that no profile matched and sends nothing.
+- CI: the jobs that wait for `classify` use `!cancelled()` in place of
+  `always()`, so GitHub can stop them when their run is cancelled.
+- Run the register scan of the Portal Explorer through the eBUS instance root
+  node: `explorer_scan_start` (`target`; optional `kind` `b524` or `b509`,
+  `source`, `opcode`, `group_min`, `group_max`, `instance_max`, `register_max`,
+  `b509_addr_min`, `b509_addr_max`), `explorer_scan_status`,
+  `explorer_scan_results` (optional `offset`, `limit`), `explorer_scan_cancel`,
+  `explorer_read` (`target`, `addr`; `group` for B524; optional `kind`,
+  `source`, `opcode`, `instance`) and `explorer_identification` (`target`;
+  optional `source`). One instance runs one scan at a time. A cancelled scan,
+  and a scan of an instance that stops, sends nothing more and keeps its
+  results. A refused operation returns `{"error":{"code","message"}}` with the
+  code `INVALID_ARGUMENT`, `SOURCE_UNAVAILABLE`, `SCAN_RUNNING` or
+  `READ_PROFILE`.
+- Add the stream `explorer_scan_progress`. A subscriber first receives the
+  retained scan (`event` `state`) and then `start`, `step` and `end` events. A
+  `step` carries the progress and the one group or register result it added,
+  not the lists.
+- Add `Factory.PortalContribution`, which returns the description of an
+  instance's Portal page as `helianthus.gateway.portal-contribution/v1` JSON.
 - Report the bus access totals of the adapter multiplexer in
   `AdapterTxnSnapshot`: `SessionDiscontinuities`, `UpstreamReconnects`,
   `ContendedSelections` (`gateway`, `external`), `RetainedBids` (`granted`,

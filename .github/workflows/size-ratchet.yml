@@ -39,7 +39,7 @@ jobs:
 
   size-ratchet:
     needs: [classify]
-    if: ${{ always() && (github.event_name != 'pull_request' || needs.classify.outputs.skip_full != 'true') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.skip_full != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

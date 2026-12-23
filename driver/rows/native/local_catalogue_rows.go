@@ -20,7 +20,7 @@ type localCatalogueInput struct {
 	Actual    json.RawMessage                             `json:"actual"`
 }
 
-func decodeLocalCatalogue(input localCatalogueInput, logical []byte) ([]byte, error) {
+func decodeLocalCatalogue(input localCatalogueInput, context replyContext, logical []byte) ([]byte, error) {
 	var projection any
 	switch input.View {
 	case "b51b_budget":
@@ -36,6 +36,16 @@ func decodeLocalCatalogue(input localCatalogueInput, logical []byte) ([]byte, er
 		}
 		if view != nil {
 			projection = view
+		}
+	default:
+		if load, ok := localCatalogueTables[input.View]; ok {
+			rows, err := projectLocalTable(load, context)
+			if err != nil {
+				return nil, err
+			}
+			if rows != nil {
+				projection = rows
+			}
 		}
 	}
 	reply := VaillantCatalogueReply{Raw: logical, Found: projection != nil}

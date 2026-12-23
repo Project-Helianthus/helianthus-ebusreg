@@ -253,7 +253,7 @@ func TestHeatPumpRowsKeepTheirRealStatus(t *testing.T) {
 		{nativepoints.DeviceClassHeatPump, "compressor_minimum_on_duration", "s", nativepoints.WithheldCodecUnknown},
 		{nativepoints.DeviceClassHeatPumpInterfaceUnit, "compressor_start_count", "count", nativepoints.WithheldCodecUnknown},
 		{nativepoints.DeviceClassHeatPumpInterfaceUnit, "compressor_operating_time", "h", nativepoints.WithheldCodecUnknown},
-		{nativepoints.DeviceClassHeatPumpInterfaceUnit, "compressor_speed", "", nativepoints.WithheldNameNotFinal},
+		{nativepoints.DeviceClassHeatPumpInterfaceUnit, "compressor_speed", "rev/s", nativepoints.WithheldUnitUnknown},
 		{nativepoints.DeviceClassController, "ventilation_fan_speed_limit_maximum_at_day", "", nativepoints.WithheldUnitUnknown},
 		{nativepoints.DeviceClassController, "water_pressure", "bar", nativepoints.WithheldPressureReferenceUnknown},
 		{nativepoints.DeviceClassBoiler, "water_pressure", "bar", nativepoints.WithheldPressureReferenceUnknown},

@@ -934,6 +934,34 @@ func gapNamed(feeds []Feed, text string) bool {
 	return false
 }
 
+func TestGaugePressureAndRotationalSpeedConversions(t *testing.T) {
+	pressure := Feed{
+		ID: "test.high_pressure", Subject: "refrigerant", Selector: "54 02 00 6A 09", NativeUnit: "bar",
+		Element: "thermal.measurement.refrigerant_high_side_pressure", Conversion: "bar_gauge",
+	}
+	speed := Feed{
+		ID: "test.compressor_speed", Subject: "compressor", Selector: "54 02 00 0D 0A", NativeUnit: "rev/s",
+		Element: "thermal.measurement.compressor_speed", Conversion: "per_second",
+	}
+	for _, vector := range []struct {
+		feed        Feed
+		native      string
+		coefficient string
+		exponent    int32
+		unit        string
+	}{
+		{pressure, "12.2", "1321325", 0, "unit.pascal"},
+		{pressure, "0", "101325", 0, "unit.pascal"},
+		{pressure, "-0.5", "51325", 0, "unit.pascal"},
+		{speed, "58.7", "587", -1, "unit.reciprocal_second"},
+		{speed, "0", "0", 0, "unit.reciprocal_second"},
+	} {
+		got := Apply(vector.feed, textAt(vector.feed, vector.native, "resource", "", 0))
+		mustQuantity(t, got, vector.feed.Element, string(subjectDimensions[vector.feed.Subject]), "resource",
+			vector.coefficient, vector.exponent, vector.unit)
+	}
+}
+
 func TestRefrigerantPressureFeedsAreNativeOnly(t *testing.T) {
 	feeds := PumpFeeds()
 	for _, vector := range []struct {

@@ -2,6 +2,7 @@ package owner
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"reflect"
 	"testing"
@@ -11,79 +12,88 @@ import (
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 )
 
-func TestVaillantLegacyPlanesRequiresDiscoveredTarget(t *testing.T) {
-	var frames []protocol.Frame
-	poller := legacyPoller(&frames)
-	fixture := legacyBaseAdmission()
-	poller.reg = newTestRegistry(fixture.device())
-	known, err := fillLegacyPlanes(context.Background(), poller, fixture.legacyAdmission, nil)
-	if err != nil || len(frames) != 4 {
-		t.Fatalf("identified legacy target sent %d frames, err=%v", len(frames), err)
+const legacyTestSerial = "00-00-00-0000000001-0000-000000-N0"
+
+// legacyWire is a simulated controller: it answers the operations it holds a
+// reply for and fails every other request.
+type legacyWire struct {
+	replies map[byte][]byte
+	frames  []protocol.Frame
+}
+
+func (w *legacyWire) send(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+	w.frames = append(w.frames, frame)
+	key := frame.Secondary
+	if frame.Secondary == 0x04 && len(frame.Data) == 1 {
+		key = frame.Data[0]
 	}
-	frames = nil
-	fixture.Target = 0x15
-	record, err := fillLegacyPlanes(context.Background(), poller, fixture.legacyAdmission, nil)
-	if err != nil || len(frames) != 0 || len(record.Planes) != 0 {
-		t.Fatalf("undiscovered legacy target produced planes %+v and frames %+v, err=%v", record.Planes, frames, err)
+	reply, found := w.replies[key]
+	if !found {
+		return nil, errors.New("no reply")
 	}
-	if retained := retainedLegacyPlanes(poller); retained == nil || !reflect.DeepEqual(*retained, known) {
-		t.Fatalf("undiscovered target replaced the retained view: %+v", retained)
+	return &protocol.Frame{Data: append([]byte(nil), reply...)}, nil
+}
+
+func newLegacyWire() *legacyWire {
+	return &legacyWire{replies: map[byte][]byte{0x0D: {0x04}, 0x09: {0x00, 0x01, 0x00, 0x02, 0x03}}}
+}
+
+func legacyControllerEntry() registry.DeviceInfo {
+	return registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "CONTROLLER", HardwareVersion: "7602"}
+}
+
+func legacyPoller(wire *legacyWire, devices ...registry.DeviceInfo) *vaillantSemanticPoller {
+	return &vaillantSemanticPoller{
+		source:      adapterSource,
+		sendFrameFn: wire.send,
+		reg:         newTestRegistry(devices...),
+		publication: newVaillantSemanticPublication(newRetainedSemanticState(), nil, nil),
 	}
 }
 
-func TestVaillantLegacyPlanesHeating(t *testing.T) {
-	var frames []protocol.Frame
-	poller := legacyPoller(&frames)
-	admission := legacyBaseAdmission()
-	poller.reg = newTestRegistry(admission.device())
-	marker := map[byte]*vaillantZoneSnapshot{0x08: &vaillantZoneSnapshot{}}
-	poller.zones = marker
-	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, nil)
-	if err != nil {
-		t.Fatal(err)
+func legacyRefresh(p *vaillantSemanticPoller) *output.LegacyPlaneRecord {
+	p.refreshLegacyController(context.Background())
+	return publicationOwner(p).state.LegacyController()
+}
+
+func TestVaillantLegacyControllerStatusAndParameters(t *testing.T) {
+	wire := newLegacyWire()
+	record := legacyRefresh(legacyPoller(wire, legacyControllerEntry()))
+	if len(wire.frames) != 2 {
+		t.Fatalf("frames = %+v", wire.frames)
 	}
-	if poller.zones == nil || len(poller.zones) != 1 {
-		t.Fatal("legacy fill replaced the controller zone state")
-	}
-	if len(frames) != 4 {
-		t.Fatalf("frames = %d", len(frames))
-	}
-	for index, frame := range frames {
-		if frame.Primary != 0xB5 || frame.Secondary != 0x04 || frame.Target != 0x08 || frame.Source != adapterSource {
-			t.Fatalf("frame %d = %+v", index, frame)
+	for i, operation := range []byte{0x0D, 0x09} {
+		frame := wire.frames[i]
+		if frame.Primary != 0xB5 || frame.Secondary != 0x04 || frame.Target != 0x15 || frame.Source != adapterSource || !reflect.DeepEqual(frame.Data, []byte{operation}) {
+			t.Fatalf("frame %d = %+v", i, frame)
 		}
 	}
-	if !reflect.DeepEqual(frames[0].Data, []byte{0x0D}) || !reflect.DeepEqual(frames[1].Data, []byte{0x09}) || !reflect.DeepEqual(frames[2].Data, []byte{0x0D}) || !reflect.DeepEqual(frames[3].Data, []byte{0x09}) {
-		t.Fatalf("payloads = %x %x %x %x", frames[0].Data, frames[1].Data, frames[2].Data, frames[3].Data)
+	if record == nil || len(record.Planes) != 2 || record.Planes[0].Name != "heating" || record.Planes[1].Name != "dhw" {
+		t.Fatalf("record = %+v", record)
 	}
-	if len(record.Planes) != 2 || record.Planes[0].Name != "heating" || record.Planes[1].Name != "dhw" {
-		t.Fatalf("planes = %+v", record.Planes)
+	heatingStatus := legacyRead(*record, "heating", "get_status")
+	if heatingStatus.RawHex != "04" || !reflect.DeepEqual(heatingStatus.Raw, []byte{0x04}) || !heatingStatus.Sent {
+		t.Fatalf("status = %+v", heatingStatus)
 	}
-	assertLegacyNumber(t, record.Planes[0].Reads[0].Fields, "status", 4)
-	assertLegacyNumber(t, record.Planes[0].Reads[1].Fields, "flow_temp", 1)
-	assertLegacyNumber(t, record.Planes[0].Reads[1].Fields, "return_temp", 2)
-	assertLegacyNumber(t, record.Planes[0].Reads[1].Fields, "pump_status", 3)
-	assertLegacyNumber(t, record.Planes[1].Reads[0].Fields, "status", 4)
-	assertLegacyNumber(t, record.Planes[1].Reads[1].Fields, "dhw_temp", 1)
-	assertLegacyNumber(t, record.Planes[1].Reads[1].Fields, "target_temp", 2)
-	assertLegacyNumber(t, record.Planes[1].Reads[1].Fields, "mode", 3)
-	for _, plane := range record.Planes {
-		for _, read := range plane.Reads {
-			for _, field := range read.Fields {
-				if field.Level != legacyLevelUnknown {
-					t.Fatalf("field %s level = %s", field.Name, field.Level)
-				}
-			}
-		}
+	assertLegacyField(t, heatingStatus.Fields, "status", 4, "04", "Hypothesis")
+	parameters := legacyRead(*record, "heating", "get_parameters").Fields
+	assertLegacyField(t, parameters, "room_temp", 1, "0001", "Hypothesis")
+	assertLegacyField(t, parameters, "target_temp", 2, "0002", "Hypothesis")
+	assertLegacyField(t, parameters, "mode", 3, "03", "Hypothesis")
+	hotWater := legacyRead(*record, "dhw", "get_parameters").Fields
+	assertLegacyField(t, hotWater, "dhw_temp", 1, "0001", "Unknown")
+	assertLegacyField(t, hotWater, "target_temp", 2, "0002", "Unknown")
+	assertLegacyField(t, hotWater, "mode", 3, "03", "Unknown")
+	assertLegacyField(t, legacyRead(*record, "dhw", "get_status").Fields, "status", 4, "04", "Unknown")
+	want := []output.LegacyOperation{
+		{Namespace: "ebusreg", Plane: "heating", Name: "set_target_temp", Unresolved: "unresolved"},
+		{Namespace: "ebusreg", Plane: "dhw", Name: "set_target_temp", Unresolved: "unresolved"},
 	}
-	if len(record.Operations) != 2 || record.Operations[0].Name != legacyTargetMethod || record.Operations[0].Namespace != legacyNamespace || record.Operations[0].Unresolved != legacyUnresolvedBody || record.Operations[1].Plane != "dhw" {
+	if !reflect.DeepEqual(record.Operations, want) {
 		t.Fatalf("operations = %+v", record.Operations)
-	}
-	before := len(frames)
-	if err := callLegacyOperation(context.Background(), poller, "heating", legacyTargetMethod, 0x08, "7602", []byte{1, 2, 3}); !errors.Is(err, errLegacyLayout) || len(frames) != before {
-		t.Fatal("target temperature body was sent")
 	}
 	for _, name := range []string{"holiday", "program_blocks", "opaque_programming", "legacy_timer"} {
 		if !legacyCataloguePresent(record.Catalogues, name) {
@@ -92,111 +102,224 @@ func TestVaillantLegacyPlanesHeating(t *testing.T) {
 	}
 }
 
-func TestVaillantLegacyPlanesAdmission(t *testing.T) {
-	extended := legacyBaseAdmission()
-	extended.ExtendedRegister = true
-	frames, record, err := legacyFill(extended, nil)
-	if err != nil || len(frames) != 0 || len(record.Planes) != 0 || !record.ExtendedRegister {
-		t.Fatal("ExtendedRegister mutation still read heating; dropping ExtendedRegister from the guard would keep the original planes")
+func TestVaillantLegacyControllerCandidateLayouts(t *testing.T) {
+	wire := newLegacyWire()
+	wire.replies[0x0D] = []byte{40, 1, 0x80, 0x2A, 55}
+	wire.replies[0x09] = []byte{21, 17, 0x78, 0x00, 0x85, 18, 10, 20, 75, 2, 3}
+	record := legacyRefresh(legacyPoller(wire, legacyControllerEntry()))
+	if record == nil || len(record.Planes) != 2 {
+		t.Fatalf("record = %+v", record)
 	}
-	heatingOnly := legacyBaseAdmission()
-	heatingOnly.AnswersHotWater = false
-	frames, record, err = legacyFill(heatingOnly, nil)
-	if err != nil || len(record.Planes) != 1 || record.Planes[0].Name != "heating" || len(frames) != 2 {
-		t.Fatal("AnswersHotWater mutation still read hot water; dropping AnswersHotWater from the guard would keep the original planes")
+	demand := legacyRead(*record, "heating", "get_status").Fields
+	assertLegacyField(t, demand, "desired_flow_temp", 40, "28", "Hypothesis")
+	assertLegacyField(t, demand, "circuit_temperature", 42.5, "802a", "Hypothesis")
+	assertLegacyField(t, demand, "desired_temperature", 55, "37", "Hypothesis")
+	assertLegacyRoles(t, demand, "desired_flow_temp", nil)
+	assertLegacyRoles(t, demand, "circuit_temperature", []string{"burner-circuit: common-sensor", "mixer-circuit: flow", "dhw-circuit: tank"})
+	assertLegacyRoles(t, demand, "desired_temperature", []string{"burner-circuit: desired-common-sensor", "mixer-circuit: desired-flow", "dhw-circuit: desired-tank"})
+	hotWater := legacyRead(*record, "dhw", "get_status").Fields
+	assertLegacyField(t, hotWater, "dhw_request", 1, "01", "Hypothesis")
+	assertLegacyRoles(t, hotWater, "dhw_request", []string{"dhw-circuit: dhw-request"})
+	if len(hotWater) != 1 {
+		t.Fatalf("hot water status = %+v", hotWater)
 	}
-	hotWaterOnly := legacyBaseAdmission()
-	hotWaterOnly.AnswersHeating = false
-	frames, record, err = legacyFill(hotWaterOnly, nil)
-	if err != nil || len(record.Planes) != 1 || record.Planes[0].Name != "dhw" || len(frames) != 2 {
-		t.Fatal("AnswersHeating mutation still read heating; dropping AnswersHeating from the guard would keep the original planes")
-	}
-	solarOnly := legacyBaseAdmission()
-	solarOnly.ExtendedRegister = true
-	solarOnly.AnswersHeating = false
-	solarOnly.AnswersHotWater = false
-	solarOnly.StandaloneSolar = true
-	solarOnly.Target = 0xec
-	solarOnly.deviceID = "SOL00"
-	frames, record, err = legacyFill(solarOnly, map[string]any{"period": 1, "source": 2, "usage": 3})
-	if err != nil || len(frames) != 0 || len(record.Planes) != 1 || record.Planes[0].Name != "solar" || len(record.Planes[0].Reads) != 3 {
-		t.Fatal("StandaloneSolar mutation published no solar view; dropping StandaloneSolar would leave the station empty")
-	}
-	for _, read := range record.Planes[0].Reads {
-		if read.Sent || read.Unresolved != legacyUnresolvedBody {
-			t.Fatalf("solar read was sent: %+v", read)
+	configuration := legacyRead(*record, "heating", "get_parameters").Fields
+	for _, want := range []struct {
+		name  string
+		value float64
+		raw   string
+		unit  string
+	}{
+		{"desired_day_temp", 21, "15", "°C"},
+		{"desired_night_temp", 17, "11", "°C"},
+		{"heating_curve", 1.2, "7800", ""},
+		{"heat_sink_type", 5, "85", ""},
+		{"circuit_config", 1, "85", ""},
+		{"outside_temp_cutoff", 18, "12", "°C"},
+		{"pump_disable_time", 10, "0a", "min"},
+		{"min_flow_temp", 20, "14", "°C"},
+		{"max_flow_temp", 75, "4b", "°C"},
+		{"preheating_time", 2, "02", "h"},
+		{"preheating_time_2", 15, "03", "min"},
+	} {
+		assertLegacyField(t, configuration, want.name, want.value, want.raw, "Hypothesis")
+		if unit := legacyFieldNamed(t, configuration, want.name).Unit; unit != want.unit {
+			t.Fatalf("%s unit = %q", want.name, unit)
 		}
 	}
-	version := legacyBaseAdmission()
-	version.HardwareVersion = "7603"
-	params := map[string]any{"period": 1, "source": 2, "usage": 3}
-	frames, record, err = legacyFill(version, params)
-	if err != nil || len(frames) != 6 || frames[2].Secondary != 0x16 || !reflect.DeepEqual(frames[2].Data, []byte{1, 2, 3}) || frames[5].Secondary != 0x16 {
-		t.Fatal("HardwareVersion mutation omitted energy statistics; dropping HardwareVersion would keep the original read set")
-	}
-	assertLegacyNumber(t, record.Planes[0].Reads[2].Fields, "energy", 2)
-	frames, record, err = legacyFill(version, nil)
-	if err != nil || len(frames) != 4 || record.Planes[0].Reads[2].Method != legacyEnergyMethod || record.Planes[0].Reads[2].Sent || record.Planes[0].Reads[2].Unresolved != legacyUnresolvedBody {
-		t.Fatal("omitted energy parameters were still sent")
-	}
-	frames, _, err = legacyFill(version, map[string]any{"period": 1})
-	if err == nil || len(frames) != 2 {
-		t.Fatalf("partial energy parameters sent %d frames err=%v", len(frames), err)
-	}
-	above := legacyBaseAdmission()
-	above.HardwareVersion = "76030"
-	frames, record, err = legacyFill(above, params)
-	if err != nil || len(frames) != 4 || legacyRead(record, "heating", legacyEnergyMethod) != nil {
-		t.Fatal("HardwareVersion 76030 mutation still selected energy statistics")
-	}
-	below := legacyBaseAdmission()
-	below.HardwareVersion = "7602"
-	frames, record, err = legacyFill(below, params)
-	if err != nil || len(frames) != 4 || legacyRead(record, "heating", legacyEnergyMethod) != nil {
-		t.Fatal("HardwareVersion 7602 mutation still selected energy statistics")
-	}
-	other := legacyBaseAdmission()
-	other.Manufacturer = "Other"
-	frames, record, err = legacyFill(other, nil)
-	if err != nil || len(frames) != 4 || len(record.Planes) != 2 {
-		t.Fatal("Manufacturer mutation suppressed a plane the admission says answers; dropping Manufacturer would keep the original planes")
-	}
-	controller := legacyBaseAdmission()
-	controller.Target = 0x10
-	frames, record, err = legacyFill(controller, nil)
-	if err != nil || len(frames) != 4 || frames[0].Target != 0x10 {
-		t.Fatal("Target mutation left the frame target unchanged; dropping Target would keep the original controller")
-	}
-	names := legacyFieldNames(record.Planes[0].Reads[1].Fields)
-	if !reflect.DeepEqual(names, []string{"room_temp", "target_temp", "mode"}) {
-		t.Fatalf("controller parameters = %v", names)
+	parameters := legacyRead(*record, "dhw", "get_parameters")
+	if len(parameters.Fields) != 0 || parameters.Unresolved != legacyUnresolvedBody || len(parameters.Raw) != 11 {
+		t.Fatalf("hot water parameters = %+v", parameters)
 	}
 }
 
-func TestVaillantLegacyPlanesReplies(t *testing.T) {
-	status, err := decodeLegacyPlane("solar", "get_status", 0x15, "", []byte{0x00, 0x01, 0x00, 0x02})
-	if err != nil {
-		t.Fatal(err)
+func TestVaillantLegacyControllerAdmissionFromReplies(t *testing.T) {
+	unknown := newLegacyWire()
+	unknown.replies = map[byte][]byte{0x0D: {1, 2, 3}}
+	record := legacyRefresh(legacyPoller(unknown, legacyControllerEntry()))
+	if record == nil || len(record.Planes) != 1 || record.Planes[0].Name != "heating" || len(record.Operations) != 1 {
+		t.Fatalf("an undocumented reply admitted hot water or lost heating: %+v", record)
 	}
-	assertLegacyNumber(t, status.Fields, "collector_temp", 1)
-	assertLegacyNumber(t, status.Fields, "tank_temp", 2)
-	yield, err := decodeLegacyPlane("solar", "get_solar_yield", 0x15, "", []byte{0x02, 0x00})
-	if err != nil {
-		t.Fatal(err)
+	status := legacyRead(*record, "heating", "get_status")
+	if status.RawHex != "010203" || status.Unresolved != legacyUnresolvedBody || len(status.Fields) != 0 {
+		t.Fatalf("status = %+v", status)
 	}
-	assertLegacyNumber(t, yield.Fields, "yield", 2)
-	parameters, err := decodeLegacyPlane("solar", "get_parameters", 0x15, "", []byte{0x04, 0x00, 0x01})
-	if err != nil {
-		t.Fatal(err)
+	if missing := legacyRead(*record, "heating", "get_parameters"); missing.Sent || missing.Unresolved != legacyUnresolvedBody || len(missing.Raw) != 0 {
+		t.Fatalf("unanswered parameters = %+v", missing)
 	}
-	assertLegacyNumber(t, parameters.Fields, "pump_speed", 4)
-	assertLegacyNumber(t, parameters.Fields, "delta_temp", 1)
-	short, err := decodeLegacyPlane("heating", "get_parameters", 0x08, "7602", []byte{0x00})
-	if err == nil || short.Unresolved != legacyUnresolvedBody || len(short.Fields) != 0 || !reflect.DeepEqual(short.Raw, []byte{0x00}) {
-		t.Fatalf("short parameters repaired the reply: %+v err=%v", short, err)
+
+	main := newLegacyWire()
+	main.replies = map[byte][]byte{0x09: make([]byte, 11)}
+	record = legacyRefresh(legacyPoller(main, legacyControllerEntry()))
+	if record == nil || len(record.Planes) != 1 || record.Planes[0].Name != "heating" {
+		t.Fatalf("heating configuration admitted hot water: %+v", record)
 	}
-	if _, err := decodeLegacyPlane("heating", legacyEnergyMethod, 0x08, "76030", []byte{0x02, 0x00}); !errors.Is(err, errLegacyLayout) {
-		t.Fatal("an absent energy method still decoded")
+
+	for name, replies := range map[string]map[byte][]byte{"silent": {}, "empty": {0x0D: {}, 0x09: {}}} {
+		wire := &legacyWire{replies: replies}
+		if record := legacyRefresh(legacyPoller(wire, legacyControllerEntry())); record != nil {
+			t.Fatalf("%s controller published %+v", name, record)
+		}
+		if len(wire.frames) != 2 {
+			t.Fatalf("%s controller was sent %d requests", name, len(wire.frames))
+		}
+	}
+}
+
+func TestVaillantLegacyControllerWithExtendedRegistersIsNotRead(t *testing.T) {
+	for name, mark := range map[string]func(*vaillantSemanticPoller){
+		"root found": func(p *vaillantSemanticPoller) { p.controller = 0x15 },
+		"root seen":  func(p *vaillantSemanticPoller) { p.controllerEverDiscovered = true },
+	} {
+		wire := newLegacyWire()
+		poller := legacyPoller(wire, legacyControllerEntry())
+		if legacyRefresh(poller) == nil {
+			t.Fatal("no record before the root was found")
+		}
+		wire.frames = nil
+		mark(poller)
+		if record := legacyRefresh(poller); record != nil || len(wire.frames) != 0 {
+			t.Fatalf("%s: record=%+v frames=%+v", name, record, wire.frames)
+		}
+	}
+}
+
+func TestVaillantLegacyControllerDevice(t *testing.T) {
+	catalog := productids.Catalog{ByPartNumber: map[string]productids.Record{
+		"0000000001": {PartNumber: "0000000001", Role: "Regulator"},
+		"0000000002": {PartNumber: "0000000002", Role: "Boiler"},
+	}}
+	other := legacyControllerEntry()
+	other.Address, other.SerialNumber = 0x50, legacyTestSerial
+	for _, test := range []struct {
+		name    string
+		mutate  func(*registry.DeviceInfo, *vaillantSemanticPoller)
+		devices []registry.DeviceInfo
+		target  byte
+	}{
+		{name: "controller address", target: 0x15},
+		{name: "other manufacturer", mutate: func(d *registry.DeviceInfo, _ *vaillantSemanticPoller) { d.Manufacturer = "Other" }},
+		{name: "not identified", mutate: func(d *registry.DeviceInfo, _ *vaillantSemanticPoller) { d.DeviceID = "" }},
+		{name: "own source", mutate: func(_ *registry.DeviceInfo, p *vaillantSemanticPoller) { p.source = 0x15 }},
+		{name: "own companion", mutate: func(_ *registry.DeviceInfo, p *vaillantSemanticPoller) { p.companion = 0x15 }},
+		{name: "boiler address", mutate: func(d *registry.DeviceInfo, _ *vaillantSemanticPoller) { d.Address = 0x08 }},
+		{name: "catalogued boiler", mutate: func(d *registry.DeviceInfo, _ *vaillantSemanticPoller) {
+			d.SerialNumber = "00-00-00-0000000002-0000-000000-N0"
+		}},
+		{name: "catalogued controller first", devices: []registry.DeviceInfo{other}, target: 0x50},
+	} {
+		device := legacyControllerEntry()
+		poller := &vaillantSemanticPoller{source: adapterSource, catalog: catalog}
+		if test.mutate != nil {
+			test.mutate(&device, poller)
+		}
+		poller.reg = newTestRegistry(append([]registry.DeviceInfo{device}, test.devices...)...)
+		identity, found := poller.legacyControllerDevice()
+		if found != (test.target != 0) || identity.target != test.target {
+			t.Fatalf("%s: identity=%+v found=%v", test.name, identity, found)
+		}
+	}
+}
+
+func TestVaillantLegacyControllerKeepsRepliesOfTheSameDevice(t *testing.T) {
+	wire := newLegacyWire()
+	poller := legacyPoller(wire, legacyControllerEntry())
+	first := legacyRefresh(poller)
+	delete(wire.replies, 0x09)
+	wire.replies[0x0D] = []byte{0x05}
+	partial := legacyRefresh(poller)
+	assertLegacyField(t, legacyRead(*partial, "heating", "get_status").Fields, "status", 5, "05", "Hypothesis")
+	if !reflect.DeepEqual(legacyRead(*partial, "heating", "get_parameters"), legacyRead(*first, "heating", "get_parameters")) {
+		t.Fatalf("partial read lost the parameters: %+v", partial)
+	}
+	wire.replies = nil
+	if silent := legacyRefresh(poller); !reflect.DeepEqual(silent, partial) {
+		t.Fatalf("a silent pass changed the record: %+v", silent)
+	}
+
+	// Each field of the identity selects another device, whose record starts empty.
+	base := legacyIdentity{target: 0x15, busIdentity: busIdentity{manufacturer: "VAILLANT", deviceID: "CONTROLLER", serial: "SERIAL-A"}}
+	for field, mutate := range map[string]func(*legacyIdentity){
+		"target":       func(i *legacyIdentity) { i.target = 0x50 },
+		"manufacturer": func(i *legacyIdentity) { i.manufacturer = "OTHER" },
+		"device id":    func(i *legacyIdentity) { i.deviceID = "OTHER" },
+		"serial":       func(i *legacyIdentity) { i.serial = "SERIAL-B" },
+	} {
+		state := newRetainedSemanticState()
+		state.retainLegacyController(base, *first)
+		changed := base
+		mutate(&changed)
+		state.retainLegacyController(changed, output.LegacyPlaneRecord{})
+		if record := state.LegacyController(); record != nil {
+			t.Fatalf("%s: the record of another device was kept: %+v", field, record)
+		}
+	}
+}
+
+func TestVaillantLegacyControllerRecordIsDetached(t *testing.T) {
+	poller := legacyPoller(newLegacyWire(), legacyControllerEntry())
+	record := legacyRefresh(poller)
+	if !reflect.DeepEqual(record.GraphQL(), record.MCP()) || record.Ambiguity != legacyAmbiguity {
+		t.Fatal("legacy surfaces diverged")
+	}
+	record.Planes[0].Reads[0].Raw[0] = 0xEE
+	*record.Planes[0].Reads[0].Fields[0].Value = 99
+	again := publicationOwner(poller).state.LegacyController()
+	assertLegacyField(t, again.Planes[0].Reads[0].Fields, "status", 4, "04", "Hypothesis")
+	if again.Planes[0].Reads[0].Raw[0] != 0x04 {
+		t.Fatal("the retained record shares its bytes")
+	}
+}
+
+func TestVaillantLegacyControllerEnergyStatistics(t *testing.T) {
+	read := func(hardware string, params map[string]any) (*legacyWire, output.LegacyPlaneRecord, error) {
+		wire := newLegacyWire()
+		wire.replies[0x16] = []byte{0x02, 0x00}
+		device := legacyControllerEntry()
+		device.HardwareVersion = hardware
+		record, err := fillLegacyPlanes(context.Background(), legacyPoller(wire, device), 0x15, params)
+		return wire, record, err
+	}
+	params := map[string]any{"period": 1, "source": 2, "usage": 3}
+	wire, record, err := read("7603", params)
+	if err != nil || len(wire.frames) != 3 || wire.frames[2].Secondary != 0x16 || !reflect.DeepEqual(wire.frames[2].Data, []byte{1, 2, 3}) {
+		t.Fatalf("frames=%+v err=%v", wire.frames, err)
+	}
+	assertLegacyField(t, legacyRead(record, "heating", legacyEnergyMethod).Fields, "energy", 2, "0200", "Unknown")
+	wire, record, err = read("7603", nil)
+	energy := legacyRead(record, "heating", legacyEnergyMethod)
+	if err != nil || len(wire.frames) != 2 || energy == nil || energy.Sent || energy.Unresolved != legacyUnresolvedBody {
+		t.Fatalf("omitted parameters: frames=%+v read=%+v err=%v", wire.frames, energy, err)
+	}
+	wire, record, err = read("7603", map[string]any{"period": 1})
+	if err == nil || len(wire.frames) != 2 || legacyRead(record, "dhw", "get_parameters") == nil {
+		t.Fatalf("partial parameters: frames=%+v err=%v", wire.frames, err)
+	}
+	for _, hardware := range []string{"7602", "76030"} {
+		wire, record, err = read(hardware, params)
+		if err != nil || len(wire.frames) != 2 || legacyRead(record, "heating", legacyEnergyMethod) != nil {
+			t.Fatalf("hardware %s selected energy statistics: %+v err=%v", hardware, wire.frames, err)
+		}
 	}
 }
 
@@ -210,12 +333,12 @@ func TestVaillantLegacyPlanesIdentity(t *testing.T) {
 	if err != nil || !found || grade == "" {
 		t.Fatalf("heating candidate found=%v grade=%s err=%v", found, grade, err)
 	}
-	fields := []output.LegacyField{{Name: "flow_temp", Level: legacyLevelUnknown}, {Name: heatingKey.B504CandidateField, Level: legacyLevelUnknown}}
+	fields := []output.LegacyField{{Name: "flow_temp", Grade: legacyGradeUnknown}, {Name: heatingKey.B504CandidateField, Grade: legacyGradeUnknown}}
 	annotated := annotateLegacyFields(fields, heatingKey.B504CandidateField, grade, "degrees Celsius", true)
-	if annotated[0].Level != legacyLevelUnknown || annotated[1].Level != grade || annotated[1].Unit != "degrees Celsius" {
+	if annotated[0].Grade != legacyGradeUnknown || annotated[1].Grade != grade || annotated[1].Unit != "degrees Celsius" {
 		t.Fatalf("annotation crossed field names: %+v", annotated)
 	}
-	if untouched := annotateLegacyFields(fields, heatingKey.B504CandidateField, grade, "degrees Celsius", false); untouched[1].Level != legacyLevelUnknown {
+	if untouched := annotateLegacyFields(fields, heatingKey.B504CandidateField, grade, "degrees Celsius", false); untouched[1].Grade != legacyGradeUnknown {
 		t.Fatal("a missing catalogue row annotated a field")
 	}
 	for _, mutation := range []struct {
@@ -271,99 +394,30 @@ func TestVaillantLegacyPlanesIdentity(t *testing.T) {
 	assertLegacyRoleMutations(t)
 }
 
-func TestVaillantLegacyPlanesSurfaces(t *testing.T) {
-	var frames []protocol.Frame
-	poller := legacyPoller(&frames)
-	admission := legacyBaseAdmission()
-	poller.reg = newTestRegistry(admission.device())
-	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(record.GraphQL(), record.MCP()) || record.Ambiguity != legacyAmbiguity {
-		t.Fatal("legacy surfaces diverged")
-	}
-	status := &output.SystemStatus{}
-	status.SetLegacyPlanes(&record)
-	mcp := output.MCPSystemFromGraphQL(status)
-	if !reflect.DeepEqual(status.LegacyPlanes(), mcp.LegacyPlanes()) {
-		t.Fatal("system legacy planes diverged")
-	}
-	if retainedLegacyPlanes(poller) == nil || retainedLegacyPlanes(poller).Planes[0].Name != "heating" {
-		t.Fatal("retained legacy planes lost heating")
-	}
-}
-
-type legacyAdmissionFixture struct {
-	legacyAdmission
-	HardwareVersion string
-	Manufacturer    string
-	deviceID        string
-}
-
-func legacyBaseAdmission() legacyAdmissionFixture {
-	return legacyAdmissionFixture{
-		legacyAdmission: legacyAdmission{AnswersHeating: true, AnswersHotWater: true, Target: 0x08},
-		HardwareVersion: "7602",
-		Manufacturer:    "Vaillant",
-		deviceID:        "BAI00",
-	}
-}
-
-func (fixture legacyAdmissionFixture) device() registry.DeviceInfo {
-	return registry.DeviceInfo{Address: fixture.Target, Manufacturer: fixture.Manufacturer,
-		DeviceID: fixture.deviceID, HardwareVersion: fixture.HardwareVersion}
-}
-
-func legacyFill(admission legacyAdmissionFixture, energyParams map[string]any) ([]protocol.Frame, output.LegacyPlaneRecord, error) {
-	var frames []protocol.Frame
-	poller := legacyPoller(&frames)
-	poller.reg = newTestRegistry(admission.device())
-	record, err := fillLegacyPlanes(context.Background(), poller, admission.legacyAdmission, energyParams)
-	return frames, record, err
-}
-
-func legacyPoller(frames *[]protocol.Frame) *vaillantSemanticPoller {
-	return &vaillantSemanticPoller{
-		source: adapterSource,
-		sendFrameFn: func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
-			*frames = append(*frames, frame)
-			var data []byte
-			switch {
-			case frame.Secondary == 0x16:
-				data = []byte{0x02, 0x00}
-			case len(frame.Data) > 0 && frame.Data[0] == 0x0D:
-				data = []byte{0x04}
-			case len(frame.Data) > 0 && frame.Data[0] == 0x09:
-				data = []byte{0x00, 0x01, 0x00, 0x02, 0x03}
-			default:
-				data = []byte{0x00}
-			}
-			return &protocol.Frame{Data: append([]byte(nil), data...)}, nil
-		},
-	}
-}
-
-func assertLegacyNumber(t *testing.T, fields []output.LegacyField, name string, want float64) {
+func legacyFieldNamed(t *testing.T, fields []output.LegacyField, name string) output.LegacyField {
 	t.Helper()
 	for _, field := range fields {
-		if field.Name != name {
-			continue
+		if field.Name == name {
+			return field
 		}
-		if field.Value == nil || !field.Valid || *field.Value != want {
-			t.Fatalf("%s = %+v", name, field)
-		}
-		return
 	}
-	t.Fatalf("missing %s", name)
+	t.Fatalf("missing %s in %+v", name, fields)
+	return output.LegacyField{}
 }
 
-func legacyFieldNames(fields []output.LegacyField) []string {
-	names := make([]string, 0, len(fields))
-	for _, field := range fields {
-		names = append(names, field.Name)
+func assertLegacyField(t *testing.T, fields []output.LegacyField, name string, want float64, raw, grade string) {
+	t.Helper()
+	field := legacyFieldNamed(t, fields, name)
+	if field.Value == nil || !field.Valid || *field.Value != want || field.RawHex != raw || hex.EncodeToString(field.Raw) != raw || field.Grade != grade {
+		t.Fatalf("%s = %+v", name, field)
 	}
-	return names
+}
+
+func assertLegacyRoles(t *testing.T, fields []output.LegacyField, name string, want []string) {
+	t.Helper()
+	if roles := legacyFieldNamed(t, fields, name).CircuitRoles; !reflect.DeepEqual(roles, want) {
+		t.Fatalf("%s roles = %q", name, roles)
+	}
 }
 
 func legacyRead(record output.LegacyPlaneRecord, planeName, method string) *output.LegacyRead {

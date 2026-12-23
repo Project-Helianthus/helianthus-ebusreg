@@ -81,6 +81,11 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 			checkEnergyDirectionDescriptor(t, attr, served, registered)
 			continue
 		}
+		if isLegacyControllerDescriptor(attr) {
+			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
+			checkLegacyControllerDescriptor(t, attr, served)
+			continue
+		}
 		if isDriverDescriptorRecord(attr.Record) {
 			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
 			if !served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) ||
@@ -253,6 +258,31 @@ func TestVaillantEnergyDirectionDescriptorsCoverTheRecord(t *testing.T) {
 	}
 }
 
+// legacyControllerRecords are the records of a controller without extended
+// registers. The old schema has neither them nor their query field.
+var legacyControllerRecords = map[string]string{
+	"legacy_controller": "LegacyPlaneRecord",
+	"legacy_plane":      "LegacyPlane",
+	"legacy_read":       "LegacyRead",
+	"legacy_field":      "LegacyField",
+	"legacy_operation":  "LegacyOperation",
+}
+
+func isLegacyControllerDescriptor(attr viewField) bool {
+	return legacyControllerRecords[attr.Record] != "" || attr.Key.Local == "query.legacy_controller"
+}
+
+func checkLegacyControllerDescriptor(t *testing.T, attr viewField, served map[string]bool) {
+	t.Helper()
+	goType, field := legacyControllerRecords[attr.Record], attr.GoField != ""
+	if attr.Record == "query" {
+		goType, field = "LegacyPlaneRecord", attr.GoField == ""
+	}
+	if served[attr.Key.Local] || attr.GoType != goType || !field || attr.MCPTool != "" || attr.MCPKey != "" || attr.Unit != "" {
+		t.Errorf("wrong older controller descriptor: %+v", attr)
+	}
+}
+
 // resourceJoinRecords are the heating records that name their graph resource.
 // The old schema has no such field.
 var resourceJoinRecords = []string{"zone", "circuit_status", "dhw_status", "cylinder_status", "boiler_status", "system_status"}
@@ -413,6 +443,12 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 		want[name] = true
 		if !slices.Contains(viewTreeNodes[:], viewTreeNode{memberKey{Namespace: "ebusreg", Local: name}, goType}) {
 			t.Errorf("missing added read tree node %s of %s", name, goType)
+		}
+	}
+	for name, goType := range legacyControllerRecords {
+		want[name] = true
+		if !slices.Contains(viewTreeNodes[:], viewTreeNode{memberKey{Namespace: "ebusreg", Local: name}, goType}) {
+			t.Errorf("missing older controller tree node %s of %s", name, goType)
 		}
 	}
 	for _, node := range viewTreeNodes {

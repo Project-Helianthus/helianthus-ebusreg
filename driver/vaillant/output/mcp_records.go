@@ -256,10 +256,9 @@ type MCPBoilerDiagnostics struct {
 
 // MCPSystemStatus represents the system status in the MCP output.
 type MCPSystemStatus struct {
-	State        *MCPSystemState      `json:"state,omitempty"`
-	Config       *MCPSystemConfig     `json:"config,omitempty"`
-	Properties   *MCPSystemProperties `json:"properties,omitempty"`
-	legacyPlanes *LegacyPlaneRecord
+	State      *MCPSystemState      `json:"state,omitempty"`
+	Config     *MCPSystemConfig     `json:"config,omitempty"`
+	Properties *MCPSystemProperties `json:"properties,omitempty"`
 }
 
 // MCPSystemState represents the observed state of the system in the MCP output.

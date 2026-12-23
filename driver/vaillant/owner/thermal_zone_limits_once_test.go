@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,29 +23,32 @@ func TestZoneSetpointLimitsAskedOncePerStart(t *testing.T) {
 		name             string
 		withoutLimits    bool
 		missFirst        bool
-		firstSettings    int
-		laterSettings    int
+		firstDescribed   int
+		laterDescribed   int
 		firstStartCounts [2]int
 	}{
 		{name: "answer without description", withoutLimits: true, firstStartCounts: [2]int{1, 1}},
-		{name: "first exchange fails", missFirst: true, firstSettings: 1, laterSettings: 2, firstStartCounts: [2]int{2, 1}},
-		{name: "described immediately", firstSettings: 2, laterSettings: 2, firstStartCounts: [2]int{1, 1}},
+		{name: "first exchange fails", missFirst: true, firstDescribed: 1, laterDescribed: 2, firstStartCounts: [2]int{2, 1}},
+		{name: "described immediately", firstDescribed: 2, laterDescribed: 2, firstStartCounts: [2]int{1, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			wire := &zoneWire{respond: zoneLimitsReply(tc.withoutLimits, tc.missFirst)}
 			factory := newZoneLimitsTestFactory(ctx, wire)
+			factory.poller.configInterval = time.Minute
 			installation := life.Installation{
 				Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
 				Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
 			}
 			session, host := startThermalTestHost(t, ctx, installation, factory)
-			assertZoneLimitsSettings(t, ctx, session, tc.firstSettings)
+			assertZoneLimitsSettings(t, ctx, session, tc.firstDescribed)
 			assertZoneDescriptionCounts(t, wire, 1, [2]int{1, 1})
+			// An unanswered question is due again; an answered one is not.
+			ageZoneDescriptionQuestions(factory.poller, time.Minute)
 			for publication := 2; publication <= 3; publication++ {
 				publishZoneLimitsGraph(t, factory.poller)
-				assertZoneLimitsSettings(t, ctx, session, tc.laterSettings)
+				assertZoneLimitsSettings(t, ctx, session, tc.laterDescribed)
 				if tc.missFirst {
 					assertZoneDescriptionCounts(t, wire, publication, tc.firstStartCounts)
 				}
@@ -56,10 +60,10 @@ func TestZoneSetpointLimitsAskedOncePerStart(t *testing.T) {
 			factory.poller.RegisterThermalPublisher(&heat.Publisher{})
 			session, _ = startThermalTestHost(t, ctx, installation, factory)
 			restartedCounts := [2]int{tc.firstStartCounts[0] + 1, tc.firstStartCounts[1] + 1}
-			assertZoneLimitsSettings(t, ctx, session, tc.laterSettings)
+			assertZoneLimitsSettings(t, ctx, session, tc.laterDescribed)
 			assertZoneDescriptionCounts(t, wire, 1, restartedCounts)
 			publishZoneLimitsGraph(t, factory.poller)
-			assertZoneLimitsSettings(t, ctx, session, tc.laterSettings)
+			assertZoneLimitsSettings(t, ctx, session, tc.laterDescribed)
 			assertZoneDescriptionCounts(t, wire, 2, restartedCounts)
 		})
 	}
@@ -140,14 +144,45 @@ func publishZoneLimitsGraph(t *testing.T, poller *vaillantSemanticPoller) {
 	}
 }
 
-func assertZoneLimitsSettings(t *testing.T, ctx context.Context, session semdriver.Session, want int) {
+// ageZoneDescriptionQuestions moves every unanswered question into the past.
+func ageZoneDescriptionQuestions(p *vaillantSemanticPoller, age time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for zone, observation := range p.controllerThermal.zoneLimits {
+		if !observation.unansweredAt.IsZero() {
+			observation.unansweredAt = observation.unansweredAt.Add(-age)
+			p.controllerThermal.zoneLimits[zone] = observation
+		}
+	}
+}
+
+// availableSettingRoutes leaves out the routes of a withdrawn capability, which
+// the session keeps when other limits replace them.
+func availableSettingRoutes(cut semdriver.SemanticCut) []semdriver.SettingRoute {
+	var routes []semdriver.SettingRoute
+	for _, route := range cut.SettingRoutes {
+		for _, snapshot := range cut.Snapshots {
+			if slices.ContainsFunc(snapshot.Capabilities, func(capability semreg.CapabilityInstance) bool {
+				return capability.InstanceID == route.Route.CapabilityInstance && capability.Availability == semreg.AvailabilityAvailable
+			}) {
+				routes = append(routes, route)
+			}
+		}
+	}
+	return routes
+}
+
+// assertZoneLimitsSettings expects a setting for both zones, with limits for
+// described of them.
+func assertZoneLimitsSettings(t *testing.T, ctx context.Context, session semdriver.Session, described int) {
 	t.Helper()
 	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cut.SettingRoutes) != want {
-		t.Fatalf("published %d settings, want %d", len(cut.SettingRoutes), want)
+	routes := availableSettingRoutes(cut)
+	if len(routes) != 2 {
+		t.Fatalf("published %d settings, want 2", len(routes))
 	}
 	zones := make(map[string]semreg.ResourceID)
 	for _, snapshot := range cut.Snapshots {
@@ -162,19 +197,28 @@ func assertZoneLimitsSettings(t *testing.T, ctx context.Context, session semdriv
 		t.Fatalf("expected two published zones, got %v", zones)
 	}
 	minimums := make(map[semreg.ResourceID]string)
-	if want == 2 {
+	if described == 2 {
 		minimums[first] = "28815"
 	}
-	if want >= 1 {
+	if described >= 1 {
 		minimums[second] = "28915"
 	}
-	for _, route := range cut.SettingRoutes {
-		if route.Operation.ID != "thermal.operation.set_temperature" || route.Limits == nil || route.Limits.Min == nil {
+	for _, route := range routes {
+		if route.Operation.ID != "thermal.operation.set_temperature" {
 			t.Fatalf("unexpected setting route: %+v", route)
 		}
 		zone := route.For.Subject.ID
+		if minimums[zone] == "" {
+			if route.Limits != nil {
+				t.Fatalf("zone %s without a description has limits %+v", zone, route.Limits)
+			}
+			continue
+		}
+		if route.Limits == nil || route.Limits.Min == nil {
+			t.Fatalf("zone %s has no limits: %+v", zone, route)
+		}
 		minimum := semreg.Quantity{Number: semreg.Decimal{Coefficient: minimums[zone], Exponent10: -2}, Unit: "unit.kelvin"}
-		if minimum.Number.Coefficient == "" || *route.Limits.Min != minimum {
+		if *route.Limits.Min != minimum {
 			t.Fatalf("zone %s minimum = %+v, want %+v", zone, route.Limits.Min, minimum)
 		}
 		delete(minimums, zone)

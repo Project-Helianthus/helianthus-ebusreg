@@ -31,6 +31,8 @@ type VendorMessage struct {
 	// Received marks a passive broadcast that another participant sends and the
 	// device of the profile receives.
 	Received bool
+	// Description states what a caller of a write has to know.
+	Description string `json:",omitempty"`
 
 	decode func([]byte) (any, error)
 }
@@ -132,6 +134,8 @@ func (p VendorProfile) ReadParams(command VendorCommand, data []byte) (map[strin
 		return map[string]any{"id": bytes.Clone(data)}, true
 	case command == (VendorCommand{0x09, 0x00}) && len(data) == 3 && data[2] == 2:
 		return map[string]any{"address": binary.LittleEndian.Uint16(data)}, true
+	case command.Primary == 0x40 && len(data) == 1:
+		return map[string]any{"id": data[0]}, true
 	case command == (VendorCommand{0x07, 0x04}) && len(data) == 0:
 		return map[string]any{}, true
 	default:

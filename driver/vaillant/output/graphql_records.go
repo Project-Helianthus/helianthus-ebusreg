@@ -284,7 +284,6 @@ type SystemStatus struct {
 	GatewayBrand  *string
 	GatewayVendor *string
 	ResourceID    *string `json:"-"`
-	legacyPlanes  *LegacyPlaneRecord
 }
 
 // SystemState represents the observed state of the system.

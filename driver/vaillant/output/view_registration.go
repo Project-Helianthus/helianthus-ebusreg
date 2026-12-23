@@ -27,6 +27,7 @@ type ViewSource interface {
 	Schedules() *ScheduleStatus
 	AdapterHardwareInfo() *AdapterHardwareInfo
 	VaillantRegulatorCapability() VaillantRegulatorCapability
+	LegacyController() *LegacyPlaneRecord
 }
 
 type energyReadSource interface {
@@ -50,6 +51,7 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 		"schedules":                     viewGetter(source.Schedules),
 		"adapter_hardware_info":         viewGetter(source.AdapterHardwareInfo),
 		"vaillant_regulator_capability": viewGetter(source.VaillantRegulatorCapability),
+		"legacy_controller":             viewGetter(source.LegacyController),
 	}
 	if energy, ok := source.(energyReadSource); ok {
 		query["energy_totals"] = contextualViewGetter(energy.EnergyTotalsForRead)

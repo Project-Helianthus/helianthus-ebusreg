@@ -397,3 +397,91 @@ func TestLocalCataloguesAreSelectedByName(t *testing.T) {
 		t.Fatalf("unknown view = %+v", unknown)
 	}
 }
+
+// Each reply has the positions that the B504 or B506 service page states.
+func TestDocumentedHeatingAndTestRepliesHaveFields(t *testing.T) {
+	method := catalogueMethod(t)
+	for _, tc := range []struct {
+		name, service string
+		operation     byte
+		logical       []byte
+		want          map[string]string
+	}{
+		{"date and time", "B504", 0x00, []byte{0xb5, 0x04, 0x00, 0x03, 0x45, 0x30, 0x12, 0x23, 0xff, 0x03, 0x26, 0x80, 0xff}, map[string]string{
+			"fields.clock_state.number": `3`, "fields.second.number": `45`, "fields.month.label": `"not-set"`, "fields.month.number": `absent`,
+			"fields.year.number": `26`, "fields.year.raw": `"Jg=="`, "fields.outside_temperature.value": `-0.5`, "fields.outside_temperature.grade": `"Hypothesis"`,
+		}},
+		{"reserved outside temperature", "B504", 0x00, []byte{0xb5, 0x04, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x80}, map[string]string{
+			"fields.outside_temperature.label": `"reserved"`, "fields.outside_temperature.value": `absent`, "fields.outside_temperature.raw": `"AIA="`,
+		}},
+		{"program period", "B504", 0x02, []byte{0xb5, 0x04, 0x02, 36, 132, 144, 145, 0, 0, 1}, map[string]string{
+			"fields.start1.label": `"06:00"`, "fields.stop2.label": `absent`, "fields.start2.label": `"24:00"`, "fields.mode.number": `1`,
+		}},
+		{"heat demand", "B504", 0x0d, []byte{0xb5, 0x04, 0x00, 45, 1, 0x00, 0x15, 20}, map[string]string{
+			"fields.desired_flow_temperature.number": `45`, "fields.temperature.value": `21`, "fields.desired_temperature.number": `20`,
+		}},
+		{"circuit temperatures", "B504", 0x20, []byte{0xb5, 0x04, 0x20, 90, 89, 42, 41, 0xf0, 0xff, 0x08, 0x00}, map[string]string{
+			"fields.flow_setpoint.value": `45`, "fields.flow_temperature_offset.value": `-1`, "fields.room_temperature_offset.value": `0.5`,
+		}},
+		{"solar graphic", "B504", 0x21, []byte{0xb5, 0x04, 0x21, 90, 110, 1, 50, 60}, map[string]string{
+			"fields.protection_temperature.number": `110`, "fields.current_solar_yield.number": `60`,
+		}},
+		{"circuit information", "B504", 0x26, []byte{0xb5, 0x04, 0x26, 2, 0x05, 0, 40, 1, 0x50, 0x01}, map[string]string{
+			"fields.quick_veto_active.number": `1`, "fields.auto_on_active.number": `0`, "fields.auto_off_active.number": `1`,
+			"fields.current_setpoint.value": `20`, "fields.corrected_room_temperature.value": `21`,
+		}},
+		{"controller inputs", "B506", 0x04, []byte{0xb5, 0x06, 0x04, 0xf0, 0xff, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0}, map[string]string{
+			"fields.vf1.value": `-1`, "fields.vf1.raw": `"8P8="`, "fields.vf1.grade": `"Hypothesis"`, "fields.sp2.value": `4`,
+		}},
+		{"rom check", "B506", 0x08, []byte{0xb5, 0x06, 0x08, 4, 0x34, 0x12}, map[string]string{
+			"fields.check_type.number": `4`, "fields.check.raw": `"NBI="`, "fields.check.number": `absent`,
+		}},
+		{"heat-pump inputs", "B506", 0x0a, []byte{0xb5, 0x06, 0x0a, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0, 0x50, 0}, map[string]string{
+			"fields.compressor_ptc.value": `1`, "fields.return_temperature.value": `5`, "fields.return_temperature.unit": `"°C"`,
+		}},
+		{"register value", "B506", 0x17, []byte{0xb5, 0x06, 0x17, 7}, map[string]string{"fields.register_value.number": `7`}},
+		{"outdoor sensors", "B506", 0x1c, []byte{0xb5, 0x06, 0x1c, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0, 0x50, 0}, map[string]string{
+			"fields.discharge_temperature.value": `1`, "fields.pipe_temperature.value": `5`,
+		}},
+	} {
+		t.Run(tc.service+" "+tc.name, func(t *testing.T) {
+			input := remainingInput(tc.service, tc.logical)
+			input.Operation = tc.operation
+			reply := method(input)
+			if !reply.Found || reply.Reason != "" || !bytes.Equal(reply.Raw, tc.logical) {
+				t.Fatalf("reply found=%t raw=%x reason=%q", reply.Found, reply.Raw, reply.Reason)
+			}
+			for path, want := range tc.want {
+				got := decodedPath(t, reply.Decode, path)
+				if got != want {
+					t.Errorf("%s = %s, want %s", path, got, want)
+				}
+			}
+		})
+	}
+}
+
+// Every operation with a documented layout answers a long reply with fields and
+// a truncated one with the reason.
+func TestEveryDocumentedLayoutOperationIsDecoded(t *testing.T) {
+	method := catalogueMethod(t)
+	operations := map[byte][]byte{
+		0x04: {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+			0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+			0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37},
+		0x06: {0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x11, 0x17, 0x1c, 0x1d, 0x1e, 0x1f, 0x20},
+	}
+	for secondary, list := range operations {
+		for _, operation := range list {
+			long := append([]byte{0xb5, secondary, operation}, make([]byte, 12)...)
+			input := catalogueReplyInput{Primary: 0xb5, Secondary: secondary, Operation: operation, Logical: long}
+			if reply := method(input); !reply.Found || reply.Reason != "" || decodedPath(t, reply.Decode, "fields") == "absent" {
+				t.Errorf("%02x %02x: found=%t reason=%q decode=%s", secondary, operation, reply.Found, reply.Reason, reply.Decode)
+			}
+			input.Logical = long[:3]
+			if reply := method(input); reply.Reason != replyReasonShort {
+				t.Errorf("%02x %02x short: reason=%q", secondary, operation, reply.Reason)
+			}
+		}
+	}
+}

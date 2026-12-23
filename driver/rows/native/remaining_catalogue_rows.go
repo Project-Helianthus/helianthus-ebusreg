@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -39,11 +40,13 @@ type remainingReply struct {
 }
 
 type replyField struct {
-	LogicalPosition int     `json:"logical_position"`
-	Raw             []byte  `json:"raw"`
-	Number          *uint64 `json:"number,omitempty"`
-	Label           string  `json:"label,omitempty"`
-	Grade           string  `json:"grade"`
+	LogicalPosition int      `json:"logical_position"`
+	Raw             []byte   `json:"raw"`
+	Number          *uint64  `json:"number,omitempty"`
+	Value           *float64 `json:"value,omitempty"`
+	Unit            string   `json:"unit,omitempty"`
+	Label           string   `json:"label,omitempty"`
+	Grade           string   `json:"grade"`
 }
 
 type replyView struct {
@@ -133,6 +136,11 @@ func replyHasPrefix(secondary, operation byte, logical []byte) bool {
 		return bytes.HasPrefix(logical, []byte{0xb5, 0x15})
 	case 0x1c, 0x1d:
 		return bytes.HasPrefix(logical, []byte{0xf5})
+	case 0x04:
+		// The heat-demand positive begins with the operation 00 prefix.
+		if operation == 0x0d && bytes.HasPrefix(logical, []byte{0xb5, 0x04, 0x00}) {
+			return true
+		}
 	case 0x14:
 		if operation >= 6 && operation <= 8 && bytes.HasPrefix(logical, []byte{0xf5, 0x14, operation}) {
 			return true
@@ -167,6 +175,10 @@ type replyLayout struct {
 	optional   bool
 	labels     map[uint64]string
 	other      string
+	codec      replyCodec
+	bit, bits  int
+	factor     float64
+	unit       string
 }
 
 var replyFeedback = map[uint64]string{1: "accepted"}
@@ -233,26 +245,11 @@ func (d *replyDecoder) documentedFields() {
 			d.reason = replyReasonExtent
 			continue
 		}
-		raw, ok := d.span(layout.position, layout.width)
-		if !ok {
-			d.short = d.short || !layout.optional
-			continue
-		}
-		field := d.addField(layout.name, layout.position, layout.width, raw)
-		if field.Number == nil {
-			continue
-		}
-		if layout.mask != 0 {
-			*field.Number &= uint64(layout.mask)
-		}
-		if layout.labels != nil {
-			if label, known := layout.labels[*field.Number]; known {
-				field.Label = label
-			} else {
-				field.Label = layout.other
-			}
-			d.out.Fields[layout.name] = field
-		}
+		d.layoutField(layout)
+	}
+	for _, layout := range replyOperationLayouts[d.secondary][d.operation] {
+		d.matched = true
+		d.layoutField(layout)
 	}
 	// The B510 capability bit is read only when the feedback is 1 and the reply
 	// carries more than two data bytes.
@@ -262,6 +259,70 @@ func (d *replyDecoder) documentedFields() {
 			*field.Number = *field.Number >> 6 & 1
 		}
 	}
+}
+
+// layoutField records the field of one layout when its bytes are present.
+func (d *replyDecoder) layoutField(layout replyLayout) {
+	raw, ok := d.span(layout.position, layout.width)
+	if !ok {
+		d.short = d.short || !layout.optional
+		return
+	}
+	field := d.addField(layout.name, layout.position, layout.width, raw)
+	if field.Number == nil {
+		return
+	}
+	number := *field.Number
+	if layout.mask != 0 {
+		number &= uint64(layout.mask)
+	}
+	if layout.bits != 0 {
+		number = number >> layout.bit & (1<<layout.bits - 1)
+	}
+	*field.Number = number
+	field.Unit = layout.unit
+	if layout.labels != nil {
+		if label, known := layout.labels[number]; known {
+			field.Label = label
+		} else {
+			field.Label = layout.other
+		}
+	}
+	switch layout.codec {
+	case replyOpaque:
+		field.Number = nil
+	case replyBCD:
+		switch high, low := number>>4, number&0x0f; {
+		case number == 0xff:
+			field.Number, field.Label = nil, "not-set"
+		case high > 9 || low > 9:
+			field.Number = nil
+		default:
+			*field.Number = 10*high + low
+		}
+	case replyTime10, replyTime30:
+		step := uint64(10)
+		if layout.codec == replyTime30 {
+			step = 30
+		}
+		if minutes := number * step; minutes <= 24*60 {
+			field.Label = fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+		}
+	case replyOutside, replySigned:
+		if layout.codec == replyOutside && number == 0x8000 {
+			field.Number, field.Label, field.Unit = nil, "reserved", ""
+			break
+		}
+		shift := 64 - 8*layout.width
+		value := float64(int64(number<<shift)>>shift) * layout.factor
+		field.Number, field.Value = nil, &value
+	default:
+		if layout.factor != 0 {
+			value := float64(number) * layout.factor
+			field.Number, field.Value = nil, &value
+		}
+	}
+	d.out.Fields[layout.name] = field
 }
 
 type replyViewField struct {

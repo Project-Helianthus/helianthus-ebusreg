@@ -93,7 +93,7 @@ rows/thermal/b555_rows.go uUl+FWS9U6V5jKLy2hJ4wM+DSNC5ztzPl8WKd/MPZG0 B555Rows E
 rows/thermal/row_codecs.go AMndi/wdBXEhNNGaXh+U3jn2h/P37pTTQlvgixtgZg4 EvaluateB509
 vaillant/heat/boiler_settings.go CjH3FfMiQZ7+OcgkirNaoSmxvYryWGfLOCND4X8mRXw BoilerCeilingOperation
 vaillant/heat/controller_publication.go ioJrT5WmJbq9u0oUMy3/FB/KDtS0Wpq77c0HN2BSc/U ControllerFactRead
-vaillant/heat/dhw_publication.go N8Vc3iZSkUh6k/dDAiF+rtQUaknSsTS7wChrmJhaKoM
+vaillant/heat/dhw_publication.go NpG3cplH9ZQVNoVnFppxlUzeG14/Of4NlMTZFGX65tE
 vaillant/heat/error_history.go ToexbF5Et0rt5KFtSAu6asR/3wUS3TuQaiqANPe/JfA ErrorHistoryNamespace HistoryEntryFromPayload ServiceHistoryEntryFromPayload HistoryFaultEvents FaultFromCurrentError
 vaillant/heat/feeds.go 15LNHNyC5w6TtNusVIkDYhcOa+W+/+Uy5ke0OWypzok ReadingOf CodeReading Apply subjectDimensions Select Gaps FindFeed
 vaillant/heat/feeds_circuit.go CsU5BGeJSkfSj8jwFM8HhxY4/WUxxaenzMYshKQ8Iug CircuitFeeds DeriveCircuitAction

@@ -220,6 +220,51 @@ func TestSetDHWTemperatureThroughHost(t *testing.T) {
 	}
 }
 
+// The capability of the hot-water target records the observed value, so each
+// change of the value, requested or polled, publishes its next revision.
+func TestSetDHWTemperaturePublishesSuccessiveValues(t *testing.T) {
+	t.Parallel()
+	key := settingRegister{1, 0, 4}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	controller := newSettingBus(selectedZone)
+	wire := controller.wire()
+	session, poller := startSettingOwner(t, ctx, wire, "controller-720", selectedZone)
+	shows := func(kelvin string) {
+		t.Helper()
+		if got, want := factText(t, ctx, session, "thermal.setpoint.dhw_temperature_setpoint"), []string{kelvin + "e-2 unit.kelvin"}; !slices.Equal(got, want) {
+			t.Fatalf("setpoint fact %v, want %v", got, want)
+		}
+	}
+	set := func(kelvin string) {
+		t.Helper()
+		request, _ := settingRequest(t, ctx, session, "thermal.operation.set_dhw_temperature", -1,
+			quantityField("thermal.setpoint.dhw_temperature_setpoint", "unit.kelvin", kelvin, -2))
+		result, err := session.ScopedOperations().Invoke(ctx, request)
+		if err != nil || result.KernelOutcome != operation.OutcomeApplied {
+			t.Fatalf("set %s: result %+v, error %v", kelvin, result, err)
+		}
+		shows(kelvin)
+	}
+	// The controller's own panel changes the register, and a poll reads it.
+	poll := func(celsius float32, kelvin string) {
+		t.Helper()
+		controller.values[key] = float32Bytes(celsius)
+		poller.readB524ValueWithMaxAge(ctx, localDHW.opcode, localDHW.group, dhwInstance, dhwTargetTemp, 0)
+		if published, err := poller.publishThermalGraph(); !published || err != nil {
+			t.Fatalf("publish %s: published %t, error %v", kelvin, published, err)
+		}
+		shows(kelvin)
+	}
+	set("32815")
+	set("33015")
+	set("31815")
+	poll(50, "32315")
+	poll(52, "32515")
+	poll(45, "31815")
+	set("32815")
+}
+
 // Every setting is bound to one owner: a request that names another generation,
 // source epoch or binding, and a controller replaced by one with another serial
 // number, send nothing.

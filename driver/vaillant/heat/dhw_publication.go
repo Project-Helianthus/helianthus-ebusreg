@@ -237,6 +237,10 @@ func (p *Publisher) commitDHWSettings(settings dhwSettings) {
 
 func (p *Publisher) commitDHWSetting(held *dhwSettingPublication, staged dhwSettingPublication) {
 	if held.capability.InstanceID == staged.capability.InstanceID {
+		// The route keeps its executor, but the committed capability may
+		// have a new constraint and revision.
+		staged.unregister = held.unregister
+		*held = staged
 		return
 	}
 	if held.unregister != nil {

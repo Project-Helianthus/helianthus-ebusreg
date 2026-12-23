@@ -70,15 +70,18 @@ func (r controllerConfigRoute) current(ctx context.Context, selector input.B524S
 		return zone != nil && zone.Present
 	case localCircuits.group:
 		circuit := p.circuits[selector.Instance]
+		if selector.Register == circuitFrostProtectionMode {
+			return activeHeatingCircuit(circuit)
+		}
 		return circuit != nil && circuit.Active
 	default:
 		return true
 	}
 }
 
-func (b boundControllerConfig) SetControllerConfig(ctx context.Context, surface string, index *byte, field, raw string) error {
+func (b boundControllerConfig) SetControllerConfig(ctx context.Context, surface string, index *byte, field, raw string) ([]byte, error) {
 	if b.poller.bus == nil {
-		return errControllerConfigRoute
+		return nil, errControllerConfigRoute
 	}
 	return b.set(ctx, b.poller.bus, surface, index, field, raw)
 }
@@ -103,11 +106,12 @@ func (r controllerConfigRoute) refreshWriteWitness(ctx context.Context, transpor
 		r.current(ctx, selector, true)
 }
 
-func (b boundControllerConfig) set(ctx context.Context, transport writes.Transport, surface string, index *byte, field, raw string) error {
+// set writes one setting and returns the value bytes of its last readback.
+func (b boundControllerConfig) set(ctx context.Context, transport writes.Transport, surface string, index *byte, field, raw string) ([]byte, error) {
 	route := b.route()
 	fieldWrites, err := b.poller.encodeControllerConfig(surface, index, field, raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p := b.poller
 	publishSystem := false
@@ -120,26 +124,26 @@ func (b boundControllerConfig) set(ctx context.Context, transport writes.Transpo
 	}()
 	for _, write := range fieldWrites {
 		if !route.refreshWriteWitness(ctx, transport, write.selector) {
-			return errControllerConfigRoute
+			return nil, errControllerConfigRoute
 		}
 	}
 	for _, write := range fieldWrites {
 		if err := route.write(ctx, transport, write); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var readback []byte
 	for _, write := range fieldWrites {
 		readback, err = route.confirm(ctx, transport, write)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if surface == "set_system_config" || surface == "ebus_v1_semantic_system_set_config" {
 		p.retainConfirmedSystemConfig(field, raw, readback)
 		publishSystem = true
 	}
-	return nil
+	return readback, nil
 }
 
 func (r controllerConfigRoute) write(ctx context.Context, transport writes.Transport, write controllerConfigWrite) error {
@@ -186,6 +190,10 @@ func (r controllerConfigRoute) confirm(ctx context.Context, transport writes.Tra
 	value, ok := exactControllerReply(s, reply.Data)
 	if s.Group == localRegulator.group && s.Register == systemOff {
 		ok = ok && len(value) == 1
+	}
+	if s.Group == localRegulator.group && s.Register == controllerSystemFields["frost_protection_delay_time"].Addr() ||
+		s.Group == localCircuits.group && s.Register == circuitFrostProtectionMode {
+		ok = ok && len(value) == 2
 	}
 	if !ok || systemconfig.ConfirmDecodableReadback(write.spec, value) != nil {
 		return nil, errors.New("B524 configuration write sent, readback unverified")

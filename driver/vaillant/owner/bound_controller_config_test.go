@@ -88,7 +88,7 @@ func TestControllerConfigWritesOnlyObservedSetting(t *testing.T) {
 				bus.afterWrite = func() { p.SetSourceAndCompanion(source+1, 0) }
 			}
 			writer := boundControllerConfig{poller: p, target: target, authority: witness.IdentityAuthority}
-			err := writer.set(ctx, bus, "set_zone_config", &tc.index, "heating_zone_room_manual_temperature_setpoint", tc.value)
+			_, err := writer.set(ctx, bus, "set_zone_config", &tc.index, "heating_zone_room_manual_temperature_setpoint", tc.value)
 			if (err != nil) != tc.wantError || len(bus.write) != tc.wantWrites || len(bus.read) != tc.wantReads {
 				t.Fatalf("write outcome = %v, %d writes and %d reads", err, len(bus.write), len(bus.read))
 			}
@@ -149,7 +149,7 @@ func TestControllerHumidityWriteRefreshesOnlyMissingOrExpiredWitness(t *testing.
 			now = now.Add(tc.age)
 			bus := &controllerConfigBus{reply: []byte{2, 0, 0x0e, 0, 55, 0}, refresh: tc.refresh, refreshErr: tc.refreshErr, delivery: protocol.RequestSent}
 			bound := boundControllerConfig{poller: p, target: target, authority: witness.IdentityAuthority}
-			err := bound.set(ctx, bus, "set_system_config", nil, "room_humidity_limit_maximum", "55")
+			_, err := bound.set(ctx, bus, "set_system_config", nil, "room_humidity_limit_maximum", "55")
 			if err != nil && !errors.Is(err, errControllerConfigRoute) || (err != nil) != tc.wantRefusal {
 				t.Fatalf("route error = %v, want refusal %t", err, tc.wantRefusal)
 			}
@@ -207,7 +207,7 @@ func TestControllerHumidityWriteWitnessUsesReplyLayout(t *testing.T) {
 			}
 			bus := &controllerConfigBus{delivery: protocol.RequestSent, reply: []byte{0x01, 0x00, 0x00, 0x0e, 0x00, 0x37, 0x00}}
 			writer := boundControllerConfig{poller: poller, target: target, authority: witness.IdentityAuthority}
-			if err := writer.set(ctx, bus, "set_system_config", nil, "room_humidity_limit_maximum", "55"); err != nil {
+			if _, err := writer.set(ctx, bus, "set_system_config", nil, "room_humidity_limit_maximum", "55"); err != nil {
 				t.Fatal(err)
 			}
 			want := []byte{0x02, 0x01, 0x00, 0x00, 0x0e, 0x00, 0x37, 0x00}
@@ -243,7 +243,7 @@ func TestControllerSystemSwitchSeparatesForwardWriteFromReadback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			poller.observeControllerWriteAccess(read, selector, witness, []byte{tc.flags, 0, 7, 0, 0})
 			bus := &controllerConfigBus{delivery: protocol.RequestSent, reply: tc.reply}
-			err := write.set(ctx, bus, "thermal.operation.set_mode", nil, "", "off")
+			_, err := write.set(ctx, bus, "thermal.operation.set_mode", nil, "", "off")
 			if (err == nil) != (tc.wantError == "") || (err != nil && err.Error() != tc.wantError) {
 				t.Fatalf("dispatch = %v, want %q", err, tc.wantError)
 			}

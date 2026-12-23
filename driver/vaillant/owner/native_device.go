@@ -32,7 +32,7 @@ type NativeDevice struct {
 	Registers        func() ([]native.RetainedRegister, error)
 	Now              func() time.Time
 	BoilerConfig     func(context.Context) (native.BoilerConfigAccess, error)
-	ControllerConfig func(context.Context, string, *byte, string, string) error
+	ControllerConfig func(context.Context, string, *byte, string, string) ([]byte, error)
 	// Command resolves the route of an explicit command to this device.
 	Command native.DeviceRoute
 	// HeatPump marks a heat pump, which has the B512 output commands.

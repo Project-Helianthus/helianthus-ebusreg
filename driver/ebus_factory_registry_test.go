@@ -570,13 +570,13 @@ type controllerConfigRecorder struct {
 	calls                 int
 }
 
-func (r *controllerConfigRecorder) SetControllerConfig(_ context.Context, surface string, index *byte, field, value string) error {
+func (r *controllerConfigRecorder) SetControllerConfig(_ context.Context, surface string, index *byte, field, value string) ([]byte, error) {
 	r.calls++
 	r.surface, r.field, r.value = surface, field, value
 	if index != nil {
 		r.instance = *index
 	}
-	return nil
+	return nil, nil
 }
 
 func TestEbusFactoryControllerConfigFollowsDeviceRoute(t *testing.T) {
@@ -643,14 +643,14 @@ func TestEbusFactoryRegistersIndexedOperations(t *testing.T) {
 		devices := &factoryDevices{registry: bound, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
 		testIndexedOperationRoutes(t, devices, map[semreg.ResourceID]func(*owner.NativeDevice){
 			controller: func(device *owner.NativeDevice) {
-				device.ControllerConfig = func(_ context.Context, surface string, position *byte, field, value string) error {
+				device.ControllerConfig = func(_ context.Context, surface string, position *byte, field, value string) ([]byte, error) {
 					if surface == "ebusreg" && position == nil && field == "dhw_temperature_setpoint" && value == "323.15" {
-						return nil
+						return nil, nil
 					}
 					if surface != "set_zone_config" || position == nil || *position != 2 || field != "zone_room_temperature_setpoint_at_holiday" || value != "20.5" {
 						t.Fatalf("changed indexed arguments: %q, %v, %q, %q", surface, position, field, value)
 					}
-					return errors.New("B524 configuration write sent, readback unverified")
+					return nil, errors.New("B524 configuration write sent, readback unverified")
 				}
 			},
 			boiler: func(device *owner.NativeDevice) {

@@ -16,9 +16,6 @@ import (
 // with the change that connects it.
 var openDeclarations = []string{
 	"driver/rows/native.DeclareVendorWrites",
-	"driver/rows/thermal.B524CircuitRawStatus",
-	"driver/rows/thermal.B524FrostWrites",
-	"driver/rows/thermal.B524SystemQuickMode",
 	"driver/rows/thermal.B509Table",
 	"driver/rows/thermal.RefrigerantReads",
 	"driver/vaillant/heat.PumpFeeds",

@@ -111,15 +111,23 @@ func assertNativeScopeBindings(t *testing.T, selectors []string) {
 			}
 		}
 	}
-	// These independently established overrun bindings predate the native sweep.
+	// These overrun bindings are stated by the feed table, not by the native sweep.
 	expected := map[string]string{
+		"0203001B/controller-700/1":  "thermal.overrun.one_time_ventilation",
 		"0203001B/controller-700/3":  "thermal.overrun.party",
+		"0203001B/controller-700/5":  "thermal.overrun.one_day_away",
+		"0203001B/controller-700/6":  "thermal.overrun.one_day_at_home",
+		"0203001B/controller-720/1":  "thermal.overrun.one_time_ventilation",
 		"0203001B/controller-700/10": "thermal.overrun.hvac_system_off",
 		"0203001B/controller-720/10": "thermal.overrun.hvac_system_off",
 		"0201000F/controller-700/3":  "thermal.overrun.party",
+		"0201000F/controller-700/5":  "thermal.overrun.one_day_away",
+		"0201000F/controller-700/6":  "thermal.overrun.one_day_at_home",
 		"0201000F/controller-700/9":  "thermal.overrun.one_time_dhw",
 		"0201000F/controller-700/10": "thermal.overrun.hvac_system_off",
 		"0201000F/controller-720/3":  "thermal.overrun.party",
+		"0201000F/controller-720/5":  "thermal.overrun.one_day_away",
+		"0201000F/controller-720/6":  "thermal.overrun.one_day_at_home",
 		"0201000F/controller-720/9":  "thermal.overrun.one_time_dhw",
 		"0201000F/controller-720/10": "thermal.overrun.hvac_system_off",
 	}

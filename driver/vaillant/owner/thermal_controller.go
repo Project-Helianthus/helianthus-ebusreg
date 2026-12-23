@@ -30,6 +30,12 @@ func (p *vaillantSemanticPoller) retainThermalController(request protocol.Frame,
 		Source: request.Source, Target: request.Target, Clock: p.now(),
 	}
 	result := decodeThermalRegister(record)
+	// The circuit special-function table documents 255 as a code, not as an
+	// absent value: it has to replace the code retained before it.
+	if selector.Group == localCircuits.group && selector.Register == circuitSpecialFunctionMode &&
+		result.Reason == input.ReasonSentinel && bytes.Equal(result.Raw, []byte{0xff}) {
+		result.Outcome, result.Value.Text = input.OutcomeValue, "255"
+	}
 	if result.Outcome != input.OutcomeValue || (len(reply)-len(result.Raw) == 5 && reply[1] != selector.Instance) {
 		return
 	}

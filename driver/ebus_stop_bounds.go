@@ -307,6 +307,7 @@ func (i *instance) drainOwnedWork() error {
 			<-worker
 		}
 	}
+	i.vendor.wait()
 	i.scanDelayed.Wait()
 	i.steppedWork.Wait()
 	if i.lateDevices != nil {

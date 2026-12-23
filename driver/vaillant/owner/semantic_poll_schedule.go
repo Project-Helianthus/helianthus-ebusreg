@@ -241,7 +241,7 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		return nil
 	}
 	schedule := &semanticPollSchedule{
-		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run, idle: p.sweepRegisters,
+		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run, idle: p.runIdle,
 		initial: []semanticPollTask{
 			{key: semanticTaskRefreshDiscovery, priority: semanticTaskPriorityHigh, refresh: p.refreshDiscovery},
 			{key: semanticTaskRefreshSchedules, priority: semanticTaskPriorityLow, refresh: p.refreshSchedules},

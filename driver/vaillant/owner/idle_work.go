@@ -1,0 +1,83 @@
+package owner
+
+import (
+	"context"
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+)
+
+// IdleWork is what work bound to the idle time of the scheduler may use.
+type IdleWork struct {
+	// Now is the clock of the acquisition.
+	Now func() time.Time
+	// FreshFor is the configuration refresh interval, after which a value read
+	// once is due again. RetainFor is how long a stale value is retained.
+	FreshFor, RetainFor time.Duration
+	// Hold runs use between the tasks of the poller: no task, no suspended
+	// acquisition and no other read runs during it. It reports false when a
+	// task is queued or acquisition is suspended, and the caller stops.
+	Hold func(ctx context.Context, use func()) bool
+	// Read sends one request from the admitted source. Only a use of Hold
+	// calls it.
+	Read func(ctx context.Context, request func(source byte) (protocol.Frame, error)) (*protocol.Frame, error)
+}
+
+// BindIdleWork sets the work that runs in the idle time of the scheduler, after
+// the register sweep has no more reads. Call it before Begin.
+func (a *Acquisition) BindIdleWork(work func(context.Context, IdleWork)) {
+	if a == nil || a.poller == nil {
+		return
+	}
+	a.poller.mu.Lock()
+	defer a.poller.mu.Unlock()
+	a.poller.idleWork = work
+}
+
+func (p *vaillantSemanticPoller) runIdle(ctx context.Context) {
+	p.sweepRegisters(ctx)
+	p.mu.Lock()
+	work := p.idleWork
+	freshFor, retainFor := p.configInterval, p.dhwStaleTTL
+	p.mu.Unlock()
+	if work == nil || !p.tasks.idleAvailable(ctx) {
+		return
+	}
+	if freshFor <= 0 {
+		freshFor = defaultSemanticConfigInterval
+	}
+	work(ctx, IdleWork{Now: p.now, FreshFor: freshFor, RetainFor: retainFor, Hold: p.holdIdle, Read: p.readIdle})
+}
+
+func (p *vaillantSemanticPoller) holdIdle(ctx context.Context, use func()) bool {
+	schedule := semanticPollSchedule{pollMu: &p.pollMu}
+	if _, suspended := schedule.suspension(); suspended || !p.pollMu.TryLock() {
+		return false
+	}
+	defer p.pollMu.Unlock()
+	if _, suspended := schedule.suspension(); suspended || !p.readMu.TryLock() {
+		return false
+	}
+	defer p.readMu.Unlock()
+	if !p.tasks.idleAvailable(ctx) {
+		return false
+	}
+	use()
+	return true
+}
+
+func (p *vaillantSemanticPoller) readIdle(ctx context.Context, request func(source byte) (protocol.Frame, error)) (*protocol.Frame, error) {
+	p.mu.Lock()
+	source, timeout := p.source, p.requestTimeout
+	p.mu.Unlock()
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	frame, err := request(source)
+	if err != nil {
+		return nil, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return p.sendSemanticFrame(reqCtx, frame)
+}

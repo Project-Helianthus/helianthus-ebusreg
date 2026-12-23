@@ -3,8 +3,10 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -26,6 +28,9 @@ type VendorMessage struct {
 	Read    bool
 	Write   bool
 	Passive bool
+	// Received marks a passive broadcast that another participant sends and the
+	// device of the profile receives.
+	Received bool
 
 	decode func([]byte) (any, error)
 }
@@ -35,7 +40,16 @@ type VendorProfile struct {
 	Name     string
 	Messages []VendorMessage
 
-	plane registry.Plane
+	plane         registry.Plane
+	reads         []VendorRead
+	heatGenerator func(address byte) bool
+}
+
+// VendorRead is one documented read of a vendor profile with the parameters
+// that select it.
+type VendorRead struct {
+	Command VendorCommand
+	Params  map[string]any
 }
 
 // VendorObservation holds a native observation beside an independent copy of the wire bytes.
@@ -45,6 +59,11 @@ type VendorObservation struct {
 	Level   string
 	Raw     []byte
 	Value   any
+	// Selector is the request payload that selected a reply; a passive message
+	// has none.
+	Selector []byte `json:",omitempty"`
+	// ObservedAt is the time the message was seen.
+	ObservedAt time.Time
 }
 
 // EbusVendorProfile selects the vendor rows using the identified manufacturer name.
@@ -85,15 +104,56 @@ func (p VendorProfile) RetainReply(command VendorCommand, reply protocol.Frame, 
 		return VendorObservation{}, fmt.Errorf("%s: no read for %02x/%02x", p.Name, command.Primary, command.Secondary)
 	}
 	wire := reply
-	if p.Name == "kromschroeder" && command == (VendorCommand{0x50, 0x00}) &&
-		wire.Primary == 0x50 && wire.Secondary == 0x01 {
+	if command == (VendorCommand{0x50, 0x00}) {
+		if wire.Primary != 0x50 || wire.Secondary != 0x01 {
+			return row.retain(reply.Data, nil), fmt.Errorf("%s: expected memory reply 50/01", p.Name)
+		}
 		// The memory provider dispatches using the request pair.
 		wire.Secondary = 0x00
-	} else if p.Name == "kromschroeder" && command == (VendorCommand{0x50, 0x00}) {
-		return row.retain(reply.Data, nil), fmt.Errorf("kromschroeder: expected memory reply 50/01")
 	}
 	value, err := plane.DecodeResponse(method, wire, params)
+	if err != nil {
+		value = nil
+	}
 	return row.retain(reply.Data, value), err
+}
+
+// DocumentedReads returns the reads the protocol page of the profile documents.
+func (p VendorProfile) DocumentedReads() []VendorRead {
+	return p.reads
+}
+
+// ReadParams returns the parameters of the documented read that a request
+// payload selects, so that a reply seen on the bus is decoded with its request.
+func (p VendorProfile) ReadParams(command VendorCommand, data []byte) (map[string]any, bool) {
+	switch {
+	case command == (VendorCommand{0x50, 0x22}) && len(data) == 3,
+		command == (VendorCommand{0x50, 0x00}) && len(data) == 3:
+		return map[string]any{"id": bytes.Clone(data)}, true
+	case command == (VendorCommand{0x09, 0x00}) && len(data) == 3 && data[2] == 2:
+		return map[string]any{"address": binary.LittleEndian.Uint16(data)}, true
+	case command == (VendorCommand{0x07, 0x04}) && len(data) == 0:
+		return map[string]any{}, true
+	default:
+		return nil, false
+	}
+}
+
+// Receives reports whether the device receives the broadcast command from
+// another participant.
+func (p VendorProfile) Receives(command VendorCommand) bool {
+	for _, row := range p.Messages {
+		if row.Command == command && row.Received {
+			return true
+		}
+	}
+	return false
+}
+
+// HeatGenerator reports whether the device table of the profile's protocol page
+// names the device at address as the heat generator.
+func (p VendorProfile) HeatGenerator(address byte) bool {
+	return p.heatGenerator != nil && p.heatGenerator(address)
 }
 
 // Observe decodes an admitted passive message or retains its bytes if the layout is open.
@@ -106,6 +166,9 @@ func (p VendorProfile) Observe(frame protocol.Frame) (VendorObservation, bool, e
 			return row.retain(frame.Data, nil), true, nil
 		}
 		value, err := row.decode(frame.Data)
+		if err != nil {
+			value = nil
+		}
 		return row.retain(frame.Data, value), true, err
 	}
 	return VendorObservation{}, false, nil

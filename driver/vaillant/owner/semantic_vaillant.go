@@ -103,6 +103,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 // boilerPublishMu, reached through boilerPublishLock, is taken before mu.
 type vaillantSemanticPoller struct {
 	registerSweep        registerSweepState
+	idleWork             func(context.Context, IdleWork)
 	registerNativeDevice func(NativeDevice) error
 	busDeviceMu          sync.Mutex
 	busDeviceNames       []busDeviceName

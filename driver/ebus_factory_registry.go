@@ -15,16 +15,49 @@ import (
 )
 
 func registerFactoryIndex(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, acquired *owner.Acquisition, roots ...output.QueryViewRoot) error {
+	_, err := registerFactoryDevices(registry, instance, acquired, roots...)
+	return err
+}
+
+// registerFactoryDevices registers the indexed views and returns the device
+// nodes of the instance, which share one transport node.
+func registerFactoryDevices(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, acquired *owner.Acquisition, roots ...output.QueryViewRoot) (*factoryDevices, error) {
 	for _, register := range ebusFactoryViewRegistrations {
 		if err := register(registry, instance, acquired.RetainedView(), roots...); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	devices := &factoryDevices{registry: registry, nodes: make(map[semreg.ResourceID]*factoryDeviceNode)}
 	acquired.BindNativeDevices(func(device owner.NativeDevice) error {
 		return devices.register(device, device.RetainedSchedule())
 	})
+	return devices, nil
+}
+
+// transportNode registers the transport node once; the caller holds mu.
+func (d *factoryDevices) transportNode() error {
+	if d.transport.ID != "" {
+		return nil
+	}
+	node, err := d.registry.Node(semdriver.NodeSpec{
+		Kind: "resource.equipment", Local: transportProvider, Contract: "ebusreg.transport",
+	})
+	if err != nil {
+		return err
+	}
+	d.transport = node
 	return nil
+}
+
+// vendorNode registers one device node of another maker under the transport.
+func (d *factoryDevices) vendorNode(spec semdriver.NodeSpec) (semdriver.NodeRef, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.transportNode(); err != nil {
+		return semdriver.NodeRef{}, err
+	}
+	spec.Parent = &d.transport
+	return d.registry.Node(spec)
 }
 
 type factoryDevices struct {
@@ -116,14 +149,8 @@ func (n *factoryDeviceNode) SetDhwTimeProgram(ctx context.Context, weekday int, 
 func (d *factoryDevices) register(device owner.NativeDevice, schedule output.ScheduleSource) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.transport.ID == "" {
-		node, err := d.registry.Node(semdriver.NodeSpec{
-			Kind: "resource.equipment", Local: transportProvider, Contract: "ebusreg.transport",
-		})
-		if err != nil {
-			return err
-		}
-		d.transport = node
+	if err := d.transportNode(); err != nil {
+		return err
 	}
 	node := d.nodes[device.Resource]
 	if node == nil {

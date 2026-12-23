@@ -35,8 +35,14 @@ python3 -m unittest discover -s scripts/preflight -p 'test_*.py'
 echo "==> go build"
 go build ./...
 
-echo "==> go test (race)"
-go test -race -count=1 -timeout 40m ./...
+echo "==> test parts: script test and coverage check"
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p test_ci_test_parts.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci_test_parts.py check
+
+# The tests of the hosted parts, all in one run: with the race detector where a
+# package or a test starts a goroutine, without it elsewhere.
+echo "==> go test"
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci_test_parts.py run --part all
 
 if command -v golangci-lint >/dev/null 2>&1; then
   echo "==> golangci-lint"

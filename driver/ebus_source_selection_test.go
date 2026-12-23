@@ -155,6 +155,7 @@ func TestStartupSourceWarmupValidatesOnTheInstanceBus(t *testing.T) {
 			}
 			fixture := constructPassiveFixture(t, tt.options, transport, stream)
 			built := fixture.built
+			built.listenWarmup = testListenWarmup
 			hintRead := make(chan struct{})
 			if err := built.factory.AttachStartupSourceHint(built.key, func() (byte, bool) {
 				close(hintRead)

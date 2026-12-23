@@ -154,6 +154,7 @@ func TestStopEndsPassiveReads(t *testing.T) {
 	defer func() { _ = stream.Close() }()
 	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, stream)
 	f.built.HoldPolling()
+	f.built.listenWarmup = testListenWarmup
 	startSteppedPassFixture(t, f.built, f.session)
 	waitStartupSignal(t, stream.entered, "passive read")
 	f.stop(t)

@@ -120,6 +120,9 @@ func TestFactoryB503LiveMonitorReleasesAnIdleSession(t *testing.T) {
 	})
 	built := startAdmittedRetainedCalls(t, factory, "idle", 0x10, 0x19)
 	releaseB503TestFence(t, built)
+	if window := b503session.SetIdleTimeoutForTest(built.acquired.History(), time.Second); window != 30*time.Second {
+		t.Fatalf("product idle window = %s, want 30s", window)
+	}
 	ctx := context.Background()
 	const target = 0x15
 	if _, err := factory.LiveMonitor("idle", ctx, "enable", "", target); err != nil {

@@ -117,8 +117,12 @@ func (p *vaillantSemanticPoller) refreshStartupSemanticPlanes(ctx context.Contex
 	p.publishStartupPlaneDefaults()
 	primingCtx := ctx
 	cancel := func() {}
-	if semanticStartupPrimingBudget > 0 {
-		primingCtx, cancel = context.WithTimeout(ctx, semanticStartupPrimingBudget)
+	budget := semanticStartupPrimingBudget
+	if p.startupPrimingBudget > 0 {
+		budget = p.startupPrimingBudget
+	}
+	if budget > 0 {
+		primingCtx, cancel = context.WithTimeout(ctx, budget)
 	}
 	defer cancel()
 
@@ -163,7 +167,7 @@ func (p *vaillantSemanticPoller) refreshStartupSemanticPlanes(ctx context.Contex
 			log.Printf("semantic_startup_l1_priming result=ready attempts=%d %s", attempts, status.String())
 			return
 		}
-		if semanticStartupPrimingBudget <= 0 {
+		if budget <= 0 {
 			log.Printf("semantic_startup_l1_priming result=incomplete attempts=%d %s", attempts, status.String())
 			return
 		}

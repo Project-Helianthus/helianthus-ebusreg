@@ -89,12 +89,16 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/gitconfig"
 
-  test:
+  test-part:
     needs: [classify]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.skip_full != 'true') }}
     # fork pull requests never run on the persistent runners
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || 'synology' }}
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [replay, owner, rest]
     steps:
       - name: Scope git config to this job
         run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
@@ -110,11 +114,39 @@ jobs:
           # conflicts, and saving it again fails on the existing key. Hosted
           # runners start empty and keep the cache.
           cache: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
       - run: git config --global url."https://${{ secrets.REPO_READ_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - run: go test -race -count=1 -timeout 40m ./...
+      - name: Check that the parts run every test once
+        if: matrix.part == 'rest'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -m unittest discover -s scripts/tests -p test_ci_test_parts.py -v
+          python3 scripts/ci_test_parts.py check
+      - name: Run the tests of this part
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/ci_test_parts.py run --part ${{ matrix.part }}
       - name: Remove job-scoped git config
         if: always()
         run: rm -f "$RUNNER_TEMP/gitconfig"
+
+  # The required check: it reports the result of all parts.
+  test:
+    needs: [classify, test-part]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.skip_full != 'true') }}
+    # fork pull requests never run on the persistent runners
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || 'synology' }}
+    timeout-minutes: 10
+    steps:
+      - name: Require every part
+        env:
+          PARTS_RESULT: ${{ needs.test-part.result }}
+        run: |
+          echo "test parts: $PARTS_RESULT"
+          test "$PARTS_RESULT" = success
 
   driver-imports:
     # fork pull requests never run on the persistent runners

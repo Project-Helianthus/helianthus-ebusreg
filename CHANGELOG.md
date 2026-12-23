@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- CI: the tests run in three parts side by side, and the job `test` reports
+  their result. A package whose product code starts no goroutine runs without
+  the race detector, except its tests that start one; `driver`,
+  `driver/vaillant/owner`, `driver/replay` and `registry` keep it for all tests.
+  `scripts/ci_test_parts.py check` fails unless every listed test runs exactly
+  once. Tests that only waited for real time set shorter waits.
 - Publish six more values of Vaillant controllers as shared thermal facts in SI
   units: the average outdoor temperature (K) and the system water pressure (Pa)
   on the system, and for each heating circuit the flow temperature setpoint (K),

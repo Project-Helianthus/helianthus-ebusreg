@@ -487,6 +487,7 @@ func assertRevalidationSystemBroadcast(t *testing.T, eventRouter *router.BusEven
 }
 
 func TestRuntimeRevalidationRotatesEveryRecordedMember(t *testing.T) {
+	t.Parallel() // the probe pause is the registry's own; this cycle shares nothing
 	const source = 0x31
 	hook := &revalidationHookFixture{}
 	newerThanScans := time.Now().Add(time.Hour)

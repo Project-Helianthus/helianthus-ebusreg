@@ -576,7 +576,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(full["jobs"]["driver-imports"], "run")
         self.assertEqual(full["jobs"]["additive-rows"], "skip")
         self.assertEqual(full["steps"], [])
-        self.assertEqual(full["commands"]["test"], "go test -race -count=1 -timeout 40m ./...")
+        self.assertEqual(full["commands"]["test"], "python3 scripts/ci_test_parts.py run --part all")
         self.assertEqual(full["commands"]["size-ratchet"], "python3 scripts/check_size_ratchet.py")
         self.assertEqual(full["commands"]["behavior-names"], "python3 scripts/check_behavior_names.py --check")
         self.assertEqual(full["commands"]["readability"], "python3 scripts/check_go_lint_baseline.py --check")
@@ -673,7 +673,8 @@ class ScheduleTests(unittest.TestCase):
     def test_workflows_select_jobs_without_replacing_full_commands(self):
         retained = {
             "ci.yml": (
-                "go test -race -count=1 -timeout 40m ./...",
+                "python3 scripts/ci_test_parts.py check",
+                "python3 scripts/ci_test_parts.py run --part ${{ matrix.part }}",
                 "go vet ./...",
                 "go build ./...",
                 "python3 -m unittest discover -s scripts/tests -p driver_imports_test.py",
@@ -698,7 +699,7 @@ class ScheduleTests(unittest.TestCase):
             if name == "ci.yml":
                 self.assertNotIn("skip_full", blocks["driver-imports"])
                 self.assertNotIn("needs:", blocks["driver-imports"])
-                for job in ("terminology", "build", "test", "tinygo", "lint"):
+                for job in ("terminology", "build", "test-part", "test", "tinygo", "lint"):
                     self.assertIn("skip_full", blocks[job], job)
         additive = (WORKFLOWS / "additive-rows.yml").read_text(encoding="utf-8")
         self.assertNotIn("full suite applies", additive)

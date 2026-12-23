@@ -26,10 +26,8 @@ type zoneSetpointOwner struct {
 type zoneLimitObservation struct {
 	owner  zoneSetpointOwner
 	limits *semdriver.ValueLimits
-}
-
-func isZoneSetpointSelector(selector input.B524Selector) bool {
-	return selector.Opcode == localZones.opcode && selector.Group == localZones.group && selector.Register == zoneTargetTemp
+	// unansweredAt is the time of a description question without a reply.
+	unansweredAt time.Time
 }
 
 func (p *vaillantSemanticPoller) thermalZoneSetpoints(ctx context.Context, session semdriver.Session, target byte, statement heat.Statement) map[byte]heat.ZoneSetpoint {
@@ -49,7 +47,10 @@ func (p *vaillantSemanticPoller) thermalZoneSetpoints(ctx context.Context, sessi
 		}
 		selector := input.B524Selector{Opcode: localZones.opcode, Group: localZones.group, Instance: read.Instance, Register: zoneTargetTemp, Operation: input.OperationRead}
 		executor := zoneSetpointOwner{route: route, selector: selector, session: session}
-		if limits := executor.queryLimits(ctx); limits != nil {
+		// The operation does not depend on the description: without stated
+		// limits the controller decides about the requested value.
+		limits := executor.queryLimits(ctx)
+		if executor.current(ctx, true) {
 			settings[read.Instance] = heat.ZoneSetpoint{Limits: limits, Executor: executor}
 		}
 	}
@@ -67,6 +68,9 @@ func (z zoneSetpointOwner) current(ctx context.Context, writable bool) bool {
 		p.thermalBindingWitnesses[thermalBindingPosition{group: z.selector.Group, instance: z.selector.Instance}] == z.route.witness
 }
 
+// queryLimits keeps the answer of the controller, including an answer that
+// states no range. An unanswered question is asked again at the interval of the
+// configuration reads, not at every publication.
 func (z zoneSetpointOwner) queryLimits(ctx context.Context) *semdriver.ValueLimits {
 	p := z.route.poller
 	p.readMu.Lock()
@@ -77,7 +81,12 @@ func (z zoneSetpointOwner) queryLimits(ctx context.Context) *semdriver.ValueLimi
 	p.mu.Lock()
 	cached, found := p.controllerThermal.zoneLimits[z.selector.Instance]
 	p.mu.Unlock()
-	if found && reflect.DeepEqual(cached.owner, z) {
+	interval := p.configInterval
+	if interval <= 0 {
+		interval = defaultSemanticConfigInterval
+	}
+	if found && reflect.DeepEqual(cached.owner, z) &&
+		(cached.unansweredAt.IsZero() || p.now().Sub(cached.unansweredAt) < interval) {
 		return cached.limits
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, z.route.timeout())
@@ -86,16 +95,20 @@ func (z zoneSetpointOwner) queryLimits(ctx context.Context) *semdriver.ValueLimi
 	defer cancel()
 	live := writes.Owner{Origin: z.route.source, Controller: z.route.target}
 	limits, replied, err := writes.QueryZoneSetpointLimits(reqCtx, p.bus, live, z.selector.Instance)
-	if err != nil || !replied || !z.current(ctx, true) {
+	if !z.current(ctx, true) {
 		return nil
+	}
+	observation := zoneLimitObservation{owner: z, limits: limits}
+	if err != nil || !replied {
+		observation = zoneLimitObservation{owner: z, unansweredAt: p.now()}
 	}
 	p.mu.Lock()
 	if p.controllerThermal.zoneLimits == nil {
 		p.controllerThermal.zoneLimits = make(map[byte]zoneLimitObservation)
 	}
-	p.controllerThermal.zoneLimits[z.selector.Instance] = zoneLimitObservation{owner: z, limits: limits}
+	p.controllerThermal.zoneLimits[z.selector.Instance] = observation
 	p.mu.Unlock()
-	return limits
+	return observation.limits
 }
 
 func (z zoneSetpointOwner) Execute(ctx context.Context, dispatch semdriver.Dispatch) (semdriver.Completion, error) {

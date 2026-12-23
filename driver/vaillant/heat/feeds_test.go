@@ -694,15 +694,6 @@ func TestThermalOverrunFeed(t *testing.T) {
 	dhw := mustFeed(t, feeds, "overrun.dhw")
 	ventilation := mustFeed(t, feeds, "overrun.ventilation")
 	ventilationOther := mustFeed(t, feeds, "overrun.ventilation_other")
-	for _, id := range []string{"overrun.one_time_ventilation", "overrun.one_day_away", "overrun.one_day_at_home"} {
-		row := mustFeed(t, feeds, id)
-		if Apply(row, Reading{Present: true, Text: "1", Resource: "system-one"}).Status != StatusUnmatched {
-			t.Fatalf("%s matched a reading", id)
-		}
-		if row.Gap == "" {
-			t.Fatalf("%s has no gap", id)
-		}
-	}
 	party := Apply(zone, codeAt(zone, 3, "system-one", "controller-700", 1))
 	mustSymbol(t, party, "thermal.overrun.party", "active", "thermal.dimension.system", "system-one")
 	if party.Namespace != NamespaceEbusreg {
@@ -715,10 +706,7 @@ func TestThermalOverrunFeed(t *testing.T) {
 	off := Apply(zone, codeAt(zone, 10, "system-one", "controller-720", 2))
 	mustSymbol(t, off, "thermal.overrun.hvac_system_off", "active", "thermal.dimension.system", "system-one")
 	boost := Apply(zone, codeAt(zone, 1, "system-one", "controller-700", 0))
-	mustProjection(t, boost, "VentilationBoost")
-	if boost.Key.FactID == "thermal.overrun.one_time_ventilation" || boost.Value != nil {
-		t.Fatal("ventilation boost became one-time ventilation")
-	}
+	mustSymbol(t, boost, "thermal.overrun.one_time_ventilation", "active", "thermal.dimension.system", "system-one")
 	none := Apply(zone, codeAt(zone, 0, "system-one", "controller-700", 0))
 	if none.Status != StatusNone || none.Value != nil || none.NativeText != "NoQuickMode" {
 		t.Fatalf("no quick mode %+v", none)
@@ -732,10 +720,7 @@ func TestThermalOverrunFeed(t *testing.T) {
 		t.Fatal("zone overrun instance 11 matched")
 	}
 	cylinder := Apply(circuit, codeAt(circuit, 6, "system-one", "controller-700", 0))
-	mustProjection(t, cylinder, "cylinder boost")
-	if cylinder.Key.FactID == "thermal.overrun.one_time_dhw" || cylinder.Value != nil {
-		t.Fatal("family 700 cylinder boost became one-time hot water")
-	}
+	mustSymbol(t, cylinder, "thermal.overrun.one_time_dhw", "active", "thermal.dimension.system", "system-one")
 	loading := Apply(circuit, codeAt(circuit, 6, "system-one", "controller-720", 0))
 	mustSymbol(t, loading, "thermal.overrun.one_time_dhw", "active", "thermal.dimension.system", "system-one")
 	if loading.Namespace != NamespaceEbusreg {
@@ -746,10 +731,7 @@ func TestThermalOverrunFeed(t *testing.T) {
 		t.Fatalf("no quick mode %+v", quiet)
 	}
 	away := Apply(circuit, codeAt(circuit, 4, "system-one", "controller-700", 0))
-	mustProjection(t, away, "one-day holiday")
-	if away.Key.FactID == "thermal.overrun.one_day_away" || away.Key.FactID == "thermal.overrun.one_day_at_home" {
-		t.Fatal("one-day holiday chose away or home")
-	}
+	mustSymbol(t, away, "thermal.overrun.one_day_away", "active", "thermal.dimension.system", "system-one")
 	tank := Apply(dhw, codeAt(dhw, 9, "system-one", "controller-700", 0))
 	mustSymbol(t, tank, "thermal.overrun.one_time_dhw", "active", "thermal.dimension.system", "system-one")
 	if Apply(dhw, codeAt(dhw, 9, "system-west", "controller-720", 0)).Key.FactID != tank.Key.FactID {

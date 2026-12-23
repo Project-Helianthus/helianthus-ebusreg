@@ -440,7 +440,13 @@ func TestDeviceRecordOfAStoppingInstanceIsRefused(t *testing.T) {
 func TestDeviceRecordReadsEveryKnownAddress(t *testing.T) {
 	profiled := registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00"}
 	paired := registry.DeviceInfo{Address: 0x10, Manufacturer: "0x99", DeviceID: "ZQ10"}
-	f, devices := newRecordFixture(t, nil, profiled, paired, recordStranger)
+	// The same identity at a second address that takes requests: the registry joins both into one entry.
+	twin := recordStranger
+	twin.Address = 0x64
+	f, devices := newRecordFixture(t, nil, profiled, paired, recordStranger, twin)
+	if entry, ok := devices.LookupEntrySnapshot(0x64); !ok || !slices.Contains(entry.Addresses, byte(0x26)) {
+		t.Fatalf("the two addresses are not one entry: %+v", entry)
+	}
 	if err := devices.AliasAddresses(0x10, 0x15); err != nil {
 		t.Fatal(err)
 	}
@@ -453,6 +459,8 @@ func TestDeviceRecordReadsEveryKnownAddress(t *testing.T) {
 	}{
 		{`{"address":8}`, "0x08", "Vaillant", "", 0x08},
 		{`{"address":38}`, "0x26", "0x99", "no plane providers matched device info", 0x26},
+		// Each target address of a device with several is read and named as asked.
+		{`{"address":100}`, "0x64", "0x99", "no plane providers matched device info", 0x64},
 		// A device on a pair of addresses is read at the one that takes requests, by either of them.
 		{`{"address":16}`, "0x10", "0x99", "no plane providers matched device info", 0x15},
 		{`{"address":21}`, "0x10", "0x99", "no plane providers matched device info", 0x15},

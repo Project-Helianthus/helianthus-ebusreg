@@ -174,11 +174,14 @@ func (s *explorerScans) recordDevice(ctx context.Context, data []byte) ([]byte, 
 		includePII: args.IncludePII, keepFrames: args.IncludeFrames,
 	}
 	if known {
-		// A device that answers on a pair of addresses is read at the one that takes requests.
-		if target, ok := entry.AddressByRole(registry.SlotRoleSlave); ok {
-			recorder.target = target
+		// An address that takes requests is read as asked. A source address takes none, so the device is
+		// read at an address of its entry that does.
+		if protocol.FrameTypeForTarget(address) == protocol.FrameTypeInitiatorInitiator {
+			if target, ok := entry.AddressByRole(registry.SlotRoleSlave); ok {
+				recorder.target = target
+			}
 		}
-		address = entry.PrimaryDisplayAddress()
+		address = deviceRecordAddress(entry, recorder.target)
 	}
 	record, err := recorder.record()
 	if err != nil {
@@ -186,6 +189,22 @@ func (s *explorerScans) recordDevice(ctx context.Context, data []byte) ([]byte, 
 	}
 	record.Manifest = recorder.manifest(address, entry, known, record)
 	return json.Marshal(record)
+}
+
+// deviceRecordAddress is the address that the manifest names for a read of target: the display address of
+// an entry, or target itself when the entry has several addresses that take requests.
+func deviceRecordAddress(entry registry.DeviceEntrySnapshot, target byte) byte {
+	primary := entry.PrimaryDisplayAddress()
+	targets := 0
+	for _, address := range inventoryAddresses(primary, entry.Addresses) {
+		if protocol.FrameTypeForTarget(byte(address)) != protocol.FrameTypeInitiatorInitiator {
+			targets++
+		}
+	}
+	if targets > 1 {
+		return target
+	}
+	return primary
 }
 
 func (r *deviceRecorder) record() (deviceRecord, error) {

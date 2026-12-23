@@ -3,6 +3,7 @@ package driver
 import (
 	"fmt"
 	"maps"
+	"sync"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/adaptermux"
@@ -16,6 +17,66 @@ type AdapterDiagnostics struct {
 	factory *Factory
 	key     semdriver.InstanceKey
 	carry   *adaptermux.Carry
+	syn     *adapterSynCarry
+}
+
+// adapterSynCounts holds the SYN counters of a multiplexer, which the transport library's carry does not keep.
+type adapterSynCounts [5]uint64
+
+func adapterSynCountsOf(snapshot adaptermux.ActiveTxnSnapshot) adapterSynCounts {
+	return adapterSynCounts{
+		snapshot.SynSuppressedPreEcho,
+		snapshot.SynSeenDuringGrantWindow,
+		snapshot.SynSeenWhileInterWriteEmpty,
+		snapshot.SynSeenAfterTransportWindowExpired,
+		snapshot.SynSuppressedBetweenWrites,
+	}
+}
+
+func (counts adapterSynCounts) plus(other adapterSynCounts) adapterSynCounts {
+	for index := range counts {
+		counts[index] += other[index]
+	}
+	return counts
+}
+
+// adapterSynCarry keeps the SYN counters of one instance key across multiplexer generations.
+type adapterSynCarry struct {
+	mu          sync.Mutex
+	retired     adapterSynCounts
+	floor       adapterSynCounts
+	lastRetired *adaptermux.Mux
+}
+
+// retire adds the final counts of a closed generation, once.
+func (c *adapterSynCarry) retire(mux *adaptermux.Mux, final adaptermux.ActiveTxnSnapshot) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastRetired == mux {
+		return
+	}
+	c.retired, c.lastRetired = c.retired.plus(adapterSynCountsOf(final)), mux
+}
+
+// total adds the counts of the admitted generation, if there is one, to the retired ones. A total that was
+// returned is never lowered: a generation stops being admitted before it is retired.
+func (c *adapterSynCarry) total(mux *adaptermux.Mux, live adaptermux.ActiveTxnSnapshot) adapterSynCounts {
+	if c == nil {
+		return adapterSynCountsOf(live)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	total := c.retired
+	if mux != c.lastRetired {
+		total = total.plus(adapterSynCountsOf(live))
+	}
+	for index := range total {
+		c.floor[index] = max(c.floor[index], total[index])
+	}
+	return c.floor
 }
 
 // AdapterTxnSnapshot holds transaction counters, inactive reason counts and bus access totals.
@@ -74,7 +135,7 @@ func (f *Factory) AdapterDiagnostics(key string) (AdapterDiagnostics, error) {
 		defer f.mu.Unlock()
 		instanceKey := semdriver.InstanceKey(key)
 		if carry := f.adapterCarries[instanceKey]; carry != nil {
-			return AdapterDiagnostics{factory: f, key: instanceKey, carry: carry}, nil
+			return AdapterDiagnostics{factory: f, key: instanceKey, carry: carry, syn: f.adapterSyn[instanceKey]}, nil
 		}
 	}
 	return AdapterDiagnostics{}, fmt.Errorf("instance %q was not planned by this factory", key)
@@ -147,19 +208,22 @@ func adapterTxnSnapshot(mux *adaptermux.Mux) adaptermux.ActiveTxnSnapshot {
 // CumulativeActiveTxnSnapshot returns live transaction diagnostics with retained totals for cumulative counters.
 func (d AdapterDiagnostics) CumulativeActiveTxnSnapshot() AdapterTxnSnapshot {
 	var snapshot adaptermux.ActiveTxnSnapshot
+	var syn adapterSynCounts
 	d.withMux(func(mux *adaptermux.Mux) {
-		snapshot, _ = d.carry.DiagSnapshot(adapterTxnSnapshot(mux))
+		live := adapterTxnSnapshot(mux)
+		syn = d.syn.total(mux, live)
+		snapshot, _ = d.carry.DiagSnapshot(live)
 	})
 	reasons := make(map[string]uint64, len(snapshot.InactiveReasonCounts))
 	for reason, count := range snapshot.InactiveReasonCounts {
 		reasons[string(reason)] = count
 	}
 	return AdapterTxnSnapshot{
-		SynSuppressedPreEcho:               snapshot.SynSuppressedPreEcho,
-		SynSeenDuringGrantWindow:           snapshot.SynSeenDuringGrantWindow,
-		SynSeenWhileInterWriteEmpty:        snapshot.SynSeenWhileInterWriteEmpty,
-		SynSeenAfterTransportWindowExpired: snapshot.SynSeenAfterTransportWindowExpired,
-		SynSuppressedBetweenWrites:         snapshot.SynSuppressedBetweenWrites,
+		SynSuppressedPreEcho:               syn[0],
+		SynSeenDuringGrantWindow:           syn[1],
+		SynSeenWhileInterWriteEmpty:        syn[2],
+		SynSeenAfterTransportWindowExpired: syn[3],
+		SynSuppressedBetweenWrites:         syn[4],
 		InactiveReasonCounts:               reasons,
 		StaleActiveBytesDiscarded:          snapshot.StaleActiveBytesDiscarded,
 		InterWriteDrainTotal:               snapshot.InterWriteDrainTotal,

@@ -20,6 +20,7 @@ type adapterOpenKey struct{}
 
 type adapterOpen struct {
 	carry *adaptermux.Carry
+	syn   *adapterSynCarry
 	mux   *adaptermux.Mux
 	// enh is the shutdown of an owned ENH connection, whose fence closes the transport for good.
 	enh *enhShutdown
@@ -150,7 +151,11 @@ func openSubstrateAdapter(ctx context.Context, cfg *engine.Config, options owner
 	cfg.PassiveTransport = settings.PassiveTransport
 	return mux.Fence, func() error {
 		defer cancel()
-		return closeTransport()
+		err := closeTransport()
+		if adapter != nil {
+			adapter.syn.retire(mux, mux.ActiveTxnSnapshot())
+		}
+		return err
 	}, nil
 }
 

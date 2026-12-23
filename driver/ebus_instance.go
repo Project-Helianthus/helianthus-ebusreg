@@ -26,6 +26,7 @@ type instance struct {
 	attempts      *attemptObserverRegistration
 	run           *instanceRun
 	adapterCarry  *adaptermux.Carry
+	adapterSyn    *adapterSynCarry
 	adapterMux    *adaptermux.Mux
 	// enh is set for an owned ENH connection: once it is fenced the connection is closed for good, so the
 	// instance cannot be admitted again and is rebuilt instead.
@@ -143,7 +144,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	i.factory.mu.Unlock()
 	ctx = i.factory.teardownFixture.withContext(ctx)
 	failure := &terminalFailure{done: make(chan struct{})}
-	adapter := &adapterOpen{carry: i.adapterCarry}
+	adapter := &adapterOpen{carry: i.adapterCarry, syn: i.adapterSyn}
 	openCtx := failure.openContext(ctx, i.factory.ownedTransport)
 	if i.factory.ownedTransport {
 		openCtx = context.WithValue(openCtx, adapterOpenKey{}, adapter)

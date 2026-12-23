@@ -73,13 +73,19 @@ func (f *Factory) BusIdentificationEvidence(key string) ([]byte, error) {
 	return json.Marshal(acquired.BusIdentificationEvidence())
 }
 
-// BusMetrics returns the running instance's engine metrics in Prometheus text format.
+// BusMetrics returns the running instance's engine metrics in Prometheus text format. For an adapter-direct
+// instance the adapter multiplexer families follow them. A planned adapter-direct key that is not running
+// returns the adapter families alone, without an error.
 func (f *Factory) BusMetrics(key string) (string, error) {
 	acquired, err := f.runningBusAcquisition(key)
+	adapter := f.adapterMetrics(key)
 	if err != nil {
+		if adapter != "" {
+			return adapter, nil
+		}
 		return "", err
 	}
-	return acquired.BusMetrics(), nil
+	return acquired.BusMetrics() + adapter, nil
 }
 
 func (f *Factory) runningBusAcquisition(key string) (*owner.Acquisition, error) {

@@ -197,7 +197,8 @@ func serveAdapterViewHandshake(conn net.Conn) error {
 	return nil
 }
 
-func endAdapterViewTransaction(t *testing.T, built *instance, peer net.Conn, source, target byte) {
+// grantAdapterViewArbitration wins one arbitration for source on the synthetic adapter.
+func grantAdapterViewArbitration(t *testing.T, built *instance, peer net.Conn, source byte) {
 	t.Helper()
 	if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -243,6 +244,12 @@ func endAdapterViewTransaction(t *testing.T, built *instance, peer net.Conn, sou
 	case <-time.After(5 * time.Second):
 		t.Fatal("adapter arbitration did not finish")
 	}
+}
+
+func endAdapterViewTransaction(t *testing.T, built *instance, peer net.Conn, source, target byte) {
+	t.Helper()
+	grantAdapterViewArbitration(t, built, peer, source)
+	var request [2]byte
 	if n, err := built.substrate.Transport.Write([]byte{target}); err != nil || n != 1 {
 		t.Fatalf("adapter write = %d, %v", n, err)
 	}

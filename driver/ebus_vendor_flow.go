@@ -153,10 +153,16 @@ func (f *vendorFlow) stage(batch *semreg.PublicationBatch, tx semdriver.Publicat
 			link = &known
 		}
 	}
-	if carried, ok := vendorOperatorLink(tx.OperatorLinks([]semreg.NativeBinding{upsert}), binding, current); ok {
+	pending := tx.OperatorLinks([]semreg.NativeBinding{upsert})
+	if carried, ok := vendorOperatorLink(pending, binding, current); ok {
 		carried.BindingID = binding
 		batch.IdentityLinkUpserts = []semreg.IdentityLink{carried}
 		link = &carried
+	} else if slices.ContainsFunc(pending, func(change semreg.IdentityLink) bool { return change.BindingID == current }) {
+		// Another publisher carries this change with the rest of the set. The
+		// kernel refuses that batch while a fact rests on the replaced link, so
+		// the fact ends now and returns once the change is committed.
+		link = nil
 	}
 	var resource semreg.ResourceID
 	if link != nil && link.State != semreg.LinkWithdrawn && link.Resource != nil {

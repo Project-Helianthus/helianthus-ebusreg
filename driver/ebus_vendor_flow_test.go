@@ -174,6 +174,68 @@ func TestEbusFactoryPublishesWolfFlowForAnOperatorLinkedGenerator(t *testing.T) 
 	f.assertObserved(wolfNode, "5022/280d00", "service_parameter", []byte{0xc4, 0x01}, `"Value":45.2`)
 }
 
+func TestEbusFactoryEndsWolfFlowWhenAnotherLinkChangeIsPending(t *testing.T) {
+	session := newVendorKernelSession(t)
+	f := startVendorFixture(t, func(native semdriver.NativeRegistry) semdriver.Session {
+		return vendorKernelSession{native: native, kernel: session}
+	}, syntheticWolfBurner)
+	f.step("idle")
+	wolf := vendorSnapshot(t, session).Bindings[0]
+
+	publisher := &heat.Publisher{}
+	publish := func() error {
+		return publisher.Publish(context.Background(), vendorKernelSession{native: f.bound, kernel: session},
+			heat.Statement{GeneratorPresent: true, GeneratorSerial: "synthetic-generator"})
+	}
+	if err := publish(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := vendorSnapshot(t, session)
+	generator := slices.IndexFunc(snapshot.Resources, func(resource semreg.Resource) bool { return resource.Kind == "resource.heat_generator" })
+	root := slices.IndexFunc(snapshot.Bindings, func(binding semreg.NativeBinding) bool { return binding.BindingID != wolf.BindingID })
+	if generator < 0 || root < 0 {
+		t.Fatalf("no heat generator or root binding: %+v", snapshot)
+	}
+	natives := []semreg.EvidenceRef{wolf.NativeResource, snapshot.Bindings[root].NativeResource}
+	for _, native := range natives {
+		basis := native
+		basis.Owner = identity.OperatorEvidenceOwner
+		session.DeclareOperator(identity.OperatorLink{Native: native,
+			Resource: snapshot.Resources[generator].ResourceID, Basis: []semreg.EvidenceRef{basis}})
+	}
+	// The publisher of the instance carries both links.
+	if err := publish(); err != nil {
+		t.Fatal(err)
+	}
+	f.step("idle")
+	if facts := flowFacts(vendorSnapshot(t, session)); len(facts) != 1 {
+		t.Fatalf("linked facts = %+v", facts)
+	}
+
+	for _, native := range natives {
+		session.WithdrawOperator(native)
+	}
+	// A new reading must not renew the value through the withdrawn link.
+	f.advance(5 * time.Minute)
+	f.step("drain_tasks")
+	f.step("idle")
+	if facts := flowFacts(vendorSnapshot(t, session)); len(facts) != 0 {
+		t.Fatalf("facts while both withdrawals are pending = %+v", facts)
+	}
+	if err := publish(); err != nil {
+		t.Fatalf("publication beside the withdrawn link: %v", err)
+	}
+	for _, link := range vendorSnapshot(t, session).IdentityLinks {
+		if link.State != semreg.LinkWithdrawn {
+			t.Fatalf("link was not withdrawn: %+v", link)
+		}
+	}
+	f.step("idle")
+	if facts := flowFacts(vendorSnapshot(t, session)); len(facts) != 0 {
+		t.Fatalf("facts after the links were withdrawn = %+v", facts)
+	}
+}
+
 func TestEbusFactoryKeepsOtherWolfDevicesAsObservations(t *testing.T) {
 	session := newVendorKernelSession(t)
 	// The page's device table gives 50h to the solar module, not to a burner.

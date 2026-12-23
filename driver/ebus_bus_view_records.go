@@ -216,12 +216,12 @@ func (s busViewSource) roots(run context.Context) []output.QueryViewRoot {
 		}
 	})
 	readIdentification := retainedBusCapture(run, identification, s.identification)
-	return []output.QueryViewRoot{
+	return append(s.sampleRoots(run),
 		output.ContextualBusQueryRoot("bus_summary", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busSummary { return s.summary }), nil, true),
 		output.ContextualBusQueryRoot("bus_messages", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busMessagesList { return s.messages }), projectBusMessages, true),
 		output.ContextualBusQueryRoot("bus_periodicity", busCaptureField(readBus, func(s *ownedBusViewSnapshot) *busPeriodicityList { return s.periodicity }), projectBusPeriodicity, true),
 		output.ContextualBusQueryRoot("bus_identification_evidence", readIdentification, projectBusIdentification, false),
-	}
+	)
 }
 
 func retainedBusCapture[T any](run context.Context, available bool, read func() *T) func(context.Context) (*T, error) {

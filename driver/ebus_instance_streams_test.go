@@ -581,7 +581,7 @@ func TestInstanceStartsOnAHostWithoutTheStreamingPort(t *testing.T) {
 	}
 	startSteppedPassFixture(t, built, session)
 	registered := session.registry.(*indexedRegistry)
-	if len(registered.members) == 0 || len(registered.view.Records) == 0 || len(registered.rootMethods) != len(instanceMethodNames) {
+	if len(registered.members) == 0 || len(registered.view.Records) == 0 || len(registered.rootMethods) != len(instanceMethodNames)+len(standardMethodNames) {
 		t.Fatalf("registered %d attributes, %d view records and %d methods",
 			len(registered.members), len(registered.view.Records), len(registered.rootMethods))
 	}

@@ -71,6 +71,11 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	joined := 0
 	seenTags := make(map[string]map[string]string)
 	for _, attr := range viewAttributes {
+		if isAddedReadDescriptor(attr) {
+			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
+			checkAddedReadDescriptor(t, attr, served, registered)
+			continue
+		}
 		if isDriverDescriptorRecord(attr.Record) {
 			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
 			if !served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) ||
@@ -160,6 +165,44 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 		}
 	}
 	checkDescriptorNodesAndMethods(t, seen, registered, fields, introspection)
+}
+
+// addedReadTools names the query fields that the old schema does not have and the tool each one stands for.
+var addedReadTools = map[string]string{
+	"bus_protocol_specimens": "ebus_v1_bus_protocol_specimens_list",
+	"watch_summary":          "ebus_v1_watch_summary_get",
+}
+
+var addedReadRecords = map[string]string{
+	"bus_protocol_specimen":           "busProtocolSpecimen",
+	"watch_summary":                   "watchSummary",
+	"watch_summary_activation_counts": "watchSummaryActivationCounts",
+	"watch_summary_class_count":       "watchSummaryClassCount",
+	"watch_summary_degraded":          "watchSummaryDegraded",
+	"watch_summary_inventory":         "watchSummaryInventory",
+}
+
+func isAddedReadDescriptor(attr viewField) bool {
+	if attr.Record == "query" {
+		return addedReadTools[attr.Field] != ""
+	}
+	return addedReadRecords[attr.Record] != ""
+}
+
+func checkAddedReadDescriptor(t *testing.T, attr viewField, served map[string]bool, registered map[string]bool) {
+	t.Helper()
+	goType, tool, key := addedReadRecords[attr.Record], "", ""
+	if attr.Record == "query" {
+		goType = map[string]string{"bus_protocol_specimens": "busProtocolSpecimen", "watch_summary": "watchSummary"}[attr.Field]
+		tool, key = addedReadTools[attr.Field], "data"
+		if !registered[tool] {
+			t.Errorf("unregistered tool %q", tool)
+		}
+	}
+	if served[attr.Key.Local] || attr.GoType != goType || (attr.GoField == "") != (attr.Record == "query") ||
+		attr.MCPTool != tool || attr.MCPKey != key || attr.Unit != "" {
+		t.Errorf("wrong added read descriptor: %+v", attr)
+	}
 }
 
 // resourceJoinRecords are the heating records that name their graph resource.
@@ -315,6 +358,12 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 	for name := range introspection {
 		if isDriverDescriptorRecord(name) {
 			want[name] = true
+		}
+	}
+	for name, goType := range addedReadRecords {
+		want[name] = true
+		if !slices.Contains(viewTreeNodes[:], viewTreeNode{memberKey{Namespace: "ebusreg", Local: name}, goType}) {
+			t.Errorf("missing added read tree node %s of %s", name, goType)
 		}
 	}
 	for _, node := range viewTreeNodes {

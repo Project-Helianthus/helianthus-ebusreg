@@ -42,7 +42,7 @@ func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance,
 	methods := instanceMethods{
 		factory: &Factory{instances: map[semdriver.InstanceKey]*instance{built.key: built}}, key: built.key,
 	}
-	served := methods.writes()
+	served := append(methods.writes(), standardMethods(built)...)
 	stopping := built.stopSignal()
 	for _, method := range methods.b503() {
 		served = append(served, instanceMethod{method.local, untilStopping(acquired, stopping, method.invoke)})

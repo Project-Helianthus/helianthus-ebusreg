@@ -90,6 +90,12 @@ var viewTreeNodes = [...]viewTreeNode{
 	{memberKey{Namespace: "ebusreg", Local: "projection_edge"}, "inventoryProjectionEdge"},
 	{memberKey{Namespace: "ebusreg", Local: "projection_node"}, "inventoryProjectionNode"},
 	{memberKey{Namespace: "ebusreg", Local: "response_schema"}, "inventoryResponseSchema"},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen"}, "busProtocolSpecimen"},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary"}, "watchSummary"},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_activation_counts"}, "watchSummaryActivationCounts"},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_class_count"}, "watchSummaryClassCount"},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded"}, "watchSummaryDegraded"},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory"}, "watchSummaryInventory"},
 }
 
 var viewAttributes = [...]viewField{
@@ -517,6 +523,43 @@ var viewAttributes = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "projection_node.path"}, "projection_node", "path", "inventoryProjectionNode", "Path", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "response_schema.fields"}, "response_schema", "fields", "inventoryResponseSchema", "Fields", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "query.device"}, "query", "device", "inventoryDevice", "", "ebus_v1_registry_devices_get", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.bus_protocol_specimens"}, "query", "bus_protocol_specimens", "busProtocolSpecimen", "", "ebus_v1_bus_protocol_specimens_list", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.watch_summary"}, "query", "watch_summary", "watchSummary", "", "ebus_v1_watch_summary_get", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.count"}, "bus_protocol_specimen", "count", "busProtocolSpecimen", "Count", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.family"}, "bus_protocol_specimen", "family", "busProtocolSpecimen", "Family", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.first_seen_at"}, "bus_protocol_specimen", "first_seen_at", "busProtocolSpecimen", "FirstSeenAt", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.frame_type"}, "bus_protocol_specimen", "frame_type", "busProtocolSpecimen", "FrameType", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.last_seen_at"}, "bus_protocol_specimen", "last_seen_at", "busProtocolSpecimen", "LastSeenAt", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.outcome"}, "bus_protocol_specimen", "outcome", "busProtocolSpecimen", "Outcome", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.request_hex"}, "bus_protocol_specimen", "request_hex", "busProtocolSpecimen", "RequestHex", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.request_len"}, "bus_protocol_specimen", "request_len", "busProtocolSpecimen", "RequestLen", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.response_hex"}, "bus_protocol_specimen", "response_hex", "busProtocolSpecimen", "ResponseHex", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.response_len"}, "bus_protocol_specimen", "response_len", "busProtocolSpecimen", "ResponseLen", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.source"}, "bus_protocol_specimen", "source", "busProtocolSpecimen", "Source", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "bus_protocol_specimen.target"}, "bus_protocol_specimen", "target", "busProtocolSpecimen", "Target", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.activation_counts"}, "watch_summary", "activation_counts", "watchSummary", "ActivationCounts", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.degraded"}, "watch_summary", "degraded", "watchSummary", "Degraded", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.direct_apply_eligibility_classes"}, "watch_summary", "direct_apply_eligibility_classes", "watchSummary", "DirectApplyEligibilityClasses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.freshness_classes"}, "watch_summary", "freshness_classes", "watchSummary", "FreshnessClasses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.inventory"}, "watch_summary", "inventory", "watchSummary", "Inventory", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary.last_updated_at"}, "watch_summary", "last_updated_at", "watchSummary", "LastUpdatedAt", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_activation_counts.active_keys"}, "watch_summary_activation_counts", "active_keys", "watchSummaryActivationCounts", "ActiveKeys", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_activation_counts.catalog_descriptors"}, "watch_summary_activation_counts", "catalog_descriptors", "watchSummaryActivationCounts", "CatalogDescriptors", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_activation_counts.source_classes"}, "watch_summary_activation_counts", "source_classes", "watchSummaryActivationCounts", "SourceClasses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_class_count.class"}, "watch_summary_class_count", "class", "watchSummaryClassCount", "Class", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_class_count.count"}, "watch_summary_class_count", "count", "watchSummaryClassCount", "Count", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded.active"}, "watch_summary_degraded", "active", "watchSummaryDegraded", "Active", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded.compactor_degraded"}, "watch_summary_degraded", "compactor_degraded", "watchSummaryDegraded", "CompactorDegraded", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded.pinned_budget_degraded"}, "watch_summary_degraded", "pinned_budget_degraded", "watchSummaryDegraded", "PinnedBudgetDegraded", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded.reasons"}, "watch_summary_degraded", "reasons", "watchSummaryDegraded", "Reasons", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded.shadowing_enabled"}, "watch_summary_degraded", "shadowing_enabled", "watchSummaryDegraded", "ShadowingEnabled", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.evictable_entries"}, "watch_summary_inventory", "evictable_entries", "watchSummaryInventory", "EvictableEntries", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.pin_classes"}, "watch_summary_inventory", "pin_classes", "watchSummaryInventory", "PinClasses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.pinned_entries"}, "watch_summary_inventory", "pinned_entries", "watchSummaryInventory", "PinnedEntries", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.state_classes"}, "watch_summary_inventory", "state_classes", "watchSummaryInventory", "StateClasses", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.static_pinned_footprint"}, "watch_summary_inventory", "static_pinned_footprint", "watchSummaryInventory", "StaticPinnedFootprint", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.total_entries"}, "watch_summary_inventory", "total_entries", "watchSummaryInventory", "TotalEntries", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.write_confirm_pinned_active"}, "watch_summary_inventory", "write_confirm_pinned_active", "watchSummaryInventory", "WriteConfirmPinnedActive", "", "", ""},
 }
 
 var viewMethods = [...]viewField{
@@ -525,7 +568,7 @@ var viewMethods = [...]viewField{
 }
 
 func isBusQueryRecord(goType string) bool {
-	return strings.HasPrefix(goType, "bus") || goType == "observeFirstFeatureFlagState"
+	return strings.HasPrefix(goType, "bus") || strings.HasPrefix(goType, "watch") || goType == "observeFirstFeatureFlagState"
 }
 
 func isDeviceQueryRecord(goType string) bool {

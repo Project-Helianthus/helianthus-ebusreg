@@ -90,6 +90,12 @@ func BusQueryRoot[T any](name string, get func() T, limit semdriver.ViewProjecto
 	return QueryViewRoot{name: name, reader: root}
 }
 
+// WithInput names the optional input of the root's projector in place of "limit".
+func (r QueryViewRoot) WithInput(name string) QueryViewRoot {
+	r.reader.input = name
+	return r
+}
+
 // ContextualBusQueryRoot binds a bus or device record reader that uses the native read context.
 // A nil record reports unavailable data. The nullable argument declares the field's view type.
 func ContextualBusQueryRoot[T any](name string, get func(context.Context) (*T, error), limit semdriver.ViewProjector, nullable bool) QueryViewRoot {

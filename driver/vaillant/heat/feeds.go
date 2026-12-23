@@ -192,9 +192,16 @@ func Apply(feed Feed, reading Reading) Outcome {
 	}
 	out.Freshness = freshnessOf(reading)
 	switch feed.Conversion {
-	case "celsius", "percent", "bar", "valve":
+	case "celsius", "percent", "bar", "valve", "hours":
 		return applyQuantity(feed, reading, out)
 	case "symbol":
+		return applySymbol(feed, reading, out)
+	case "low_byte_symbol":
+		// The reply has one or two bytes and the low byte carries the code.
+		if reading.Code != nil {
+			low := *reading.Code & 0xff
+			reading.Code = &low
+		}
 		return applySymbol(feed, reading, out)
 	case "maintenance":
 		return applyMaintenance(feed, reading, out)
@@ -702,6 +709,13 @@ func convertNative(conversion string, number semreg.Decimal) (semreg.Decimal, se
 	case "celsius":
 		sum, ok := decimalShift(number, 27315, -2)
 		return sum, "unit.kelvin", ok
+	case "hours":
+		coefficient, ok := new(big.Int).SetString(number.Coefficient, 10)
+		if !ok {
+			return semreg.Decimal{}, "", false
+		}
+		seconds, ok := canonicalDecimal(coefficient.Mul(coefficient, big.NewInt(36)).String(), number.Exponent10+2)
+		return seconds, "unit.second", ok
 	case "percent":
 		ratio, ok := decimalShiftExponent(number, -2)
 		return ratio, "unit.ratio", ok

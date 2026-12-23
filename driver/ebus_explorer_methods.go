@@ -65,6 +65,8 @@ func (s *explorerScans) methods() []instanceMethod {
 		{"explorer_scan_cancel", s.scanCancel},
 		{"explorer_read", s.read},
 		{"explorer_identification", s.identification},
+		{"record_device", s.recordDevice},
+		{"devices_without_profile", s.devicesWithoutProfile},
 	}
 }
 

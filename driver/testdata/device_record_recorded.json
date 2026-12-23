@@ -1,0 +1,1494 @@
+{
+ "personal": {
+  "b509": {
+   "requests": [
+    {
+     "request": {
+      "data": "0d2800",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0100",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2820",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0200",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2840",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0300",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2860",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0400",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2880",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0500",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d28a0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0600",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d28c0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "error": "no reply",
+     "request": {
+      "data": "0d28e0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 0,
+      "secondary": 0,
+      "source": 0,
+      "target": 0
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    }
+   ]
+  },
+  "b524": {
+   "requests": [
+    {
+     "request": {
+      "data": "020000000000",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010000000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000100",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010001000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000200",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010002000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000300",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010003000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000400",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010004000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000500",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010005000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000600",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010006000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "error": "no reply",
+     "request": {
+      "data": "020000000700",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 0,
+      "secondary": 0,
+      "source": 0,
+      "target": 0
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    }
+   ]
+  },
+  "frames": [
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "",
+     "primary": 7,
+     "secondary": 4,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "995a5139392001027603",
+     "primary": 7,
+     "secondary": 4,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2800",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0100",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2820",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0200",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2840",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0300",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2860",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0400",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2880",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0500",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28a0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0600",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28c0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28e0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "error": "no reply",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000000",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010000000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000100",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010001000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000200",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010002000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000300",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010003000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000400",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010004000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000500",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010005000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000600",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010006000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000700",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "error": "no reply",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   }
+  ],
+  "identification": {
+   "parsed": {
+    "device_id": "ZQ99",
+    "hw_version": "7603",
+    "manufacturer": "0x99",
+    "sw_version": "0102"
+   },
+   "redacted": false,
+   "request": {
+    "data": "",
+    "primary": 7,
+    "secondary": 4,
+    "source": 49,
+    "target": 38
+   },
+   "response": {
+    "data": "995a5139392001027603",
+    "primary": 7,
+    "secondary": 4,
+    "source": 38,
+    "target": 49
+   },
+   "timestamp": "2000-01-01T00:00:00Z"
+  },
+  "manifest": {
+   "captures": {
+    "b509_reads": 8,
+    "b524_reads": 8,
+    "identify": true,
+    "traffic_frames": 34
+   },
+   "created_at": "2000-01-01T00:00:00Z",
+   "device": {
+    "address": "0x26",
+    "device_id": "ZQ99",
+    "hardware_version": "7603",
+    "mac_address": "02:00:00:00:00:01",
+    "manufacturer": "0x99",
+    "serial_number": "SYNTHSERIAL0123456789",
+    "software_version": "0102"
+   },
+   "privacy": {
+    "include_pii": true,
+    "minimization": "bundle contains identify response, sampled registers, and optional traffic window",
+    "opt_in_hint": "set DumpIncludePII=true to include identifiers",
+    "redactions": [],
+    "regulations": [
+     "GDPR",
+     "CCPA"
+    ],
+    "retention": "retain for the shortest time needed; recommended \u003c= 7 days",
+    "review": "review manifest.json before sharing; upload is opt-in"
+   },
+   "schema_version": 1,
+   "unknown_reason": "no plane providers matched device info"
+  },
+  "sent": [
+   "31\u003e26 0704:",
+   "31\u003e26 b509:0d2800",
+   "31\u003e26 b509:0d2820",
+   "31\u003e26 b509:0d2840",
+   "31\u003e26 b509:0d2860",
+   "31\u003e26 b509:0d2880",
+   "31\u003e26 b509:0d28a0",
+   "31\u003e26 b509:0d28c0",
+   "31\u003e26 b509:0d28e0",
+   "31\u003e26 b524:020000000000",
+   "31\u003e26 b524:020000000100",
+   "31\u003e26 b524:020000000200",
+   "31\u003e26 b524:020000000300",
+   "31\u003e26 b524:020000000400",
+   "31\u003e26 b524:020000000500",
+   "31\u003e26 b524:020000000600",
+   "31\u003e26 b524:020000000700"
+  ]
+ },
+ "redacted": {
+  "b509": {
+   "requests": [
+    {
+     "request": {
+      "data": "0d2800",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0100",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2820",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0200",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2840",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0300",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2860",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0400",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d2880",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0500",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d28a0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "0600",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "0d28c0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 181,
+      "secondary": 9,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "error": "no reply",
+     "request": {
+      "data": "0d28e0",
+      "primary": 181,
+      "secondary": 9,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 0,
+      "secondary": 0,
+      "source": 0,
+      "target": 0
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    }
+   ]
+  },
+  "b524": {
+   "requests": [
+    {
+     "request": {
+      "data": "020000000000",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010000000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000100",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010001000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000200",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010002000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000300",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010003000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000400",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010004000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000500",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010005000000a841",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "request": {
+      "data": "020000000600",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "010006000000a840",
+      "primary": 181,
+      "secondary": 36,
+      "source": 38,
+      "target": 49
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    },
+    {
+     "error": "no reply",
+     "request": {
+      "data": "020000000700",
+      "primary": 181,
+      "secondary": 36,
+      "source": 49,
+      "target": 38
+     },
+     "response": {
+      "data": "",
+      "primary": 0,
+      "secondary": 0,
+      "source": 0,
+      "target": 0
+     },
+     "timestamp": "2000-01-01T00:00:00Z"
+    }
+   ]
+  },
+  "frames": [
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "",
+     "primary": 7,
+     "secondary": 4,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "99000000000001027603",
+     "primary": 7,
+     "secondary": 4,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2800",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0100",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2820",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0200",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2840",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0300",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2860",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0400",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d2880",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0500",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28a0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "0600",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28c0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "0d28e0",
+     "primary": 181,
+     "secondary": 9,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "error": "no reply",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 9,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000000",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010000000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000100",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010001000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000200",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010002000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000300",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010003000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000400",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010004000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000500",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010005000000a841",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000600",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "frame": {
+     "data": "010006000000a840",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "tx",
+    "frame": {
+     "data": "020000000700",
+     "primary": 181,
+     "secondary": 36,
+     "source": 49,
+     "target": 38
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   },
+   {
+    "dir": "rx",
+    "error": "no reply",
+    "frame": {
+     "data": "",
+     "primary": 181,
+     "secondary": 36,
+     "source": 38,
+     "target": 49
+    },
+    "timestamp": "2000-01-01T00:00:00Z"
+   }
+  ],
+  "identification": {
+   "parsed": {
+    "device_id": "",
+    "hw_version": "7603",
+    "manufacturer": "0x99",
+    "sw_version": "0102"
+   },
+   "redacted": true,
+   "request": {
+    "data": "",
+    "primary": 7,
+    "secondary": 4,
+    "source": 49,
+    "target": 38
+   },
+   "response": {
+    "data": "99000000000001027603",
+    "primary": 7,
+    "secondary": 4,
+    "source": 38,
+    "target": 49
+   },
+   "timestamp": "2000-01-01T00:00:00Z"
+  },
+  "manifest": {
+   "captures": {
+    "b509_reads": 8,
+    "b524_reads": 8,
+    "identify": true,
+    "traffic_frames": 34
+   },
+   "created_at": "2000-01-01T00:00:00Z",
+   "device": {
+    "address": "0x26",
+    "hardware_version": "7603",
+    "manufacturer": "0x99",
+    "software_version": "0102"
+   },
+   "privacy": {
+    "include_pii": false,
+    "minimization": "bundle contains identify response, sampled registers, and optional traffic window",
+    "opt_in_hint": "set DumpIncludePII=true to include identifiers",
+    "redactions": [
+     "device_id",
+     "serial_number",
+     "mac_address"
+    ],
+    "regulations": [
+     "GDPR",
+     "CCPA"
+    ],
+    "retention": "retain for the shortest time needed; recommended \u003c= 7 days",
+    "review": "review manifest.json before sharing; upload is opt-in"
+   },
+   "schema_version": 1,
+   "unknown_reason": "no plane providers matched device info"
+  },
+  "sent": [
+   "31\u003e26 0704:",
+   "31\u003e26 b509:0d2800",
+   "31\u003e26 b509:0d2820",
+   "31\u003e26 b509:0d2840",
+   "31\u003e26 b509:0d2860",
+   "31\u003e26 b509:0d2880",
+   "31\u003e26 b509:0d28a0",
+   "31\u003e26 b509:0d28c0",
+   "31\u003e26 b509:0d28e0",
+   "31\u003e26 b524:020000000000",
+   "31\u003e26 b524:020000000100",
+   "31\u003e26 b524:020000000200",
+   "31\u003e26 b524:020000000300",
+   "31\u003e26 b524:020000000400",
+   "31\u003e26 b524:020000000500",
+   "31\u003e26 b524:020000000600",
+   "31\u003e26 b524:020000000700"
+  ]
+ },
+ "replies": {
+  "26 04 ": "995a5139392001027603",
+  "26 09 0d2800": "0100",
+  "26 09 0d2820": "0200",
+  "26 09 0d2840": "0300",
+  "26 09 0d2860": "0400",
+  "26 09 0d2880": "0500",
+  "26 09 0d28a0": "0600",
+  "26 09 0d28c0": "",
+  "26 24 020000000000": "010000000000a840",
+  "26 24 020000000100": "010001000000a841",
+  "26 24 020000000200": "010002000000a840",
+  "26 24 020000000300": "010003000000a841",
+  "26 24 020000000400": "010004000000a840",
+  "26 24 020000000500": "010005000000a841",
+  "26 24 020000000600": "010006000000a840"
+ }
+}

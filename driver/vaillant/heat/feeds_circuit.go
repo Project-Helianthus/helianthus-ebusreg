@@ -50,8 +50,8 @@ func CircuitFeeds() []Feed {
 		{
 			ID: "circuit.flow_setpoint", Subject: "circuit", Group: 0x02, Register: 0x0007,
 			InstanceMin: min, InstanceMax: max, NativeName: "circuit_flow_temperature_setpoint", NativeUnit: "°C",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "circuit flow setpoint has no pack element",
+			Element: "thermal.setpoint.circuit_flow_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "circuit.state", Subject: "circuit", Group: 0x02, Register: 0x001E,
@@ -74,20 +74,20 @@ func CircuitFeeds() []Feed {
 		{
 			ID: "circuit.humidity", Subject: "circuit", Group: 0x02, Register: 0x0022,
 			InstanceMin: min, InstanceMax: max, NativeName: "circuit_room_humidity", NativeUnit: "%",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "circuit humidity has no pack element on the circuit subject",
+			Element: "thermal.measurement.circuit_humidity", Conversion: "percent", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "circuit.dew_point", Subject: "circuit", Group: 0x02, Register: 0x0023,
 			InstanceMin: min, InstanceMax: max, NativeName: "circuit_dew_point_temperature", NativeUnit: "°C",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "circuit dew point has no pack element",
+			Element: "thermal.measurement.dew_point", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
-			ID: "circuit.pump_hours", Subject: "circuit", Group: 0x02, Register: 0x0024,
+			ID: "circuit.pump_hours", Subject: "pump", Group: 0x02, Register: 0x0024,
 			InstanceMin: min, InstanceMax: max, NativeName: "circuit_pump_operating_time_total", NativeUnit: "h",
-			Conversion: "namespace", Grade: "Unknown", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "circuit pump hours have no pack element",
+			Element: "thermal.measurement.pump_running_time", Conversion: "hours", Grade: "Unknown",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "circuit.pump_starts", Subject: "circuit", Group: 0x02, Register: 0x0025,

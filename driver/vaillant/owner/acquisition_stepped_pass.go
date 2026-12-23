@@ -48,6 +48,11 @@ func (a *Acquisition) RunRefreshStep(ctx context.Context, name string) error {
 	if name == "drain_tasks" {
 		return a.drainSteppedTasks(ctx)
 	}
+	// The idle pass takes the poll lock for each read, as under the scheduler.
+	if name == "idle" {
+		a.poller.runIdle(ctx)
+		return ctx.Err()
+	}
 	refresh, err := a.refreshStep(name)
 	if err != nil {
 		return err

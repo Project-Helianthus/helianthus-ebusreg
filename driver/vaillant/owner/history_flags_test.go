@@ -2,6 +2,7 @@ package owner
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -12,8 +13,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	b503 "github.com/Project-Helianthus/helianthus-ebusgo/protocol/vaillant/b503"
 
-	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner/b503session"
 )
 
@@ -40,8 +40,9 @@ func TestVaillantB503HistoryFlagsStock(t *testing.T) {
 	if !reflect.DeepEqual(explicitFrame.Data, append(append([]byte(nil), b503.EncodeErrorHistory()...), 0)) {
 		t.Fatalf("explicit zero = %x", explicitFrame.Data)
 	}
-	assertStockUnknown(t, bare)
-	assertStockUnknown(t, explicit)
+	if len(bare.Raw) != 11 || len(explicit.Raw) != 11 || bare.CategoryRecord || explicit.CategoryRecord {
+		t.Fatalf("stock reads = %+v, %+v", bare, explicit)
+	}
 	if bare.ReturnedIndex == nil || *bare.ReturnedIndex != 0 || len(bare.Slots) != 5 || bare.Slots[0].Value != 0x0010 || bare.Slots[0].Empty {
 		t.Fatalf("bare slots = %+v index %v", bare.Slots, bare.ReturnedIndex)
 	}
@@ -67,7 +68,6 @@ func TestVaillantB503HistoryFlagsStock(t *testing.T) {
 	if reflect.DeepEqual(indexedFrame.Data, frame.Data) {
 		t.Fatal("service index mutation was ignored")
 	}
-	assertStockUnknown(t, read)
 	if read.Kind != historyKindService || read.Slots[0].Value != 0x0020 {
 		t.Fatalf("service read = %+v", read)
 	}
@@ -88,8 +88,8 @@ func TestVaillantB503HistoryFlagsLists(t *testing.T) {
 		if !reflect.DeepEqual(payload, want) {
 			t.Fatalf("index %d payload = %x", index, payload)
 		}
-		if list.Items[index].FlagsKnown || list.Items[index].CategoryKnown {
-			t.Fatal("list item inferred qualifiers from the stock reply")
+		if list.Items[index].CategoryRecord {
+			t.Fatal("stock list item was read as a category record")
 		}
 	}
 	bound := 1
@@ -145,223 +145,168 @@ func TestVaillantB503HistoryFlagsMalformed(t *testing.T) {
 	long := make([]byte, 12)
 	bus.setResp([2]byte{0x01, 0x01}, long)
 	read, err := readErrorHistory(context.Background(), dispatcher, 0x08, nil)
-	if !errors.Is(err, b503.ErrWrongPayloadLen) || !reflect.DeepEqual(read.Raw, long) || len(read.Slots) != 0 || read.FlagsKnown || read.CategoryKnown || read.Ambiguity != historyAmbiguityUnknown {
+	if !errors.Is(err, b503.ErrWrongPayloadLen) || !reflect.DeepEqual(read.Raw, long) || len(read.Slots) != 0 || read.CategoryRecord {
 		t.Fatalf("long read err=%v read=%+v", err, read)
 	}
-	record := historyOwnerRecord([]output.HistoryRead{read}, nil, nil, nil, nil)
-	if len(record.Flags) != 0 || len(record.Categories) != 0 || record.Ambiguity != historyAmbiguityUnknown {
-		t.Fatal("malformed stock gained a qualifier")
-	}
 }
 
-func TestVaillantB503HistoryFlagsAlternatives(t *testing.T) {
-	noItem := historyBranchInput(0)
-	noItem.B503HistoryBranchRemainderPresent = true
-	noItem.B503HistoryBranchRemainder = [7]uint8{255, 255, 255, 255, 255, 255, 255}
-	if state := qualifyHistoryBranch(noItem).State; state != "no-item" {
-		t.Fatalf("seven ff state = %s", state)
-	}
-	codeOnly := historyBranchInput(1)
-	codeOnly.B503HistoryBranchErrorPresent = true
-	codeOnly.B503HistoryBranchError = 42
-	for index := range codeOnly.B503HistoryBranchCalendar {
-		codeOnly.B503HistoryBranchCalendar[index].B503HistoryBranchRawPresent = true
-		codeOnly.B503HistoryBranchCalendar[index].B503HistoryBranchRaw = 255
-	}
-	codeReading := qualifyHistoryBranch(codeOnly)
-	if codeReading.State != "error-without-complete-time" {
-		t.Fatalf("code-only state = %s", codeReading.State)
-	}
-	for _, component := range codeReading.Components {
-		if component.State != "replacement" {
-			t.Fatalf("replacement component = %s", component.State)
+// Each case is one synthetic eight-byte record of the category form.
+func TestVaillantB503HistoryRecordEntries(t *testing.T) {
+	cell := func(raw byte, state string, value int) native.B503DatePart {
+		part := native.B503DatePart{Raw: raw, State: state}
+		if value >= 0 {
+			decoded := uint64(value)
+			part.Value = &decoded
 		}
+		return part
 	}
-	ranged := historyBranchInput(2)
-	values := []uint64{10, 24, 15, 6, 26}
-	for index, value := range values {
-		ranged.B503HistoryBranchCalendar[index] = catalogvaillant.B503HistoryBranchCell{
-			B503HistoryBranchRawPresent:        true,
-			B503HistoryBranchRaw:               byte(value),
-			B503HistoryBranchNormalizedPresent: true,
-			B503HistoryBranchValue:             value,
-		}
-	}
-	rangedReading := qualifyHistoryBranch(ranged)
-	if rangedReading.State != "candidate-components" || rangedReading.Complete || rangedReading.Components[1].State != "out-of-domain" || rangedReading.Components[0].State != "candidate" {
-		t.Fatalf("out-of-range branch = %+v", rangedReading)
-	}
-	flags, found, err := qualifyHistoryField(historyFlagKey(t, "history_flags"), 1<<0|1<<5)
-	if err != nil || !found {
-		t.Fatalf("flags found=%v err=%v", found, err)
-	}
-	if !flags.Bits[0].Set || flags.Bits[0].Name != "history_flag_0" || flags.Bits[0].Reserved || flags.Bits[1].Set || !flags.Bits[5].Set || !flags.Bits[5].Reserved || flags.Bits[5].Name != "" {
-		t.Fatalf("flag bits = %+v", flags.Bits)
-	}
-	common, found, err := qualifyHistoryCategory(historyCategoryKey(t, "common"), 2)
-	if err != nil || !found || common.Label != "predictive maintenance" || !common.Labelled || common.Level != "Hypothesis" {
-		t.Fatalf("common category = %+v found=%v err=%v", common, found, err)
-	}
-	reset, found, err := qualifyHistoryCategory(historyCategoryKey(t, "reset"), 2)
-	if err != nil || !found || reset.Label != "" || reset.Labelled || reset.Raw != 2 || !reset.Unresolved {
-		t.Fatalf("reset category = %+v found=%v err=%v", reset, found, err)
-	}
-	if common.Ambiguity != reset.Ambiguity || common.Ambiguity != historyAmbiguityUnknown {
-		t.Fatal("category surfaces would need a second disposition")
-	}
-}
-
-func TestVaillantB503HistoryFlagsIdentity(t *testing.T) {
-	catalog, err := catalogvaillant.B503HistoryCatalog()
-	if err != nil || len(catalog.B503HistoryFlagFields) == 0 {
-		t.Fatal(err)
-	}
-	key := catalog.B503HistoryFlagFields[0].B503HistoryFlagKey
-	if _, found, err := historyField(key); err != nil || !found {
-		t.Fatalf("unmutated history field found=%v err=%v", found, err)
-	}
-	mutations := []struct {
-		field  string
-		mutate func(*catalogvaillant.B503HistoryFlagKey)
+	code := func(value uint64) *uint64 { return &value }
+	replaced := cell(0xff, "replacement", -1)
+	for _, tc := range []struct {
+		name   string
+		record []byte
+		state  string
+		code   *uint64
+		date   *native.B503Date
 	}{
-		{"family", func(key *catalogvaillant.B503HistoryFlagKey) { key.B503HistoryFlagFamily = "absent-family" }},
-		{"variant", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagVariant = mutateString(key.B503HistoryFlagVariant)
+		{"absent entry", []byte{0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "no_item", nil, nil},
+		{"absent marker with another tail", []byte{0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0}, "", nil, nil},
+		{"code only", []byte{1, 0xff, 0xff, 0xff, 0xff, 0xff, 0x34, 0x12}, "code_only", code(0x1234), nil},
+		{"code only ignores the time cells", []byte{1, 0x59, 0x23, 0x31, 0x12, 0x99, 0x19, 0x01}, "code_only", code(281), nil},
+		{"code with date", []byte{2, 0x59, 0x23, 0x31, 0x12, 0x99, 0x34, 0x12}, "calendar_components", code(0x1234), &native.B503Date{
+			Minute: cell(0x59, "candidate", 59), Hour: cell(0x23, "candidate", 23), Day: cell(0x31, "candidate", 31),
+			Month: cell(0x12, "candidate", 12), Year: cell(0x99, "candidate", 99),
 		}},
-		{"primary", func(key *catalogvaillant.B503HistoryFlagKey) { key.B503HistoryFlagPrimary++ }},
-		{"secondary", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagSecondary = mutateOptionalOctet(key.B503HistoryFlagSecondary)
+		{"out of domain and replaced cells", []byte{2, 0x60, 0x24, 0x00, 0x13, 0xff, 1, 0}, "calendar_components", code(1), &native.B503Date{
+			Minute: cell(0x60, "out-of-domain", -1), Hour: cell(0x24, "out-of-domain", -1), Day: cell(0, "out-of-domain", -1),
+			Month: cell(0x13, "out-of-domain", -1), Year: replaced,
 		}},
-		{"operation", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagOperation = mutateOptionalOctet(key.B503HistoryFlagOperation)
+		{"unreadable cell", []byte{2, 0x5a, 0x23, 0x31, 0x12, 0x26, 2, 0}, "", code(2), &native.B503Date{
+			Minute: cell(0x5a, "missing", -1), Hour: cell(0x23, "candidate", 23), Day: cell(0x31, "candidate", 31),
+			Month: cell(0x12, "candidate", 12), Year: cell(0x26, "candidate", 26),
 		}},
-		{"direction", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagDirection = mutateString(key.B503HistoryFlagDirection)
-		}},
-		{"field", func(key *catalogvaillant.B503HistoryFlagKey) { key.B503HistoryFlagField = "absent-field" }},
-		{"opcode", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagOpcode = mutateOptionalOctet(key.B503HistoryFlagOpcode)
-		}},
-		{"group", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagGroup = mutateOptionalOctet(key.B503HistoryFlagGroup)
-		}},
-		{"instance", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagInstance = mutateOptionalOctet(key.B503HistoryFlagInstance)
-		}},
-		{"register", func(key *catalogvaillant.B503HistoryFlagKey) {
-			key.B503HistoryFlagRegister = mutateOptionalWide(key.B503HistoryFlagRegister)
-		}},
-	}
-	for _, mutation := range mutations {
-		mutated := cloneJSON(t, key)
-		mutation.mutate(&mutated)
-		if _, found, err := historyField(mutated); err != nil || found {
-			t.Fatalf("%s mutation still matched; dropping %s from equality would keep the original row", mutation.field, mutation.field)
+		{"unnamed marker", []byte{3, 0x59, 0x23, 0x31, 0x12, 0x99, 0x34, 0x12}, "", nil, nil},
+	} {
+		for _, kind := range []struct {
+			name     string
+			selector byte
+			category native.B503Category
+			read     func(*Acquisition, context.Context, byte, *byte) (B503HistoryRecord, *B503ReadError)
+		}{
+			{"error", 1, native.B503Category{Raw: 1, Grade: "Hypothesis"}, (*Acquisition).ErrorHistoryAt},
+			{"service", 2, native.B503Category{Raw: 2, Grade: "Hypothesis", Label: maintenanceLabel()}, (*Acquisition).ServiceHistoryAt},
+		} {
+			t.Run(tc.name+"/"+kind.name, func(t *testing.T) {
+				bus := &recordingHistoryBus{respond: func([]byte) ([]byte, error) { return tc.record, nil }}
+				acquired := &Acquisition{dispatcher: historyDispatcher(t, bus)}
+				index := byte(7)
+				got, readErr := kind.read(acquired, context.Background(), 0x08, &index)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				marker := tc.record[0]
+				want := B503HistoryRecord{Index: 7, Entry: &native.B503Entry{
+					State: tc.state, Category: kind.category, Marker: &marker, Grade: "Hypothesis",
+					Code: tc.code, Date: tc.date, RawHex: hex.EncodeToString(tc.record),
+				}}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("record = %+v entry %+v, want entry %+v", got, got.Entry, want.Entry)
+				}
+				if payloads := bus.payloads(); !reflect.DeepEqual(payloads, [][]byte{{1, kind.selector, 7}}) {
+					t.Fatalf("requests = %x", payloads)
+				}
+			})
 		}
 	}
-	entries, err := catalogvaillant.B503TextCategoryEntries()
-	if err != nil || len(entries) == 0 {
-		t.Fatal(err)
+}
+
+func TestVaillantB503HistoryRecordList(t *testing.T) {
+	bus := &recordingHistoryBus{respond: func(payload []byte) ([]byte, error) {
+		if payload[2] == 0 {
+			return []byte{1, 0xff, 0xff, 0xff, 0xff, 0xff, 0x2a, 0}, nil
+		}
+		return []byte{0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, nil
+	}}
+	acquired := &Acquisition{dispatcher: historyDispatcher(t, bus)}
+	limit := 3
+	list, readErr := acquired.ErrorsHistoryListWithLimit(context.Background(), 0x08, &limit)
+	if readErr != nil || list.Failure != nil || len(list.Records) != limit || len(bus.payloads()) != limit {
+		t.Fatalf("list = %+v, error = %v, requests = %x", list, readErr, bus.payloads())
 	}
-	category := entries[0].B503TextCategoryKey
-	if _, found, err := qualifyHistoryCategory(category, 0); err != nil || !found {
-		t.Fatalf("unmutated category found=%v err=%v", found, err)
+	for index, state := range []string{"code_only", "no_item", "no_item"} {
+		if record := list.Records[index]; record.Index != index || record.Entry.State != state || record.Slots != nil {
+			t.Fatalf("record %d = %+v entry %+v", index, record, record.Entry)
+		}
 	}
-	categoryMutations := []struct {
-		field  string
-		mutate func(*catalogvaillant.B503TextCategoryKey)
+}
+
+// The category form needs an index, and whether a reply carries an operation echo is not
+// established: neither a bare reply of eight bytes nor one of nine bytes is a record.
+func TestVaillantB503HistoryRecordNeedsItsRequestAndLength(t *testing.T) {
+	index := byte(0)
+	for _, tc := range []struct {
+		name  string
+		index *byte
+		reply []byte
 	}{
-		{"family", func(key *catalogvaillant.B503TextCategoryKey) { key.B503TextCategoryFamily = "absent-family" }},
-		{"variant", func(key *catalogvaillant.B503TextCategoryKey) { key.B503TextCategoryVariant = "absent-variant" }},
-		{"primary", func(key *catalogvaillant.B503TextCategoryKey) { key.B503TextCategoryPrimary++ }},
-		{"secondary", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategorySecondary = mutateOptionalOctet(key.B503TextCategorySecondary)
-		}},
-		{"operation", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryOperation = mutateOptionalOctet(key.B503TextCategoryOperation)
-		}},
-		{"direction", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryDirection = mutateString(key.B503TextCategoryDirection)
-		}},
-		{"field", func(key *catalogvaillant.B503TextCategoryKey) { key.B503TextCategoryField = "absent-field" }},
-		{"group", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryGroup = mutateOptionalOctet(key.B503TextCategoryGroup)
-		}},
-		{"requested_instance", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryRequestedInstance = mutateOptionalOctet(key.B503TextCategoryRequestedInstance)
-		}},
-		{"register", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryRegister = mutateOptionalWide(key.B503TextCategoryRegister)
-		}},
-		{"command_role", func(key *catalogvaillant.B503TextCategoryKey) {
-			key.B503TextCategoryCommandRole = mutateString(key.B503TextCategoryCommandRole)
-		}},
-	}
-	for _, mutation := range categoryMutations {
-		mutated := cloneJSON(t, category)
-		mutation.mutate(&mutated)
-		if _, found, err := qualifyHistoryCategory(mutated, 0); err != nil || found {
-			t.Fatalf("%s mutation still matched; dropping %s from equality would keep the original row", mutation.field, mutation.field)
-		}
-	}
-	noItem := historyBranchInput(0)
-	noItem.B503HistoryBranchRemainderPresent = true
-	noItem.B503HistoryBranchRemainder = [7]uint8{255, 255, 255, 255, 255, 255, 255}
-	cleared := noItem
-	cleared.B503HistoryBranchContext.B503HistoryBranchFamily = ""
-	if qualifyHistoryBranch(cleared).State != "unknown-branch" {
-		t.Fatal("family mutation still selected the no-item branch")
-	}
-	cleared = noItem
-	cleared.B503HistoryBranchContext.B503HistoryBranchVariant = ""
-	if qualifyHistoryBranch(cleared).State != "unknown-branch" {
-		t.Fatal("variant mutation still selected the no-item branch")
-	}
-	cleared = noItem
-	cleared.B503HistoryBranchContext.B503HistoryBranchOperation = 0
-	if qualifyHistoryBranch(cleared).State != "unknown-branch" {
-		t.Fatal("operation mutation still selected the no-item branch")
-	}
-	cleared = noItem
-	cleared.B503HistoryBranchContext.B503HistoryBranchDirection = ""
-	if qualifyHistoryBranch(cleared).State != "unknown-branch" {
-		t.Fatal("direction mutation still selected the no-item branch")
+		{"bare request", nil, []byte{0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
+		{"nine bytes", &index, []byte{1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
+		{"seven bytes", &index, []byte{0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &recordingHistoryBus{respond: func([]byte) ([]byte, error) { return tc.reply, nil }}
+			acquired := &Acquisition{dispatcher: historyDispatcher(t, bus)}
+			record, readErr := acquired.ErrorHistoryAt(context.Background(), 0x08, tc.index)
+			if readErr == nil || readErr.Code != "DECODE_FAILED" || record.Entry != nil {
+				t.Fatalf("record = %+v, error = %v", record, readErr)
+			}
+		})
 	}
 }
 
-func TestVaillantB503HistoryFlagsSurfaces(t *testing.T) {
-	read, err := readErrorHistory(context.Background(), mustHistoryDispatcher(t, historyBody(0, 0x0010)), 0x08, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	flag, _, err := qualifyHistoryField(historyFlagKey(t, "history_flags"), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record := historyOwnerRecord([]output.HistoryRead{read}, nil, []output.HistoryFlagReading{flag}, nil, nil)
-	if record.Reads[0].FlagsKnown || len(record.Flags) != 1 || record.Ambiguity != historyAmbiguityUnknown {
-		t.Fatal("stock read absorbed the separate flag qualification")
-	}
-	if !reflect.DeepEqual(record.GraphQL(), record.MCP()) || record.GraphQL().Ambiguity != record.MCP().Ambiguity {
-		t.Fatal("history surfaces diverged")
-	}
-	status := &output.SystemStatus{}
-	mcp := bindHistorySurfaces(status, record)
-	if !reflect.DeepEqual(status.History(), mcp.History()) {
-		t.Fatal("system history diverged")
-	}
-	poller := &vaillantSemanticPoller{}
-	retainHistory(poller, record)
-	if !reflect.DeepEqual(retainedHistory(poller), status.History()) {
-		t.Fatal("retained history diverged")
+func TestVaillantB503SlotEntries(t *testing.T) {
+	empty := []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	occupied := []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0}
+	for _, tc := range []struct {
+		name  string
+		slots []byte
+		state string
+	}{{"empty", empty, "no_item"}, {"last slot occupied by code zero", occupied, "code_only"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &recordingHistoryBus{respond: func(payload []byte) ([]byte, error) {
+				if payload[0] == 0 {
+					return tc.slots, nil
+				}
+				return append([]byte{payload[2]}, tc.slots...), nil
+			}}
+			acquired := &Acquisition{dispatcher: historyDispatcher(t, bus)}
+			index := byte(4)
+			failures := native.B503Category{Raw: 1, Grade: "Hypothesis"}
+			maintenance := native.B503Category{Raw: 2, Grade: "Hypothesis", Label: maintenanceLabel()}
+
+			current, readErr := acquired.ErrorsGet(context.Background(), 0x08)
+			if want := (&native.B503Entry{State: tc.state, Category: failures}); readErr != nil || !reflect.DeepEqual(current.Entry, want) {
+				t.Fatalf("current entry = %+v, error = %v", current.Entry, readErr)
+			}
+			history, readErr := acquired.ErrorHistoryAt(context.Background(), 0x08, &index)
+			if want := (&native.B503Entry{State: tc.state, Category: failures}); readErr != nil || !reflect.DeepEqual(history.Entry, want) {
+				t.Fatalf("history entry = %+v, error = %v", history.Entry, readErr)
+			}
+			history, readErr = acquired.ServiceHistoryAt(context.Background(), 0x08, &index)
+			if want := (&native.B503Entry{State: tc.state, Category: maintenance}); readErr != nil || !reflect.DeepEqual(history.Entry, want) {
+				t.Fatalf("service entry = %+v, error = %v", history.Entry, readErr)
+			}
+			service, readErr := acquired.ServiceCurrentGet(context.Background(), 0x08)
+			if readErr != nil || service.Entry != nil {
+				t.Fatalf("current service entry = %+v, error = %v", service.Entry, readErr)
+			}
+		})
 	}
 }
 
-func assertStockUnknown(t *testing.T, read output.HistoryRead) {
-	t.Helper()
-	if read.FlagsKnown || read.CategoryKnown || read.Ambiguity != historyAmbiguityUnknown || len(read.Raw) != 11 {
-		t.Fatalf("stock qualifier changed: %+v", read)
-	}
+func maintenanceLabel() *string {
+	label := "predictive maintenance"
+	return &label
 }
 
 func historyBody(index byte, first uint16) []byte {
@@ -380,49 +325,6 @@ func echoHistory(payload []byte) ([]byte, error) {
 	return historyBody(index, 0x0010), nil
 }
 
-func historyBranchInput(marker uint8) catalogvaillant.B503HistoryBranchFields {
-	return catalogvaillant.B503HistoryBranchFields{
-		B503HistoryBranchContext: catalogvaillant.B503HistoryBranchContext{
-			B503HistoryBranchFamily:    "B503",
-			B503HistoryBranchVariant:   "history",
-			B503HistoryBranchOperation: 1,
-			B503HistoryBranchDirection: "field",
-		},
-		B503HistoryBranchMarkerPresent: true,
-		B503HistoryBranchMarker:        marker,
-	}
-}
-
-func historyFlagKey(t *testing.T, field string) catalogvaillant.B503HistoryFlagKey {
-	t.Helper()
-	catalog, err := catalogvaillant.B503HistoryCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range catalog.B503HistoryFlagFields {
-		if item.B503HistoryFlagKey.B503HistoryFlagField == field {
-			return item.B503HistoryFlagKey
-		}
-	}
-	t.Fatalf("missing history field %s", field)
-	return catalogvaillant.B503HistoryFlagKey{}
-}
-
-func historyCategoryKey(t *testing.T, variant string) catalogvaillant.B503TextCategoryKey {
-	t.Helper()
-	entries, err := catalogvaillant.B503TextCategoryEntries()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.B503TextCategoryKey.B503TextCategoryField == "categories" && entry.B503TextCategoryKey.B503TextCategoryVariant == variant {
-			return entry.B503TextCategoryKey
-		}
-	}
-	t.Fatalf("missing category variant %s", variant)
-	return catalogvaillant.B503TextCategoryKey{}
-}
-
 func historyDispatcher(t *testing.T, bus b503Bus) *RawFrameDispatcher {
 	t.Helper()
 	manager := b503session.New(
@@ -434,13 +336,6 @@ func historyDispatcher(t *testing.T, bus b503Bus) *RawFrameDispatcher {
 	)
 	var readMu sync.Mutex
 	return NewRawFrameDispatcher(bus, adapterSource, &readMu, manager, time.Second)
-}
-
-func mustHistoryDispatcher(t *testing.T, body []byte) *RawFrameDispatcher {
-	t.Helper()
-	dispatcher, bus, _ := newTestDispatcher(t)
-	bus.setResp([2]byte{0x01, 0x01}, body)
-	return dispatcher
 }
 
 type recordingHistoryBus struct {

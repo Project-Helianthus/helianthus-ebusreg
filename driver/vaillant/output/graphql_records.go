@@ -291,7 +291,6 @@ type SystemStatus struct {
 	Ventilation    *VentilationView
 	Catalogue      *FamilyCatalogue
 	ResourceID     *string `json:"-"`
-	history        *HistoryOwnerRecord
 	functionModule *FunctionModuleRecord
 	legacyPlanes   *LegacyPlaneRecord
 }

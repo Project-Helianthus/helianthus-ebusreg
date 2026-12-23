@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -112,17 +114,9 @@ func (p *vaillantSemanticPoller) sweepRegisters(ctx context.Context) {
 				serviceReads = append(serviceReads, sweepServiceReads{target, reads})
 			}
 			// protocols/vaillant/ebus-vaillant-b509-heatpump-register-map.md defines distinct layouts for these identities.
-			var class nativepoints.DeviceClass
-			id := normalizeDeviceID(device.DeviceID)
-			switch {
-			case id == "EHP00":
-				class = nativepoints.DeviceClassHeatPump
-			case strings.HasPrefix(id, "HMU"):
-				class = nativepoints.DeviceClassHeatPumpInterfaceUnit
-			default:
-				return true
+			if class, ok := heatPumpRegisterClass(device.DeviceID); ok {
+				devices = append(devices, sweepDevice{target, class})
 			}
-			devices = append(devices, sweepDevice{target, class})
 			return true
 		})
 		for _, device := range serviceReads {
@@ -165,7 +159,12 @@ func (p *vaillantSemanticPoller) sweepRegisters(ctx context.Context) {
 			}
 			s.mu.Unlock()
 		}
-		if !p.sweepReads(ctx, device.target, native.RegisterSweep(device.class, family, instances, nil)) {
+		// The refrigerant task alone reads the refrigerant registers.
+		refrigerant := make(map[native.RegisterSelector]bool)
+		for _, read := range refrigerantRegisterReads(device.class) {
+			refrigerant[read.Selector] = true
+		}
+		if !p.sweepReads(ctx, device.target, native.RegisterSweep(device.class, family, instances, refrigerant)) {
 			return
 		}
 	}
@@ -365,6 +364,100 @@ func (p *vaillantSemanticPoller) heatPumpServiceTask(key semanticTaskKey, interv
 			p.registerSweep.store(sweepKey{target, read.Selector}, read, reply.Data, p.now(), engine.WatchFreshnessProfileStateFast)
 		}
 	}}
+}
+
+// heatPumpRegisterClass is the register class of an identified heat pump or
+// heat pump interface unit.
+// protocols/vaillant/ebus-vaillant-b509-heatpump-register-map.md defines distinct layouts for these identities.
+func heatPumpRegisterClass(deviceID string) (nativepoints.DeviceClass, bool) {
+	id := normalizeDeviceID(deviceID)
+	switch {
+	case id == "EHP00":
+		return nativepoints.DeviceClassHeatPump, true
+	case strings.HasPrefix(id, "HMU"):
+		return nativepoints.DeviceClassHeatPumpInterfaceUnit, true
+	default:
+		return "", false
+	}
+}
+
+// refrigerantRegisterReads returns the reads of thermal.RefrigerantReads for the
+// class, in their order.
+func refrigerantRegisterReads(class nativepoints.DeviceClass) []native.RegisterRead {
+	rows := make(map[string]native.RegisterRead)
+	for _, read := range native.RegisterSweep(class, "", nil, nil) {
+		if read.Selector.Secondary == 0x09 {
+			rows[string(read.Request(0, 0).Data)] = read
+		}
+	}
+	var reads []native.RegisterRead
+	for _, frame := range thermal.RefrigerantReads(string(class), 0, 0) {
+		if read, ok := rows[string(frame.Data)]; ok {
+			reads = append(reads, read)
+		}
+	}
+	return reads
+}
+
+// refreshRefrigerant reads the refrigerant registers of every identified heat
+// pump and interface unit, and publishes what they reply.
+func (p *vaillantSemanticPoller) refreshRefrigerant(ctx context.Context) {
+	if p.reg == nil {
+		return
+	}
+	var devices []sweepDevice
+	p.reg.IterateSnapshots(func(device registry.DeviceEntrySnapshot) bool {
+		target := snapshotTargetAddressForRouting(device)
+		if class, ok := heatPumpRegisterClass(device.DeviceID); ok && target != 0 {
+			devices = append(devices, sweepDevice{target, class})
+		}
+		return true
+	})
+	slices.SortFunc(devices, func(a, b sweepDevice) int { return int(a.target) - int(b.target) })
+	for _, device := range devices {
+		for _, read := range refrigerantRegisterReads(device.class) {
+			if ctx.Err() != nil {
+				return
+			}
+			p.readRefrigerantRegister(ctx, device, read)
+		}
+	}
+	if len(devices) != 0 {
+		p.refreshThermalGraph()
+	}
+}
+
+func (p *vaillantSemanticPoller) readRefrigerantRegister(ctx context.Context, device sweepDevice, read native.RegisterRead) {
+	p.readMu.Lock()
+	defer p.readMu.Unlock()
+	p.mu.Lock()
+	source, timeout := p.source, p.requestTimeout
+	p.mu.Unlock()
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	request := read.Request(source, device.target)
+	request.FrameType = protocol.FrameTypeInitiatorTarget
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	witness := p.nativeDeviceWitness(device.target)
+	reply, err := p.sendSemanticFrame(reqCtx, request)
+	var payload []byte
+	replied := err == nil && reply != nil
+	if replied {
+		payload, replied = sweepPayload(read.Selector, reply.Data)
+	}
+	if !replied {
+		p.missRefrigerantReading(device, request.Data)
+		return
+	}
+	at := p.now()
+	key := sweepKey{device.target, read.Selector}
+	sample := sweepSample{read: read, raw: payload, at: at, freshness: engine.WatchFreshnessProfileStateFast}
+	if !p.storeQualifiedSweepSample(key, witness, sample) {
+		p.registerSweep.storeSample(key, sample)
+	}
+	p.retainRefrigerantReading(device, request, witness, reply.Data, at)
 }
 
 func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, session semdriver.Session,

@@ -36,6 +36,8 @@ type Statement struct {
 	Circuits           []Circuit
 	Cylinders          []Cylinder
 	HeatPumps          []Pump
+	// PumpReadings are the refrigerant and compressor readings of the heat pumps.
+	PumpReadings []DHWReading
 }
 
 // Zone is one present zone. Assignment is the circuit-assignment register.
@@ -89,8 +91,11 @@ type graphIndex struct {
 	valves       map[byte]semreg.ResourceID
 	// pumps is keyed by the instance of the circuit that contains the pump. A
 	// pump is not a system member: it belongs to its circuit.
-	pumps   map[byte]semreg.ResourceID
-	members []memberRef
+	pumps map[byte]semreg.ResourceID
+	// refrigerants and compressors are keyed by the serial of the heat pump.
+	refrigerants map[string]semreg.ResourceID
+	compressors  map[string]semreg.ResourceID
+	members      []memberRef
 }
 
 type originStamp struct {
@@ -279,7 +284,8 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	index := graphIndex{
 		root: rootID, rootEvidence: root.evidence,
 		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{}, valves: map[byte]semreg.ResourceID{},
-		pumps: map[byte]semreg.ResourceID{},
+		pumps:        map[byte]semreg.ResourceID{},
+		refrigerants: map[string]semreg.ResourceID{}, compressors: map[string]semreg.ResourceID{},
 	}
 	index.system = list.add(positioned("system", "resource.thermal_system", semreg.AnchorFunction, parent, groupSlot(0, 0)))
 	if root.role == "generator" {
@@ -380,6 +386,7 @@ func addHeatPumps(list *resourceList, index *graphIndex, pumps []Pump, parent st
 		}
 		refrigerantID := list.add(positioned("refrigerant", "resource.refrigerant_circuit", semreg.AnchorFunction, parent, refrigerantSlot))
 		index.members = append(index.members, memberRef{id: refrigerantID, role: "refrigerant", slot: refrigerantSlot})
-		list.add(positioned("compressor", "resource.compressor", semreg.AnchorComponent, parent, compressorSlot))
+		index.refrigerants[pump.Serial] = refrigerantID
+		index.compressors[pump.Serial] = list.add(positioned("compressor", "resource.compressor", semreg.AnchorComponent, parent, compressorSlot))
 	}
 }

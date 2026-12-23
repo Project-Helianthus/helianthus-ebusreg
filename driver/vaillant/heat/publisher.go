@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -140,6 +141,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		appendPumpBindings(batch, &links, index, statement.PumpReadings)
 		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
@@ -162,7 +164,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			readings = statement.DHWReadings
 		}
 		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
-		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
+		facts := slices.Concat(statement.ControllerReadings, statement.PumpReadings)
+		controllerFacts = p.stageControllerFacts(batch, index, facts, carried, committedLinks, settings)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
 		sortSettingChanges(batch)

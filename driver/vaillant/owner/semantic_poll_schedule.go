@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 )
+
+const semanticTaskRefreshRefrigerant semanticTaskKey = "refresh_heat_pump_refrigerant"
 
 // semanticPollTask describes submission only; refresh owns acquisition and publication.
 type semanticPollTask struct {
@@ -245,6 +248,7 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		initial: []semanticPollTask{
 			{key: semanticTaskRefreshDiscovery, priority: semanticTaskPriorityHigh, refresh: p.refreshDiscovery},
 			{key: semanticTaskRefreshSchedules, priority: semanticTaskPriorityLow, refresh: p.refreshSchedules},
+			{key: semanticTaskRefreshRefrigerant, priority: semanticTaskPriorityLow, refresh: p.refreshRefrigerant},
 		},
 		recurring: []semanticPollTask{
 			{key: semanticTaskRefreshRegulatorCapability, interval: p.regulatorRecheckInterval, priority: semanticTaskPriorityLow, refresh: p.refreshRegulatorCapability},
@@ -274,6 +278,8 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		p.heatPumpServiceTask("refresh_native_heat_pump_load", 5*time.Second, native.HeatPumpLoadRead()),
 		p.heatPumpServiceTask("refresh_native_heat_pump_status", 60*time.Second, native.HeatPumpStatusRead()),
 		p.heatPumpServiceTask("refresh_native_heat_pump_hydraulics", p.stateInterval, native.HeatPumpHydraulicsRead()),
+		semanticPollTask{key: semanticTaskRefreshRefrigerant, interval: thermal.RefrigerantCycle,
+			priority: semanticTaskPriorityLow, refresh: p.refreshRefrigerant},
 	)
 	return schedule
 }

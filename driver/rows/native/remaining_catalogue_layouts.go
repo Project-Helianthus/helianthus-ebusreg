@@ -82,6 +82,13 @@ func sixteenths(names ...string) []replyLayout {
 	return layouts
 }
 
+// replyLegacyDateTime is the 8-byte date and time form of B504 operation 00. It
+// has no second and no weekday.
+var replyLegacyDateTime = []replyLayout{
+	byteAt("clock_state", 3), bcdAt("hour", 4), bcdAt("minute", 5), bcdAt("day", 6), bcdAt("month", 7), bcdAt("year", 8),
+	{name: "outside_temperature", position: 9, width: 2, codec: replyOutside, factor: 1.0 / 256, unit: "°C"},
+}
+
 var replyProgramPeriod = []replyLayout{
 	timeAt("start1", 3, replyTime10), timeAt("stop1", 4, replyTime10),
 	timeAt("start2", 5, replyTime10), timeAt("stop2", 6, replyTime10),

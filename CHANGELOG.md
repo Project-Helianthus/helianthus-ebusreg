@@ -8,7 +8,9 @@
   decode holds documented fields, catalogue views and candidate rows, each with
   its grade and none selected among alternatives, beside the raw bytes; no
   request is sent. B504 and B506 fields follow the reply layouts of their
-  service pages; a signed or scaled field states `value` and `unit`. The optional `family`, `variant`, `direction` and `register`
+  service pages; a signed or scaled field states `value` and `unit`. A B504
+  8-byte date and time reply is read with its own layout, and a shorter operation
+  09 or 0D reply gives no field. The optional `family`, `variant`, `direction` and `register`
   members narrow the candidates. A new `reason` member says why a reply gave no
   value (`reply_too_short`, `reply_prefix_mismatch`, `reply_extent_unexpected`
   or `field_position_unknown`). The `local` input also names the catalogues

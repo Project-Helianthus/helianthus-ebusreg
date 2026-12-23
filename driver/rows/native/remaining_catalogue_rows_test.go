@@ -485,3 +485,45 @@ func TestEveryDocumentedLayoutOperationIsDecoded(t *testing.T) {
 		}
 	}
 }
+
+// A shorter documented form never carries values under the names of the longer
+// layout.
+func TestShorterHeatingReplyFormsKeepTheirOwnNames(t *testing.T) {
+	method := catalogueMethod(t)
+	for _, tc := range []struct {
+		name      string
+		operation byte
+		logical   []byte
+		reason    string
+		want      map[string]string
+	}{
+		{"8-byte date and time", 0x00, []byte{0xb5, 0x04, 0x00, 0x01, 0x12, 0x34, 0x23, 0x11, 0x26, 0x80, 0x07}, "", map[string]string{
+			"fields.clock_state.number": `1`, "fields.hour.number": `12`, "fields.minute.number": `34`, "fields.day.number": `23`,
+			"fields.month.number": `11`, "fields.year.number": `26`, "fields.outside_temperature.value": `7.5`,
+			"fields.second": `absent`, "fields.weekday": `absent`,
+		}},
+		{"cut date and time", 0x00, []byte{0xb5, 0x04, 0x00, 1, 0x12, 0x34, 0x23, 0x11}, replyReasonShort, map[string]string{"fields": `absent`}},
+		{"9-byte date and time", 0x00, []byte{0xb5, 0x04, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9}, replyReasonExtent, map[string]string{"fields": `absent`}},
+		{"5-byte parameters", 0x09, []byte{0xb5, 0x04, 0x09, 1, 2, 3, 4, 5}, replyReasonPosition, map[string]string{"fields": `absent`}},
+		{"cut parameters", 0x09, []byte{0xb5, 0x04, 0x09, 1, 2, 3}, replyReasonShort, map[string]string{"fields": `absent`}},
+		{"1-byte status", 0x0d, []byte{0xb5, 0x04, 0x0d, 1}, replyReasonPosition, map[string]string{"fields": `absent`}},
+		{"cut heat demand", 0x0d, []byte{0xb5, 0x04, 0x00, 45, 1}, replyReasonShort, map[string]string{"fields": `absent`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := remainingInput("B504", tc.logical)
+			input.Operation = tc.operation
+			reply := method(input)
+			if !bytes.Equal(reply.Raw, tc.logical) || reply.Reason != tc.reason {
+				t.Fatalf("reply raw=%x reason=%q, want %q", reply.Raw, reply.Reason, tc.reason)
+			}
+			if reply.Decode == nil {
+				reply.Decode = json.RawMessage(`{}`)
+			}
+			for path, want := range tc.want {
+				if got := decodedPath(t, reply.Decode, path); got != want {
+					t.Errorf("%s = %s, want %s", path, got, want)
+				}
+			}
+		})
+	}
+}

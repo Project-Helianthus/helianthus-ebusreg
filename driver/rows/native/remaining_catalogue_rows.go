@@ -247,7 +247,7 @@ func (d *replyDecoder) documentedFields() {
 		}
 		d.layoutField(layout)
 	}
-	for _, layout := range replyOperationLayouts[d.secondary][d.operation] {
+	for _, layout := range d.replyForm(replyOperationLayouts[d.secondary][d.operation]) {
 		d.matched = true
 		d.layoutField(layout)
 	}
@@ -259,6 +259,47 @@ func (d *replyDecoder) documentedFields() {
 			*field.Number = *field.Number >> 6 & 1
 		}
 	}
+}
+
+// replyForm returns the layout that names the bytes of a B504 reply. Operations
+// 00, 09 and 0D also have shorter documented forms, so their length is checked
+// before any byte gets a name.
+func (d *replyDecoder) replyForm(layouts []replyLayout) []replyLayout {
+	if d.secondary != 0x04 || !d.prefixed {
+		return layouts
+	}
+	data := len(d.logical) - replyPrefixLength(d.secondary)
+	// shorter is the length of the observed form whose relation to the layout
+	// is unresolved.
+	var full, shorter int
+	switch d.operation {
+	case 0x00:
+		switch {
+		case data >= 10:
+			return layouts
+		case data == 8:
+			return replyLegacyDateTime
+		}
+		full = 10
+	case 0x09:
+		full, shorter = 11, 5
+	case 0x0d:
+		full, shorter = 5, 1
+	default:
+		return layouts
+	}
+	switch {
+	case data >= full:
+		return layouts
+	case d.operation == 0x00 && data > 8:
+		d.reason = replyReasonExtent
+	case shorter != 0 && data == shorter:
+		d.reason = replyReasonPosition
+	default:
+		d.short = true
+	}
+	d.matched = true
+	return nil
 }
 
 // layoutField records the field of one layout when its bytes are present.

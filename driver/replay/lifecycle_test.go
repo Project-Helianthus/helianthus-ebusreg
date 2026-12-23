@@ -676,8 +676,10 @@ func (w *sessionWire) feed(b byte) {
 }
 
 type expectedSessionGraph struct {
-	Nodes                []struct{ Name, Role, Kind, Slot string }
+	// Parent names the node that contains this one. An empty parent is the root.
+	Nodes                []struct{ Name, Role, Kind, Slot, Parent string }
 	FluidSupply          [][2]string `json:"fluid_supply"`
+	PumpMember           [][2]string `json:"pump_member"`
 	SystemMembers        []string    `json:"system_members"`
 	CandidateSourceLinks []string    `json:"candidate_source_links"`
 	QualifiedSourceLinks []string    `json:"qualified_source_links"`
@@ -728,7 +730,12 @@ func TestEbusFactoryReplayGraphAcrossLifecycles(t *testing.T) {
 	third := captureSessionGraph(t, state, changed, time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), true)
 	root := "thermal.controller." + graphDigest("controller", "", serial)
 	wantChanged := constructExpectedSessionGraph(spec, serial)
-	assertSessionGraph(t, "changed identifier claim", newControllerClaims(third, reopened), controllerClaim(wantChanged, root))
+	wantClaim := controllerClaim(wantChanged, root)
+	// Discovery reads the system water pressure, so it also binds the system
+	// position of the new controller.
+	wantClaim.SourceLinks = append(wantClaim.SourceLinks, controllerClaim(wantChanged, "thermal.system."+graphDigest("system", root, "02/00/00")).SourceLinks...)
+	sortSessionGraph(&wantClaim)
+	assertSessionGraph(t, "changed identifier claim", newControllerClaims(third, reopened), wantClaim)
 	oldRoot := "thermal.controller." + graphDigest("controller", "", inventory[0].SerialNumber)
 	if !slices.Equal(controllerClaim(third, oldRoot).Nodes, controllerClaim(reopened, oldRoot).Nodes) {
 		t.Error("changed identifier replaced the original controller")
@@ -763,6 +770,10 @@ func constructExpectedSessionGraph(spec expectedSessionGraph, serial string) lif
 		if node.Name == "controller" {
 			parent, slot = "", serial
 		}
+		if node.Parent != "" {
+			// A contained node follows the node that contains it in the list.
+			parent = ids[node.Parent]
+		}
 		id := "thermal." + node.Role + "." + graphDigest(node.Role, parent, slot)
 		ids[node.Name] = id
 		result.Nodes = append(result.Nodes, lifecycleNode{id, node.Kind, parent, slot})
@@ -775,6 +786,11 @@ func constructExpectedSessionGraph(spec expectedSessionGraph, serial string) lif
 	for _, edge := range spec.FluidSupply {
 		result.Relations = append(result.Relations, lifecycleRelation{
 			"thermal.relation.fluid_supply", "helianthus.pack.thermal", "1.0.0", ids[edge[0]], ids[edge[1]], "qualified",
+		})
+	}
+	for _, edge := range spec.PumpMember {
+		result.Relations = append(result.Relations, lifecycleRelation{
+			"thermal.relation.pump_member", "helianthus.pack.thermal", "1.0.0", ids[edge[0]], ids[edge[1]], "qualified",
 		})
 	}
 	instanceDigest := graphDigest(`["ebusreg","replay"]`)[:16]

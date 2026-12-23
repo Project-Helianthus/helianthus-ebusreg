@@ -8,6 +8,14 @@
   `driver/vaillant/owner`, `driver/replay` and `registry` keep it for all tests.
   `scripts/ci_test_parts.py check` fails unless every listed test runs exactly
   once. Tests that only waited for real time set shorter waits.
+- Publish six more values of Vaillant controllers as shared thermal facts in SI
+  units: the average outdoor temperature (K) and the system water pressure (Pa)
+  on the system, and for each heating circuit the flow temperature setpoint (K),
+  the humidity (ratio), the dew point (K) and the running time of its pump (s).
+  A circuit that reports a pump running time gets a pump resource, joined to it
+  by `thermal.relation.pump_member`, and `PublishedResources` names it under the
+  circuit instance in `Pumps`. The native names and values are unchanged. A
+  reply without a value publishes no number.
 - Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
   the eBUS instance root node. It reads the identification, the B509 registers
   `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to

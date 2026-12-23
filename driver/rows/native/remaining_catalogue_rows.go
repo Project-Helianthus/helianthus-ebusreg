@@ -21,6 +21,7 @@ const (
 	replyReasonPrefix   = "reply_prefix_mismatch"
 	replyReasonExtent   = "reply_extent_unexpected"
 	replyReasonPosition = "field_position_unknown"
+	replyReasonLocal    = "local_catalogue_only"
 	replyGrade          = "Hypothesis"
 )
 
@@ -82,14 +83,20 @@ func decodeRemainingCatalogue(result *VaillantCatalogueReply, secondary, operati
 		context: context, logical: logical}
 	prefix := replyPrefixLength(secondary)
 	d.prefixed = replyHasPrefix(secondary, operation, logical)
+	d.unplaced()
 	d.timerForm()
 	d.documentedFields()
+	d.derivedFields()
 	if err := d.views(); err != nil {
 		return err
 	}
 	if err := d.typedViews(); err != nil {
 		return err
 	}
+	if err := d.alternatives(); err != nil {
+		return err
+	}
+	d.narrowByReplyAddress()
 	if err := d.candidates(); err != nil {
 		return err
 	}
@@ -125,6 +132,8 @@ func replyPrefixLength(secondary byte) int {
 		return 2
 	case 0x1c, 0x1d:
 		return 1
+	case 0x55:
+		return 0
 	}
 	return 3
 }
@@ -134,6 +143,8 @@ func replyPrefixLength(secondary byte) int {
 // reply with F5.
 func replyHasPrefix(secondary, operation byte, logical []byte) bool {
 	switch secondary {
+	case 0x55:
+		return true
 	case 0x15:
 		return bytes.HasPrefix(logical, []byte{0xb5, 0x15})
 	case 0x1c, 0x1d:
@@ -195,6 +206,7 @@ var replyLayouts = []replyLayout{
 	{secondary: 0x06, operations: []byte{0x1b}, name: "detection", position: 3, width: 1, labels: map[uint64]string{0: "nothing-received", 1: "received"}},
 	{secondary: 0x06, operations: []byte{0x1b}, name: "rssi", position: 4, width: 1},
 	{secondary: 0x0e, operations: []byte{0x00}, name: "rule_index", position: 3, width: 2},
+	{secondary: 0x0e, operations: []byte{0x01}, name: "rule_index", position: 3, width: 2, optional: true, labels: map[uint64]string{0xffff: "all-cleared"}},
 	{secondary: 0x0e, operations: []byte{0x03}, name: "buffer_offset", position: 3, width: 4},
 	{secondary: 0x0e, operations: []byte{0x03}, name: "length", position: 7, width: 2},
 	{secondary: 0x0e, operations: []byte{0x03}, name: "data", position: 9, optional: true},
@@ -209,7 +221,7 @@ var replyLayouts = []replyLayout{
 	{secondary: 0x0e, operations: []byte{0x07}, name: "status", position: 4, width: 1, labels: map[uint64]string{0: "power-on-delay", 1: "check-rule", 2: "write-memory", 3: "clear-memory", 4: "read-memory"}},
 	{secondary: 0x10, operations: []byte{0x00, 0x01, 0x02, 0x05}, name: "feedback", position: 3, width: 1, labels: replyFeedback, other: "not-accepted"},
 	{secondary: 0x10, operations: []byte{0x00}, name: "capabilities", position: 4, width: 2, optional: true},
-	{secondary: 0x15, name: "weekday", position: 2, width: 1, labels: map[uint64]string{0: "monday", 1: "tuesday", 2: "wednesday", 3: "thursday", 4: "friday", 5: "saturday", 6: "sunday"}},
+	{secondary: 0x15, name: "weekday", position: 2, width: 1, labels: replyWeekdays},
 	{secondary: 0x15, name: "channel", position: 3, width: 1},
 	{secondary: 0x15, name: "mode", position: 10, width: 1},
 	{secondary: 0x31, operations: []byte{0x02}, name: "minimum_raw", position: 3, width: 2},
@@ -219,6 +231,9 @@ var replyLayouts = []replyLayout{
 // B531 operation 02 replies with two words and nothing else. A longer reply does
 // not say which of its bytes the two words are.
 const replyLimitExtent = 7
+
+// B516 operation 14 carries a status byte and two four-byte words.
+const replyTwoWordExtent = 12
 
 // addField records a documented field. A field of a stated width also has the
 // little-endian number of its bytes.
@@ -385,6 +400,8 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 		shift := 64 - 8*layout.width
 		value := float64(int64(number<<shift)>>shift) * layout.factor
 		field.Number, field.Value = nil, &value
+	case replyFloat:
+		field = replyFloatField(field)
 	case replyExternal, replyOptionalHalf:
 		if number == 0xff {
 			field.Number, field.Label, field.Unit = nil, "no-value", ""
@@ -404,94 +421,12 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 	d.out.Fields[layout.name] = field
 }
 
-type replyViewField struct {
-	name     string
-	position int
-	width    int
-}
-
-type replyViewSpec struct {
-	secondary   byte
-	operations  []byte
-	view        string
-	alternative string
-	evaluate    func(json.RawMessage) (json.RawMessage, error)
-	fields      []replyViewField
-	object      int // the stated extent of a view that takes the whole reply
-	arguments   map[string]any
-	noOperation bool
-	primary     byte
-	direction   string
-}
-
-func replyViewSpecs() []replyViewSpec {
-	sequence := replyViewField{"sequence", 3, 1}
-	thermal := []replyViewField{{"integrity_one", 12, 1}, {"integrity_two", 13, 1}}
-	outside := []replyViewField{{"temperature", 3, 2}}
-	specs := []replyViewSpec{
-		{secondary: 0x03, operations: []byte{3}, view: "reset-acceptance", evaluate: catalogvaillant.B503ControlFieldEvaluate},
-		{secondary: 0x04, operations: []byte{0x16}, view: "corrected-outside", alternative: "outside-temperature-div16", evaluate: catalogvaillant.B504CandidateFieldEvaluate, fields: outside, arguments: map[string]any{"divisor": 16}},
-		{secondary: 0x04, operations: []byte{0x16}, view: "corrected-outside", alternative: "outside-temperature-div256", evaluate: catalogvaillant.B504CandidateFieldEvaluate, fields: outside, arguments: map[string]any{"divisor": 256}},
-		{secondary: 0x04, operations: []byte{0x20}, view: "demand", evaluate: catalogvaillant.B504CandidateFieldEvaluate},
-		{secondary: 0x04, operations: []byte{0x21}, view: "protection", evaluate: catalogvaillant.B504CandidateFieldEvaluate},
-		{secondary: 0x04, operations: []byte{0x26}, view: "adjustment", evaluate: catalogvaillant.B504CandidateFieldEvaluate},
-		{secondary: 0x07, operations: []byte{6}, view: "capacity", evaluate: catalogvaillant.B507QuantityViewInterpret},
-		{secondary: 0x07, operations: []byte{8}, view: "preference", evaluate: catalogvaillant.B507QuantityViewInterpret},
-		{secondary: 0x09, operations: []byte{52}, view: "diagnostic-get", evaluate: catalogvaillant.B509DiagnosticFieldEvaluate, direction: "response"},
-		{secondary: 0x09, operations: []byte{53}, view: "diagnostic-put", evaluate: catalogvaillant.B509DiagnosticFieldEvaluate, direction: "response"},
-		{secondary: 0x0f, operations: []byte{0, 1}, view: "thermal-fields", evaluate: catalogvaillant.B50FFieldViewInterpret, fields: thermal},
-		{secondary: 0x0f, operations: []byte{2}, view: "integrity-only", evaluate: catalogvaillant.B50FFieldViewInterpret,
-			fields: []replyViewField{{"integrity_one", 11, 1}, {"integrity_two", 12, 1}}},
-		{secondary: 0x0f, operations: []byte{3}, view: "demand", evaluate: catalogvaillant.B50FFieldViewInterpret,
-			fields: []replyViewField{{"integrity_one", 4, 1}, {"integrity_two", 5, 1}}},
-		{secondary: 0x12, operations: []byte{1}, view: "", evaluate: catalogvaillant.B512FeedbackViewInterpret, fields: []replyViewField{
-			{"secondary_heating_pump", 3, 1}, {"circulation_pump", 4, 1}, {"solar_pump", 5, 1},
-			{"error_relay", 6, 1}, {"loading_pump", 7, 1}, {"fume_flap", 8, 1},
-		}},
-		{secondary: 0x12, operations: []byte{2, 3, 4}, view: "actuator-fields", evaluate: catalogvaillant.B512ValvePumpFieldEvaluate},
-		{secondary: 0x12, operations: []byte{11}, view: "fan", evaluate: catalogvaillant.B512FanFieldEvaluate},
-		{secondary: 0x12, operations: []byte{12}, view: "fan-control", evaluate: catalogvaillant.B512FanFieldEvaluate},
-		{secondary: 0x12, operations: []byte{13}, view: "digital-air", evaluate: catalogvaillant.B512FanFieldEvaluate},
-		{secondary: 0x12, operations: []byte{14}, view: "air-quality", evaluate: catalogvaillant.B512FanFieldEvaluate},
-		{secondary: 0x12, operations: []byte{17}, view: "flow-io", evaluate: catalogvaillant.B512EmergencyFlowEvaluate},
-		{secondary: 0x12, operations: []byte{18}, view: "emergency-io", evaluate: catalogvaillant.B512EmergencyFlowEvaluate},
-		{secondary: 0x13, operations: []byte{5}, view: "feedback", evaluate: catalogvaillant.B513InformationViewInterpret},
-		{secondary: 0x13, operations: []byte{6}, view: "feedback", evaluate: catalogvaillant.B513InformationViewInterpret, fields: []replyViewField{{"feedback", 3, 1}}},
-		{secondary: 0x13, operations: []byte{7}, view: "information", evaluate: catalogvaillant.B513InformationViewInterpret, object: 12},
-		{secondary: 0x14, operations: []byte{6}, view: "generic-result", alternative: "generic", evaluate: catalogvaillant.B514MenuViewInterpret, primary: 0xf5},
-		{secondary: 0x14, operations: []byte{6}, view: "specific-a-result", alternative: "specific-a", evaluate: catalogvaillant.B514MenuViewInterpret, primary: 0xf5},
-		{secondary: 0x14, operations: []byte{6}, view: "specific-b-result", alternative: "specific-b", evaluate: catalogvaillant.B514MenuViewInterpret, primary: 0xf5},
-		{secondary: 0x14, operations: []byte{7}, view: "progress", evaluate: catalogvaillant.B514MenuViewInterpret, primary: 0xf5},
-		{secondary: 0x14, operations: []byte{8}, view: "pressure", evaluate: catalogvaillant.B514MenuViewInterpret, primary: 0xf5, object: 13},
-		{secondary: 0x15, view: "periods", alternative: "period-starts", evaluate: catalogvaillant.B515PeriodFieldEvaluate, noOperation: true, fields: []replyViewField{{"period0", 4, 1}, {"period1", 6, 1}, {"period2", 8, 1}}},
-		{secondary: 0x15, view: "periods", alternative: "period-ends", evaluate: catalogvaillant.B515PeriodFieldEvaluate, noOperation: true, fields: []replyViewField{{"period0", 5, 1}, {"period1", 7, 1}, {"period2", 9, 1}}},
-		{secondary: 0x1a, operations: []byte{0}, view: "reset", evaluate: catalogvaillant.B51AHandshakeFieldEvaluate, noOperation: true, fields: []replyViewField{sequence, {"ack", 4, 1}}},
-		{secondary: 0x1a, operations: []byte{1}, view: "handshake", evaluate: catalogvaillant.B51AHandshakeFieldEvaluate, fields: []replyViewField{sequence, {"flags", 4, 1}, {"dsn", 5, 2}, {"start", 7, 2}, {"offset", 9, 1}, {"family_code", 10, 1}}},
-		{secondary: 0x1a, operations: []byte{2}, view: "mirror-get", evaluate: catalogvaillant.B51AMirrorFieldEvaluate, fields: []replyViewField{sequence, {"status", 4, 1}, {"data", 5, 0}}},
-		{secondary: 0x1a, operations: []byte{3}, view: "mirror-put", evaluate: catalogvaillant.B51AMirrorFieldEvaluate, fields: []replyViewField{sequence, {"flags", 4, 1}}},
-		{secondary: 0x1a, operations: []byte{4}, view: "enable-bits", evaluate: catalogvaillant.B51ADiagnosticFieldEvaluate, fields: []replyViewField{{"enable", 4, 13}}},
-		{secondary: 0x1a, operations: []byte{5}, view: "range", alternative: "range", evaluate: catalogvaillant.B51ADiagnosticFieldEvaluate, fields: []replyViewField{{"flags", 4, 1}}},
-		{secondary: 0x1a, operations: []byte{5}, view: "enum", alternative: "enum", evaluate: catalogvaillant.B51ADiagnosticFieldEvaluate, fields: []replyViewField{{"flags", 4, 1}}},
-		{secondary: 0x1a, operations: []byte{5}, view: "four-byte", alternative: "four-byte", evaluate: catalogvaillant.B51ADiagnosticFieldEvaluate, fields: []replyViewField{{"flags", 4, 1}}},
-		{secondary: 0x20, operations: []byte{0}, view: "logical-object", evaluate: catalogvaillant.B520ActuatorViewInterpret, object: 18},
-		{secondary: 0x21, view: "module-fields", evaluate: catalogvaillant.B521FieldViewEvaluate, noOperation: true, fields: []replyViewField{{"status0", 3, 1}, {"status1", 4, 1}}},
-		{secondary: 0x22, view: "isolated-fields", evaluate: catalogvaillant.B522DemandViewInterpret, fields: []replyViewField{{"positive_flags", 3, 1}}},
-		{secondary: 0x25, operations: []byte{3}, view: "quality", evaluate: catalogvaillant.B525QualityConfigEvaluate, fields: []replyViewField{{"rssi", 3, 1}, {"quality", 4, 1}}},
-		{secondary: 0x25, operations: []byte{24, 25, 26, 27}, view: "configuration", evaluate: catalogvaillant.B525QualityConfigEvaluate},
-	}
-	for _, width := range []int{1, 2} {
-		specs = append(specs, replyViewSpec{secondary: 0x1a, operations: []byte{6}, view: "save", evaluate: catalogvaillant.B51ADiagnosticFieldEvaluate,
-			alternative: map[int]string{1: "value-width-1", 2: "value-width-2"}[width], arguments: map[string]any{"value_width": width},
-			fields: []replyViewField{{"status", 4, 1}, {"mirror", 5, 2}, {"symbol", 7, 2}, {"value", 9, width}}})
-	}
-	return specs
-}
-
 // views runs the JSON evaluators. Alternatives are all returned and none is
 // selected, unless the client names one of them as the variant.
 func (d *replyDecoder) views() error {
 	var selected []replyViewSpec
-	named := false
+	// A named competing reading leaves out the views with another name.
+	named := d.namesReading()
 	for _, spec := range replyViewSpecs() {
 		if d.unnamed || spec.secondary != d.secondary || (spec.operations != nil && !slices.Contains(spec.operations, d.operation)) {
 			continue
@@ -499,16 +434,26 @@ func (d *replyDecoder) views() error {
 		selected = append(selected, spec)
 		named = named || (spec.alternative != "" && spec.alternative == d.context.Variant)
 	}
+	// A view with several widths is short only when no width is complete.
+	complete, cut := map[string]bool{}, map[string]bool{}
 	for _, spec := range selected {
 		if named && spec.alternative != d.context.Variant {
 			continue
 		}
+		short := d.short
+		d.short = false
 		view, err := d.view(spec)
 		if err != nil {
 			return err
 		}
+		complete[spec.view] = complete[spec.view] || !d.short
+		cut[spec.view] = cut[spec.view] || d.short
+		d.short = short
 		d.matched = true
 		d.out.Views = append(d.out.Views, view)
+	}
+	for name := range cut {
+		d.short = d.short || !complete[name]
 	}
 	// The B50E rule reply carries its data-type key at 12 and the value row from 13.
 	if d.secondary == 0x0e && d.operation == 2 {
@@ -666,7 +611,7 @@ func (d *replyDecoder) typedViews() error {
 			})
 		}
 		variants := map[byte][]string{0: {"op00-reserved", "op00-fan"}, 7: {"op07-base", "op07-extended-room"}}[d.operation]
-		named := slices.Contains(variants, d.context.Variant)
+		named := slices.Contains(variants, d.context.Variant) || d.namesReading()
 		for _, variant := range variants {
 			if named && variant != d.context.Variant {
 				continue
@@ -682,6 +627,14 @@ func (d *replyDecoder) typedViews() error {
 				return err
 			}
 		}
+	case 0x16:
+		// Both words or nothing: the view states zero bytes for an absent word.
+		if d.operation != 0x14 || !d.prefixed || len(d.logical) < replyTwoWordExtent {
+			return nil
+		}
+		body := d.logical[3:]
+		return d.typedView("two-word", "", catalogvaillant.B516TwoWordViewInterpret(catalogvaillant.B516TwoWordViewFamily,
+			catalogvaillant.B516TwoWordViewVariant, d.operation, "positive", len(body), body))
 	case 0x25:
 		if d.operation < 0x10 || d.operation > 0x17 {
 			return nil
@@ -957,6 +910,18 @@ func (d *replyDecoder) candidates() error {
 		d.out.Candidates = append(d.out.Candidates, unattributed...)
 	}
 	return nil
+}
+
+// narrowByReplyAddress narrows the B513 dictionary to the address that an
+// operation 04 reply starts with, unless the client names a register.
+func (d *replyDecoder) narrowByReplyAddress() {
+	if d.secondary != 0x13 || d.operation != 4 || d.context.Register != nil {
+		return
+	}
+	if raw, ok := d.span(3, 2); ok {
+		register := uint32(binary.LittleEndian.Uint16(raw))
+		d.context.Register = &register
+	}
 }
 
 // localCatalogueTables are the catalogues without a service of their own. A

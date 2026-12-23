@@ -104,6 +104,9 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 	case 0x19:
 		result.Found = true
 		result.Decode, err = evaluateLogicalReply(secondary, operation, "logical-body", logical, catalogvaillant.B519OpaqueViewInterpret)
+		if err == nil {
+			result.Decode, err = overviewChecksum(operation, logical, result.Decode)
+		}
 	case 0x23:
 		switch operation {
 		case 0, 4:

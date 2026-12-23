@@ -2,7 +2,7 @@ package native
 
 import "slices"
 
-// The B504, B506 and B511 service pages of helianthus-docs-ebus state these candidate
+// The service pages of helianthus-docs-ebus state these candidate
 // reply layouts. The names are descriptive and are not canonical names. A
 // superseded row, an unused bit run and the unpositioned meanings are left out.
 
@@ -23,6 +23,8 @@ const (
 	replyExternal
 	// replyOptionalHalf is a half-degree temperature whose raw FF is no value.
 	replyOptionalHalf
+	// replyFloat is a little-endian IEEE 754 binary32 number.
+	replyFloat
 )
 
 func byteAt(name string, position int) replyLayout {
@@ -64,6 +66,44 @@ func (l replyLayout) signed() replyLayout {
 	l.codec = replySigned
 	return l
 }
+
+// restAt takes every byte from a position. No reading of them is established.
+func restAt(name string, position int) replyLayout {
+	return opaqueAt(name, position, 0)
+}
+
+func longAt(name string, position int) replyLayout {
+	return replyLayout{name: name, position: position, width: 4}
+}
+
+func floatAt(name string, position int) replyLayout {
+	return replyLayout{name: name, position: position, width: 4, codec: replyFloat}
+}
+
+func (l replyLayout) orAbsent() replyLayout {
+	l.optional = true
+	return l
+}
+
+func (l replyLayout) named(labels map[uint64]string, other string) replyLayout {
+	l.labels, l.other = labels, other
+	return l
+}
+
+func feedbackAt(position int, other string) replyLayout {
+	return byteAt("feedback", position).named(replyFeedback, other)
+}
+
+// replyFeedbackOnly is a reply whose one stated byte is a feedback.
+var replyFeedbackOnly = []replyLayout{feedbackAt(3, "rejected")}
+
+var replyEventTimes = []replyLayout{byteAt("parameter_config", 3), byteAt("value1", 4), byteAt("value2", 5),
+	byteAt("value3", 6), byteAt("value4", 7), byteAt("value5", 8), byteAt("value6", 9), byteAt("value7", 10)}
+
+var replyRegisterHeader = []replyLayout{byteAt("flags", 3), byteAt("group", 4), wordAt("register", 5),
+	restAt("value", 7).orAbsent()}
+
+var replyDescriptionHeader = []replyLayout{byteAt("system_type", 3), wordAt("address", 4)}
 
 // halfAt is an unsigned byte in half degrees.
 func halfAt(name string, position int) replyLayout {
@@ -136,6 +176,96 @@ var replyProgramPeriod = []replyLayout{
 // replyOperationLayouts holds the layouts by secondary and operation. The B504
 // operations 02 to 08 are the weekday blocks of the program-period form.
 var replyOperationLayouts = map[byte]map[byte][]replyLayout{
+	// Operation 02 of B503 replies with one byte in the category form.
+	0x03: {0x02: {byteAt("reply_byte", 3)}},
+	0x07: {
+		0x02: {sixteenthAt("collector1_temperature", 3), sixteenthAt("collector2_temperature", 5), byteAt("collector_pump1_duty", 7).in("%"),
+			byteAt("collector_pump2_duty", 8).in("%"), sixteenthAt("yield_sensor_temperature", 9)},
+		0x03: {byteAt("desired_boiler1_flow_temperature", 3).in("°C"), byteAt("desired_boiler2_flow_temperature", 4).in("°C"), bitsAt("dhw_demand", 5, 0, 1),
+			byteAt("desired_boiler_temperature_from_solar", 6).in("°C"), halfAt("storage_temperature1", 7), halfAt("storage_temperature2", 8),
+			halfAt("storage_temperature3", 9), halfAt("storage_temperature4", 10)},
+		0x04: {byteAt("dhw_loading", 3).named(map[uint64]string{0: "not-active", 1: "active"}, "")},
+		0x05: {bitsAt("heating_supported", 3, 0, 1), bitsAt("cooling_supported", 3, 1, 1), bitsAt("modulating", 4, 0, 1),
+			bitsAt("variable_efficiency", 4, 1, 1), byteAt("primary_energy_type", 5)},
+		// The scaling of the capacity output is unresolved.
+		0x06: {byteAt("climate_mode", 3), byteAt("primary_energy_cost", 4), sixteenthAt("flow_temperature", 5), byteAt("efficiency", 7).times(0.1).in("kW"),
+			byteAt("capacity_output", 8), byteAt("energy_cost_limit", 9), byteAt("capacity_at_cost_limit", 10).times(0.1).in("kW"),
+			byteAt("maximum_capacity", 11).times(0.1).in("kW")},
+		0x07: {byteAt("asc_status", 3)},
+		0x08: {wordAt("efficiency", 3).in("%")},
+		0x09: {wordAt("coefficient_of_performance", 3).in("%")},
+		0x0a: {halfAt("maximum_heating_flow_setpoint", 3), halfAt("maximum_dhw_setpoint", 4), bitsAt("cooling_available", 5, 0, 1),
+			bitsAt("heating_available", 5, 1, 1), bitsAt("noise_reduction_supported", 5, 2, 1)},
+		0x0b: {bitsAt("system_flow_present", 3, 0, 1)},
+	},
+	0x08: {0x0a: {feedbackAt(3, "not-accepted")}, 0x0b: {feedbackAt(3, "not-accepted")}},
+	0x09: {
+		0x04: {opaqueAt("serial", 3, 22)},
+		0x18: {opaqueAt("sensor_error_blocks", 3, 4), bitsAt("temperature_error", 7, 0, 1), opaqueAt("temperature_error_blocks", 8, 2)},
+		0x24: {byteAt("leading", 3), opaqueAt("serial_characters", 4, 8)},
+		0x25: {opaqueAt("serial_characters", 3, 9)},
+		0x26: {opaqueAt("serial_characters", 3, 9)},
+		0x27: {opaqueAt("serial_characters", 3, 2), restAt("filler", 5).orAbsent()},
+		0x28: {opaqueAt("identity_byte", 3, 1), byteAt("product_number", 4), opaqueAt("version", 5, 2), wordAt("product_number_word", 7).orAbsent(),
+			byteAt("build", 9).orAbsent(), opaqueAt("identity_string", 10, 5).orAbsent()},
+		0x29: {wordAt("address", 3), restAt("value", 5)},
+		0x54: {byteAt("bus_address", 3), byteAt("feedback_flags", 4), wordAt("address", 5), restAt("value", 7).orAbsent()},
+	},
+	// Both B513 operation 04 readings start with the address.
+	0x13: {0x04: {wordAt("address", 3)}},
+	0x14: {0x05: {byteAt("register", 3), byteAt("feedback_flags", 4), opaqueAt("value", 5, 2)}},
+	0x1a: {0x04: {byteAt("sequence", 3)}},
+	0x1b: {
+		0x06: {byteAt("raw_a", 3), byteAt("raw_b", 4), byteAt("raw_c", 5)},
+		0x07: replyFeedbackOnly, 0x09: replyFeedbackOnly, 0x0a: replyFeedbackOnly, 0x0d: replyFeedbackOnly, 0x0e: replyFeedbackOnly,
+		0x08: {byteAt("block_feedback", 3).named(map[uint64]string{0: "rejected", 0x33: "block-unavailable", 0x55: "accepted", 0xaa: "protected"}, "")},
+		0x0c: {byteAt("state", 3).named(map[uint64]string{0: "hardware-init", 1: "wait-programming-request", 2: "check-application-crc", 3: "preparation", 4: "active", 5: "application-running"}, "")},
+	},
+	0x20: {
+		0x01: {byteAt("status", 3)},
+		0x05: {byteAt("status", 3), byteAt("version", 4), byteAt("maximum_block_length", 5), byteAt("maximum_variable_count", 6),
+			byteAt("current_variable_count", 7), byteAt("maximum_block_count", 8), byteAt("current_block_count", 9), byteAt("error_code", 10)},
+		0x07: {longAt("reserved_identifier", 3), wordAt("reserved_offset", 7), restAt("data", 9).orAbsent()},
+	},
+	0x16: {
+		0x03: {opaqueAt("network_id", 3, 2), byteAt("channel", 5)},
+		0x0f: {feedbackAt(3, "rejected"), restAt("time_and_date", 4)},
+		0x11: {byteAt("version", 3), byteAt("build", 4), byteAt("total_energies", 5), byteAt("days", 6), byteAt("daily_energies", 7),
+			byteAt("months", 8), byteAt("monthly_energies", 9), byteAt("years", 10), byteAt("yearly_energies", 11)},
+		0x12: replyFlags(3, "request_not_supported", "energy_type_not_available", "operation_mode_not_available"),
+		// The type and scale of the second word are not established.
+		0x14: {byteAt("status", 3), floatAt("power", 4).in("W"), restAt("second_word", 8).orAbsent()},
+		0x19: replyFeedbackOnly,
+		0x1a: {longAt("yield", 3).in("kWh")},
+	},
+	// The operation is the first request byte. An event reply echoes no selector.
+	0x24: {
+		0x00: {floatAt("value", 3)},
+		0x01: replyDescriptionHeader,
+		0x03: {byteAt("parameter_config", 3), timeAt("start1", 4, replyTime10), timeAt("stop1", 5, replyTime10), timeAt("start2", 6, replyTime10),
+			timeAt("stop2", 7, replyTime10), timeAt("start3", 8, replyTime10), timeAt("stop3", 9, replyTime10)},
+		0x04: {byteAt("feedback", 3).named(map[uint64]string{0: "success"}, "failure")},
+		0x07: append(slices.Clone(replyDescriptionHeader), restAt("data", 6).orAbsent()),
+		0x08: {byteAt("zone_binding", 3), byteAt("special_function_status", 4), byteAt("heating_mode", 5), byteAt("cooling_mode", 6),
+			byteAt("status_info", 7), byteAt("frost_protection", 8), byteAt("heating_temperature", 9), byteAt("cooling_temperature", 10)},
+		0x09: replyEventTimes, 0x0b: replyEventTimes,
+	},
+	0x25: {
+		0x00: {byteAt("layer", 3), wordAt("radio_domain", 4), byteAt("sender_role", 7), byteAt("receiver_role", 8), byteAt("request_id", 9)},
+		0x01: {restAt("data", 3)},
+		0x02: {restAt("data", 3)},
+	},
+	// The meaning of the operation 03 byte is not established.
+	0x31: {0x01: {feedbackAt(3, "not-accepted")}, 0x03: {opaqueAt("uninterpreted", 3, 1)}},
+	// B555 replies carry no service prefix: position 0 is the status byte.
+	0x55: {
+		0x00: {byteAt("flags", 0)},
+		0xa3: {byteAt("status", 0).named(map[uint64]string{0: "available", 3: "unavailable"}, ""), byteAt("maximum_slots", 1),
+			byteAt("time_resolution", 2).in("min"), byteAt("setpoint_step", 3), byteAt("setpoint_unit", 4), byteAt("setpoint_count", 5),
+			byteAt("minimum_temperature", 6).in("°C"), byteAt("maximum_temperature", 7).in("°C"), byteAt("time_program_mode", 8)},
+		0xa6: {byteAt("status", 0).named(map[uint64]string{0: "accepted", 1: "illegal-request", 2: "write-response-unknown",
+			3: "not-supported", 4: "preceding-slot-empty", 5: "slots-not-ascending", 6: "validation-failure", 7: "different-initiator"}, "unknown-failure")},
+	},
 	0x04: {
 		0x00: {byteAt("clock_state", 3), bcdAt("second", 4), bcdAt("minute", 5), bcdAt("hour", 6), bcdAt("day", 7), bcdAt("month", 8), bcdAt("weekday", 9), bcdAt("year", 10),
 			{name: "outside_temperature", position: 11, width: 2, codec: replyOutside, factor: 1.0 / 256, unit: "°C"}},
@@ -204,6 +334,9 @@ var replyOperationLayouts = map[byte]map[byte][]replyLayout{
 	},
 	// Class 02 has a competing reading, which typedViews returns beside these.
 	0x11: {
+		0x0f: {byteAt("zone_binding", 3), byteAt("special_function", 4), byteAt("heating_mode", 5), byteAt("status_flags", 6),
+			halfAt("wish_temperature", 7), byteAt("quick_veto_hour", 8), byteAt("quick_veto_minute", 9), byteAt("event_end_hour", 10),
+			byteAt("event_end_minute", 11)},
 		0x01: replyCompressorData,
 		0x02: {byteAt("status_info", 3), halfAt("ch_setpoint_lower_limit", 4), halfAt("ch_setpoint_upper_limit", 5),
 			halfAt("dhw_setpoint_lower_limit", 6), halfAt("dhw_setpoint_upper_limit", 7), halfAt("dhw_setpoint", 8)},

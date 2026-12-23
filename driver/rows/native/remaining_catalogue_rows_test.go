@@ -265,7 +265,8 @@ func TestRemainingRepliesSayWhyNoValueFollows(t *testing.T) {
 		{"other service in the reply", "B505", replyReasonPrefix, []byte{0xb5, 0x06, 0x30, 0x01}},
 		{"limit words with a tail", "B531", replyReasonExtent, []byte{0xb5, 0x31, 0x02, 1, 0, 2, 0, 3}},
 		{"one limit word", "B531", replyReasonShort, []byte{0xb5, 0x31, 0x02, 1, 0}},
-		{"position not stated", "B507", replyReasonPosition, []byte{0xb5, 0x07, 0x06, 1}},
+		// B507 operation 06 has stated positions; no page states one for B511 operation 03.
+		{"position not stated", "B511", replyReasonPosition, []byte{0xb5, 0x11, 0x03, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := remainingInput(tc.service, tc.logical)

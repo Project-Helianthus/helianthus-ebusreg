@@ -27,7 +27,8 @@ const instanceMethodsKey = "methods"
 
 var instanceMethodNames = []string{
 	"invoke",
-	"set_boiler_config", "set_circuit_config", "set_dhw_time_program", "set_system_config", "set_zone_config", "set_zone_time_program",
+	"set_boiler_config", "set_circuit_config", "set_circulation_time_program", "set_dhw_time_program", "set_silent_time_program",
+	"set_system_config", "set_zone_config", "set_zone_time_program",
 	"vaillant_capabilities", "vaillant_error_history", "vaillant_errors", "vaillant_errors_history",
 	"vaillant_live_monitor", "vaillant_live_monitor_session", "vaillant_service_current", "vaillant_service_history",
 }
@@ -325,16 +326,10 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 					t.Errorf("%s returned\n%v, recorded\n%v", arguments, got, want)
 				}
 			}
-			// Only a schedule write goes on in the background: it reads the program back.
-			background := strings.HasSuffix(recorded.method, "_time_program")
+			// Every frame, the read-back of a schedule write included, is sent when the call returns.
 			var frames []string
-			for deadline := time.Now().Add(steppedRefreshWatchdog); ; time.Sleep(time.Millisecond) {
-				for _, frame := range retainedCallsFrames(f.built) {
-					frames = append(frames, strings.ReplaceAll(frame, " ", "/"))
-				}
-				if !background || len(frames) >= len(recorded.frames) || time.Now().After(deadline) {
-					break
-				}
+			for _, frame := range retainedCallsFrames(f.built) {
+				frames = append(frames, strings.ReplaceAll(frame, " ", "/"))
 			}
 			if !slices.Equal(frames, recorded.frames) {
 				t.Errorf("sent %v, recorded %v", frames, recorded.frames)
@@ -342,7 +337,8 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 		})
 	}
 	for _, method := range instanceMethodNames {
-		if !covered[method] {
+		// The circulation and silent writes have no old field to compare with.
+		if !covered[method] && method != "set_circulation_time_program" && method != "set_silent_time_program" {
 			t.Errorf("no recorded behaviour of %s", method)
 		}
 	}
@@ -559,14 +555,16 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 	f.admit(t, 0x31, 0x36)
 	required := map[string]map[string]any{
-		"set_boiler_config":     {"field": "heating_partial_load_power", "value": "20"},
-		"set_system_config":     {"field": "room_humidity_limit_maximum", "value": "55"},
-		"set_circuit_config":    {"index": 1, "field": "circuit_heating_curve_factor", "value": "1.2"},
-		"set_zone_config":       {"index": 1, "field": "zone_quick_veto_time", "value": "1"},
-		"set_zone_time_program": {"zone": 0, "weekday": 1, "slots": "[]"},
-		"set_dhw_time_program":  {"weekday": 1, "slots": "[]"},
-		"invoke":                {"address": 8, "plane": "system", "method": "get_register"},
-		"vaillant_live_monitor": {"action": "read"},
+		"set_boiler_config":            {"field": "heating_partial_load_power", "value": "20"},
+		"set_system_config":            {"field": "room_humidity_limit_maximum", "value": "55"},
+		"set_circuit_config":           {"index": 1, "field": "circuit_heating_curve_factor", "value": "1.2"},
+		"set_zone_config":              {"index": 1, "field": "zone_quick_veto_time", "value": "1"},
+		"set_zone_time_program":        {"kind": "heating", "zone": 0, "weekday": 1, "slots": "[]"},
+		"set_dhw_time_program":         {"weekday": 1, "slots": "[]"},
+		"set_circulation_time_program": {"weekday": 1, "slots": "[]"},
+		"set_silent_time_program":      {"weekday": 1, "slots": "[]"},
+		"invoke":                       {"address": 8, "plane": "system", "method": "get_register"},
+		"vaillant_live_monitor":        {"action": "read"},
 	}
 	refuse := func(method, name string, arguments []byte) {
 		t.Helper()
@@ -627,8 +625,10 @@ func TestInstanceMethodsAcceptTheCoercedArgumentsOfTheOldFields(t *testing.T) {
 		{"set_zone_config", `{"index":1.0,"field":"zone_quick_veto_time","value":2.0}`, `{"index":1,"field":"zone_quick_veto_time","value":"2"}`},
 		{"set_system_config", `{"field":"room_humidity_limit_maximum","value":55}`, `{"field":"room_humidity_limit_maximum","value":"55"}`},
 		{"set_boiler_config", `{"field":"maximum_heating_flow_temperature_setpoint","value":70}`, `{"field":"maximum_heating_flow_temperature_setpoint","value":"70"}`},
-		{"set_zone_time_program", `{"zone":0.0,"weekday":9.0,"slots":"[]"}`, `{"zone":0,"weekday":9,"slots":"[]"}`},
+		{"set_zone_time_program", `{"kind":"cooling","zone":0.0,"weekday":9.0,"slots":"[]"}`, `{"kind":"cooling","zone":0,"weekday":9,"slots":"[]"}`},
 		{"set_dhw_time_program", `{"weekday":9.0,"slots":"[]"}`, `{"weekday":9,"slots":"[]"}`},
+		{"set_circulation_time_program", `{"weekday":9.0,"slots":"[]"}`, `{"weekday":9,"slots":"[]"}`},
+		{"set_silent_time_program", `{"weekday":9.0,"slots":"[]"}`, `{"weekday":9,"slots":"[]"}`},
 		{"invoke", `{"address":21.0,"plane":"system","method":"get_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15}}`, `{"address":21,"plane":"system","method":"get_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15}}`},
 	} {
 		t.Run(tc.method+" "+tc.coerced, func(t *testing.T) {
@@ -652,8 +652,10 @@ var busMethodCalls = []struct{ method, arguments string }{
 	{"set_system_config", `{"field":"room_humidity_limit_maximum","value":"55"}`},
 	{"set_circuit_config", `{"index":1,"field":"circuit_heating_curve_factor","value":"1.2"}`},
 	{"set_zone_config", `{"index":1,"field":"heating_zone_room_manual_temperature_setpoint","value":"20.5"}`},
-	{"set_zone_time_program", `{"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"}`},
+	{"set_zone_time_program", `{"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"}`},
 	{"set_dhw_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
+	{"set_circulation_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
+	{"set_silent_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
 	{"invoke", `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`},
 	{"vaillant_errors", `{}`},
 	{"vaillant_errors_history", `{}`},
@@ -722,6 +724,7 @@ func TestInstanceMethodsNeverReachAReplacementInstance(t *testing.T) {
 		"set_boiler_config": refusedField, "set_system_config": refusedField,
 		"set_circuit_config": refusedWrite, "set_zone_config": refusedWrite,
 		"set_zone_time_program": refusedSchedule, "set_dhw_time_program": refusedSchedule,
+		"set_circulation_time_program": refusedSchedule, "set_silent_time_program": refusedSchedule,
 		"invoke":                   `{"error":{"category":"INVALID","code":"INVALID_PAYLOAD","message":"source selection not active: ebus: payload does not match expected schema"},"ok":false,"result":null}`,
 		"vaillant_errors":          transportDown,
 		"vaillant_service_current": transportDown,
@@ -797,7 +800,7 @@ func TestInstanceWriteMethodsFollowAnAdmittedZeroSource(t *testing.T) {
 				t.Errorf("admitted zero source sent %v, want frames from 0x00 only", frames)
 			}
 
-			// A schedule write reads the program back after it returned, so withdraw on a fresh instance.
+			// Withdraw on a fresh instance, without the state of the first write.
 			f = newMethodFixture(t, []byte{0x15}, "XCTL0")
 			f.admit(t, 0x00, 0x05)
 			if err := f.built.factory.Withdraw(f.built.key); err != nil {
@@ -813,8 +816,8 @@ func TestInstanceWriteMethodsFollowAnAdmittedZeroSource(t *testing.T) {
 			}
 		})
 	}
-	if writes != 7 {
-		t.Fatalf("covered %d write methods, want 7", writes)
+	if writes != 9 {
+		t.Fatalf("covered %d write methods, want 9", writes)
 	}
 }
 
@@ -950,25 +953,25 @@ set_system_config | invalid value | - | 15 | XCTL0 | {"field":"maintenance_date"
 set_system_config | invalid value | - | 15 | XCTL0 | {"field":"flow","value":"1"} |  | {"error":"unknown system field \"flow\" (allowed: adaptive_heating_curve_enabled, dhw_flow_temperature_setpoint_maximum, dhw_outdoor_bivalence_temperature_limit, heating_flow_temperature_setpoint_maximum_at_heat_pump_fault, heating_outdoor_bivalence_temperature_limit, installer_access_code, installer_name, installer_phone_number, maintenance_date, room_humidity_limit_maximum): ebus: payload does not match expected schema","success":false}
 set_system_config | write refused | refuse write | 15 | XCTL0 | {"field":"room_humidity_limit_maximum","value":"55"} | 31>15/b524:020100000e003700 31>15/b524:020100000e003700 31>15/b524:020100000e003700 | {"error":"b524 write failed: bus send timeout: ebus: no response within timeout window","success":false}
 set_system_config | source not admitted | unadmitted | 15 | XCTL0 | {"field":"flow","value":"1"} |  | {"error":"source selection not active","success":false}
-set_zone_time_program | success | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":true}
-set_zone_time_program | read-back mismatch | stuck | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":true}
-set_zone_time_program | slot refused | refuse slot | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":false,"error_code":6,"error_description":"validation failure","slot_index":0}],"success":false}
-set_zone_time_program | write refused | refuse write | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":false,"error_code":255,"error_description":"b555 timer write: no response","slot_index":0}],"success":false}
-set_zone_time_program | invalid weekday | - | 15 | XCTL0 | {"zone":0,"weekday":7,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"weekday must be 0-6","slot_results":[],"success":false}
-set_zone_time_program | invalid hour | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":25,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 | {"error":"slot 0: start_hour 25 out of range 0-24","slot_results":[],"success":false}
-set_zone_time_program | no slots | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[]"} |  | {"error":"slots array must not be empty","slot_results":[],"success":false}
-set_zone_time_program | null slots | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"null"} |  | {"error":"slots array must not be empty","slot_results":[],"success":false}
-set_zone_time_program | slots not JSON | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"monday"} |  | {"error":"invalid slots JSON: invalid character 'm' looking for beginning of value","slot_results":[],"success":false}
-set_zone_time_program | slots not a list | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"{}"} |  | {"error":"invalid slots JSON: json: cannot unmarshal object into Go value of type []map[string]interface {}","slot_results":[],"success":false}
-set_zone_time_program | fractional hour | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":20.5,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"slot 0: end_hour must be an integer, got 20.5","slot_results":[],"success":false}
-set_zone_time_program | missing minute | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":1}]"} |  | {"error":"slot 0: start_minute is required","slot_results":[],"success":false}
-set_zone_time_program | text temperature | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":\"20\"}]"} |  | {"error":"slot 0: temperature_c must be a number","slot_results":[],"success":false}
-set_zone_time_program | no temperature | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} |  | {"error":"slot 0: temperature_c is required","slot_results":[],"success":false}
-set_zone_time_program | two slots | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5},{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 | {"error":"slot count 2 exceeds max_slots 1","slot_results":[],"success":false}
-set_zone_time_program | source not admitted | unadmitted | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"source selection not active","slot_results":[],"success":false}
-set_zone_time_program | slots not JSON without a source | unadmitted | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"x"} |  | {"error":"invalid slots JSON: invalid character 'x' looking for beginning of value","slot_results":[],"success":false}
+set_zone_time_program | success | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":true}
+set_zone_time_program | read-back mismatch | stuck | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":"B555 time program read back differs from the request","slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":false}
+set_zone_time_program | slot refused | refuse slot | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":false,"error_code":6,"error_description":"validation failure","slot_index":0}],"success":false}
+set_zone_time_program | write refused | refuse write | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 31>15/b555:a60000020001051e1500cd00 31>15/b555:a30000 31>15/b555:a40000 31>15/b555:a500000200 | {"error":null,"slot_results":[{"accepted":false,"error_code":255,"error_description":"b555 timer write: no response","slot_index":0}],"success":false}
+set_zone_time_program | invalid weekday | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":7,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"weekday must be 0-6","slot_results":[],"success":false}
+set_zone_time_program | invalid hour | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":25,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 | {"error":"slot 0: start_hour 25 out of range 0-24","slot_results":[],"success":false}
+set_zone_time_program | no slots | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[]"} |  | {"error":"slots array must not be empty","slot_results":[],"success":false}
+set_zone_time_program | null slots | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"null"} |  | {"error":"slots array must not be empty","slot_results":[],"success":false}
+set_zone_time_program | slots not JSON | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"monday"} |  | {"error":"invalid slots JSON: invalid character 'm' looking for beginning of value","slot_results":[],"success":false}
+set_zone_time_program | slots not a list | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"{}"} |  | {"error":"invalid slots JSON: json: cannot unmarshal object into Go value of type []map[string]interface {}","slot_results":[],"success":false}
+set_zone_time_program | fractional hour | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":20.5,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"slot 0: end_hour must be an integer, got 20.5","slot_results":[],"success":false}
+set_zone_time_program | missing minute | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":1}]"} |  | {"error":"slot 0: start_minute is required","slot_results":[],"success":false}
+set_zone_time_program | text temperature | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":\"20\"}]"} |  | {"error":"slot 0: temperature_c must be a number","slot_results":[],"success":false}
+set_zone_time_program | no temperature | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} |  | {"error":"slot 0: temperature_c is required","slot_results":[],"success":false}
+set_zone_time_program | two slots | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5},{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} | 31>15/b555:a30000 | {"error":"slot count 2 exceeds max_slots 1","slot_results":[],"success":false}
+set_zone_time_program | source not admitted | unadmitted | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"} |  | {"error":"source selection not active","slot_results":[],"success":false}
+set_zone_time_program | slots not JSON without a source | unadmitted | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"x"} |  | {"error":"invalid slots JSON: invalid character 'x' looking for beginning of value","slot_results":[],"success":false}
 set_dhw_time_program | success | - | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 31>15/b555:a6ff02060001051e1500ffff 31>15/b555:a3ff02 31>15/b555:a4ff02 31>15/b555:a5ff020600 | {"error":null,"slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":true}
-set_dhw_time_program | read-back mismatch | stuck | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 31>15/b555:a6ff02060001051e1500ffff 31>15/b555:a3ff02 31>15/b555:a4ff02 31>15/b555:a5ff020600 | {"error":null,"slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":true}
+set_dhw_time_program | read-back mismatch | stuck | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 31>15/b555:a6ff02060001051e1500ffff 31>15/b555:a3ff02 31>15/b555:a4ff02 31>15/b555:a5ff020600 | {"error":"B555 time program read back differs from the request","slot_results":[{"accepted":true,"error_code":0,"error_description":"accepted","slot_index":0}],"success":false}
 set_dhw_time_program | slot refused | refuse slot | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 31>15/b555:a6ff02060001051e1500ffff 31>15/b555:a3ff02 31>15/b555:a4ff02 31>15/b555:a5ff020600 | {"error":null,"slot_results":[{"accepted":false,"error_code":6,"error_description":"validation failure","slot_index":0}],"success":false}
 set_dhw_time_program | write refused | refuse write | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 31>15/b555:a6ff02060001051e1500ffff 31>15/b555:a3ff02 31>15/b555:a4ff02 31>15/b555:a5ff020600 | {"error":null,"slot_results":[{"accepted":false,"error_code":255,"error_description":"b555 timer write: no response","slot_index":0}],"success":false}
 set_dhw_time_program | invalid weekday | - | 15 | XCTL0 | {"weekday":7,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} |  | {"error":"weekday must be 0-6","slot_results":[],"success":false}
@@ -984,8 +987,8 @@ set_dhw_time_program | no temperature | - | 15 | XCTL0 | {"weekday":6,"slots":"[
 set_dhw_time_program | two slots | - | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0},{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} | 31>15/b555:a3ff02 | {"error":"slot count 2 exceeds max_slots 1","slot_results":[],"success":false}
 set_dhw_time_program | source not admitted | unadmitted | 15 | XCTL0 | {"weekday":6,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"} |  | {"error":"source selection not active","slot_results":[],"success":false}
 set_dhw_time_program | slots not JSON without a source | unadmitted | 15 | XCTL0 | {"weekday":6,"slots":"x"} |  | {"error":"invalid slots JSON: invalid character 'x' looking for beginning of value","slot_results":[],"success":false}
-set_zone_time_program | zone out of range | - | 15 | XCTL0 | {"zone":3,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20}]"} |  | {"error":"zone must be 0-2","slot_results":[],"success":false}
-set_zone_time_program | temperature out of range | - | 15 | XCTL0 | {"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":35}]"} | 31>15/b555:a30000 | {"error":"slot 0: temperature_c 35.0 out of range [5, 30]","slot_results":[],"success":false}
+set_zone_time_program | zone out of range | - | 15 | XCTL0 | {"kind":"heating","zone":3,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20}]"} |  | {"error":"zone must be 0-2","slot_results":[],"success":false}
+set_zone_time_program | temperature out of range | - | 15 | XCTL0 | {"kind":"heating","zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":35}]"} | 31>15/b555:a30000 | {"error":"slot 0: temperature_c 35.0 out of range [5, 30]","slot_results":[],"success":false}
 invoke | set_ext_register | - | 15 | XCTL0 | {"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}} | 31>15/b524:020102000f000000a03f | {"error":null,"ok":true,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":2,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}
 invoke | set_ext_register at the boiler | - | 15 | XCTL0 | {"address":8,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}} | 31>08/b524:020102000f000000a03f | {"error":null,"ok":true,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":2,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}
 invoke | set_ext_register remote opcode | - | 15 | XCTL0 | {"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":6,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}} | 31>15/b524:060102000f000000a03f | {"error":null,"ok":true,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":6,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}

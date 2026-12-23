@@ -7,33 +7,46 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 )
 
-func (p *vaillantSemanticPoller) SetZoneTimeProgram(ctx context.Context, zone int, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
-	return p.setZoneTimeProgram(ctx, zone, weekday, slots)
+// SetZoneTimeProgram writes a weekday of the heating or cooling program of a zone.
+func (p *vaillantSemanticPoller) SetZoneTimeProgram(ctx context.Context, kind string, zone, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+	return p.setZoneTimeProgram(ctx, kind, zone, weekday, slots)
 }
 
+// SetDhwTimeProgram writes a weekday of the hot-water program.
 func (p *vaillantSemanticPoller) SetDhwTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
-	return p.setDhwTimeProgram(ctx, weekday, slots)
+	return p.writeTimeProgram(ctx, dhwTimeProgram, weekday, slots)
 }
 
-// refreshScheduleForProgram rereads one weekday of a program after a write
-// and hands it to the publication owner.
-func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, zone, hc, weekday byte) {
-	if p == nil || p.bus == nil || !p.publishing() {
-		return
+// SetCirculationTimeProgram writes a weekday of the circulation pump program.
+func (p *vaillantSemanticPoller) SetCirculationTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+	return p.writeTimeProgram(ctx, circulationTimeProgram, weekday, slots)
+}
+
+// SetSilentTimeProgram writes a weekday of the silent mode program.
+func (p *vaillantSemanticPoller) SetSilentTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+	return p.writeTimeProgram(ctx, silentTimeProgram, weekday, slots)
+}
+
+// refreshScheduleForProgram rereads one weekday of a program after a write,
+// hands it to the publication owner and returns it. read is false unless the
+// controller stated the number of periods of the day and each one was read.
+func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, zone, hc, weekday byte) (timerSlots []vaillantScheduleTimerSlot, read bool) {
+	if p == nil || p.bus == nil {
+		return nil, false
 	}
 
 	p.mu.Lock()
 	controller := p.controller
 	p.mu.Unlock()
 	if controller == 0 {
-		return
+		return nil, false
 	}
 
 	target, witness := p.thermalProgramWitness()
 	key := thermalProgramKey{zone, hc}
 	cfg := p.readB555Config(ctx, zone, hc)
 	if cfg == nil {
-		return
+		return nil, false
 	}
 	p.retainThermalProgramConfig(target, witness, key, cfg)
 
@@ -49,7 +62,6 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		slotCount = slotsPerDay[weekday]
 	}
 
-	var timerSlots []vaillantScheduleTimerSlot
 	for ss := 0; ss < slotCount; ss++ {
 		slot := p.readB555Timer(ctx, zone, hc, weekday, byte(ss))
 		if slot == nil {
@@ -57,8 +69,12 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		}
 		timerSlots = append(timerSlots, *slot)
 	}
+	read = int(weekday) < len(slotsPerDay) && len(timerSlots) == slotsPerDay[weekday]
 	if slotsPerDay != nil {
 		p.retainThermalProgramDay(target, witness, key, int(weekday), slotCount, timerSlots)
+	}
+	if !p.publishing() {
+		return timerSlots, read
 	}
 
 	hcName := b555HCNames[hc]
@@ -75,6 +91,7 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		Slots:   timerSlots,
 	}, slotsPerDay)
 	p.refreshThermalGraph()
+	return timerSlots, read
 }
 
 // readB555Config reads a B555 A3 config response for a zone+HC.

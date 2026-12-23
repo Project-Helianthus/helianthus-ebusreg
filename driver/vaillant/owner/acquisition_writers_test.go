@@ -22,8 +22,10 @@ func TestAcquisitionWritersForwardNativeValidation(t *testing.T) {
 		}
 	}
 
-	zone, zoneErr := a.SetZoneTimeProgram(ctx, 3, 2, nil)
+	zone, zoneErr := a.SetZoneTimeProgram(ctx, "heating", 3, 2, nil)
 	dhw, dhwErr := a.SetDhwTimeProgram(ctx, 7, nil)
+	circulation, circulationErr := a.SetCirculationTimeProgram(ctx, 7, nil)
+	silent, silentErr := a.SetSilentTimeProgram(ctx, 1, nil)
 	for _, tc := range []struct {
 		got  *output.MCPTimeProgramWriteResult
 		err  error
@@ -31,6 +33,8 @@ func TestAcquisitionWritersForwardNativeValidation(t *testing.T) {
 	}{
 		{zone, zoneErr, "zone must be 0-2"},
 		{dhw, dhwErr, "weekday must be 0-6"},
+		{circulation, circulationErr, "weekday must be 0-6"},
+		{silent, silentErr, "slots array must not be empty"},
 	} {
 		if tc.err != nil || !reflect.DeepEqual(tc.got, &output.MCPTimeProgramWriteResult{Error: tc.want}) {
 			t.Errorf("schedule refusal = %+v, %v, want %q", tc.got, tc.err, tc.want)

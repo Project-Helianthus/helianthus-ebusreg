@@ -565,6 +565,8 @@ var viewAttributes = [...]viewField{
 var viewMethods = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "ebus_v1_semantic_schedules_set_zone_time_program"}, "", "ebus_v1_semantic_schedules_set_zone_time_program", "TimeProgramWriteResult", "", "ebus_v1_semantic_schedules_set_zone_time_program", "data", ""},
 	{memberKey{Namespace: "ebusreg", Local: "ebus_v1_semantic_schedules_set_dhw_time_program"}, "", "ebus_v1_semantic_schedules_set_dhw_time_program", "TimeProgramWriteResult", "", "ebus_v1_semantic_schedules_set_dhw_time_program", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "ebus_v1_semantic_schedules_set_circulation_time_program"}, "", "ebus_v1_semantic_schedules_set_circulation_time_program", "TimeProgramWriteResult", "", "ebus_v1_semantic_schedules_set_circulation_time_program", "data", ""},
+	{memberKey{Namespace: "ebusreg", Local: "ebus_v1_semantic_schedules_set_silent_time_program"}, "", "ebus_v1_semantic_schedules_set_silent_time_program", "TimeProgramWriteResult", "", "ebus_v1_semantic_schedules_set_silent_time_program", "data", ""},
 }
 
 func isBusQueryRecord(goType string) bool {

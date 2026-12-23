@@ -340,13 +340,17 @@ func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistr
 		step          string
 		method        semdriver.MemberID
 		args, invalid string
+		// The requests and replies that read the written day back.
+		counts, slot, stored string
 	}{
 		{"write_zone_time_program", "ebus_v1_semantic_schedules_set_zone_time_program",
-			`{"zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0,"temperature_c":20.5}]}`,
-			`{"zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0}]}`},
+			`{"kind":"heating","zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0,"temperature_c":20.5}]}`,
+			`{"kind":"heating","zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0}]}`,
+			"a40000", "a500000200", "00051e1500cd00"},
 		{"write_dhw_time_program", "ebus_v1_semantic_schedules_set_dhw_time_program",
 			`{"weekday":6,"slots":[{"start_hour":7,"start_minute":0,"end_hour":9,"end_minute":30}]}`,
-			`{"zone":0,"weekday":6,"slots":[{"start_hour":7,"start_minute":0,"end_hour":9,"end_minute":30}]}`},
+			`{"zone":0,"weekday":6,"slots":[{"start_hour":7,"start_minute":0,"end_hour":9,"end_minute":30}]}`,
+			"a4ff02", "a5ff020600", "000700091effff"},
 	} {
 		t.Run(v.step, func(t *testing.T) {
 			receipt := results.record(t, v.step, "request", "success", "slot_results")
@@ -355,6 +359,8 @@ func compareScheduleWrites(t *testing.T, ctx context.Context, reg *replayRegistr
 			recordScheduleOutcome(&receipt.old, frozen, v.step)
 			wire.mu.Lock()
 			wire.replies[want] = []byte{0}
+			wire.replies[requestKey{want.source, want.target, want.primary, want.secondary, v.counts}] = hexBytes(t, "000101010101010100")
+			wire.replies[requestKey{want.source, want.target, want.primary, want.secondary, v.slot}] = hexBytes(t, v.stored)
 			wire.mu.Unlock()
 			invoke := waitMethod(t, ctx, reg, v.method)
 			before := len(wire.writes())

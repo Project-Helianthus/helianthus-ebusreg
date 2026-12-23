@@ -130,20 +130,44 @@ func (n *factoryDeviceNode) now() time.Time {
 	return n.route.Load().device.Now()
 }
 
-func (n *factoryDeviceNode) SetZoneTimeProgram(ctx context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+func (n *factoryDeviceNode) scheduleSource() (output.ScheduleSource, error) {
 	schedule := n.route.Load().schedule
 	if schedule == nil {
 		return nil, errors.New("time program device route is no longer admitted")
 	}
-	return schedule.SetZoneTimeProgram(ctx, zone, weekday, slots)
+	return schedule, nil
+}
+
+func (n *factoryDeviceNode) SetZoneTimeProgram(ctx context.Context, kind string, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	schedule, err := n.scheduleSource()
+	if err != nil {
+		return nil, err
+	}
+	return schedule.SetZoneTimeProgram(ctx, kind, zone, weekday, slots)
 }
 
 func (n *factoryDeviceNode) SetDhwTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-	schedule := n.route.Load().schedule
-	if schedule == nil {
-		return nil, errors.New("time program device route is no longer admitted")
+	schedule, err := n.scheduleSource()
+	if err != nil {
+		return nil, err
 	}
 	return schedule.SetDhwTimeProgram(ctx, weekday, slots)
+}
+
+func (n *factoryDeviceNode) SetCirculationTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	schedule, err := n.scheduleSource()
+	if err != nil {
+		return nil, err
+	}
+	return schedule.SetCirculationTimeProgram(ctx, weekday, slots)
+}
+
+func (n *factoryDeviceNode) SetSilentTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	schedule, err := n.scheduleSource()
+	if err != nil {
+		return nil, err
+	}
+	return schedule.SetSilentTimeProgram(ctx, weekday, slots)
 }
 
 func (d *factoryDevices) register(device owner.NativeDevice, schedule output.ScheduleSource) error {

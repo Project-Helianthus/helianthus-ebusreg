@@ -64,22 +64,42 @@ func (f *Factory) SetSystemConfig(key semdriver.InstanceKey, ctx context.Context
 	return acquired.SetSystemConfig(dispatch, fieldName, rawValue), nil
 }
 
-// SetZoneTimeProgram writes a weekday of a zone heating program on the running instance.
-func (f *Factory) SetZoneTimeProgram(key semdriver.InstanceKey, ctx context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+// SetZoneTimeProgram writes a weekday of the heating or cooling program of a zone
+// on the running instance. kind is "heating" or "cooling". Both temperatures are
+// written in tenths of a degree Celsius; that scale is confirmed for heating, and
+// for cooling it is the one the driver reads with.
+func (f *Factory) SetZoneTimeProgram(key semdriver.InstanceKey, ctx context.Context, kind string, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
 	acquired, dispatch, cancel, err := f.writeAcquisition(key, ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	return acquired.SetZoneTimeProgram(dispatch, zone, weekday, slots)
+	return acquired.SetZoneTimeProgram(dispatch, kind, zone, weekday, slots)
 }
 
 // SetDhwTimeProgram writes a weekday of the hot-water program on the running instance.
 func (f *Factory) SetDhwTimeProgram(key semdriver.InstanceKey, ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return f.writeDayProgram(key, ctx, weekday, slots, (*owner.Acquisition).SetDhwTimeProgram)
+}
+
+// SetCirculationTimeProgram writes a weekday of the circulation pump program on the running instance.
+func (f *Factory) SetCirculationTimeProgram(key semdriver.InstanceKey, ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return f.writeDayProgram(key, ctx, weekday, slots, (*owner.Acquisition).SetCirculationTimeProgram)
+}
+
+// SetSilentTimeProgram writes a weekday of the silent mode program on the running instance.
+func (f *Factory) SetSilentTimeProgram(key semdriver.InstanceKey, ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return f.writeDayProgram(key, ctx, weekday, slots, (*owner.Acquisition).SetSilentTimeProgram)
+}
+
+// writeDayProgram runs the write of a program that belongs to no zone.
+func (f *Factory) writeDayProgram(key semdriver.InstanceKey, ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot,
+	write func(*owner.Acquisition, context.Context, int, []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error),
+) (*output.MCPTimeProgramWriteResult, error) {
 	acquired, dispatch, cancel, err := f.writeAcquisition(key, ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	return acquired.SetDhwTimeProgram(dispatch, weekday, slots)
+	return write(acquired, dispatch, weekday, slots)
 }

@@ -206,8 +206,8 @@ func testIndexedDeviceMethods(t *testing.T) {
 			}
 		}
 	}
-	if len(bound.methods) != 8 {
-		t.Fatalf("registered %d device methods, want 8", len(bound.methods))
+	if len(bound.methods) != 10 {
+		t.Fatalf("registered %d device methods, want 10", len(bound.methods))
 	}
 	key := semdriver.MemberKey{Namespace: "ebusreg", Instance: bound.instance, Node: semdriver.NodeID(devices.nodes["device-a"].ref.ID)}
 	key.Local = "decode_vaillant_catalogue"
@@ -222,13 +222,23 @@ func testIndexedDeviceMethods(t *testing.T) {
 	}{
 		{
 			"ebus_v1_semantic_schedules_set_zone_time_program",
-			`{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`,
-			`{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`,
+			`{"kind":"cooling","zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`,
+			`{"kind":"cooling","zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`,
 		},
 		{
 			"ebus_v1_semantic_schedules_set_dhw_time_program",
 			`{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`,
 			`{"weekday":3,"slots":[{}]}`,
+		},
+		{
+			"ebus_v1_semantic_schedules_set_circulation_time_program",
+			`{"weekday":4,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`,
+			`{"weekday":4,"slots":[{}]}`,
+		},
+		{
+			"ebus_v1_semantic_schedules_set_silent_time_program",
+			`{"weekday":5,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`,
+			`{"weekday":5,"slots":[{}]}`,
 		},
 	} {
 		key.Local = tc.local
@@ -337,8 +347,10 @@ func TestEbusFactoryRefreshesDeviceCallbacks(t *testing.T) {
 		want  string
 	}{
 		{"retained_registers", "{}", "[]"},
-		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"kind":"cooling","zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`, `"success":true`},
 		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_circulation_time_program", `{"weekday":4,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_silent_time_program", `{"weekday":5,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`, `"success":true`},
 	}
 	callbacks := make([]semdriver.NativeMethod, 0, len(methods))
 	for _, tc := range methods {
@@ -362,34 +374,6 @@ func TestEbusFactoryRefreshesDeviceCallbacks(t *testing.T) {
 			t.Errorf("%s after authority correction = %s, %v", tc.local, value, err)
 		}
 	}
-}
-
-type indexedScheduleWriter struct {
-	t        *testing.T
-	admitted func() error
-}
-
-func (s indexedScheduleWriter) SetZoneTimeProgram(_ context.Context, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-	if zone != 1 || weekday != 2 || len(slots) != 1 || slots[0].TemperatureC == nil || *slots[0].TemperatureC != 20 {
-		s.t.Fatal("zone method changed its arguments")
-	}
-	return s.result()
-}
-
-func (s indexedScheduleWriter) SetDhwTimeProgram(_ context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-	if weekday != 3 || len(slots) != 1 || slots[0].TemperatureC != nil {
-		s.t.Fatal("DHW method changed its arguments")
-	}
-	return s.result()
-}
-
-func (s indexedScheduleWriter) result() (*output.MCPTimeProgramWriteResult, error) {
-	if s.admitted != nil {
-		if err := s.admitted(); err != nil {
-			return nil, err
-		}
-	}
-	return &output.MCPTimeProgramWriteResult{Success: true}, nil
 }
 
 func testIndexedRetainedRecords(t *testing.T) {

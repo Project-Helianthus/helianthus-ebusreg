@@ -266,7 +266,6 @@ type MCPSystemStatus struct {
 	Properties     *MCPSystemProperties `json:"properties,omitempty"`
 	Ventilation    *VentilationView     `json:"ventilation,omitempty"`
 	Catalogue      *FamilyCatalogue     `json:"catalogue,omitempty"`
-	history        *HistoryOwnerRecord
 	functionModule *FunctionModuleRecord
 	legacyPlanes   *LegacyPlaneRecord
 }

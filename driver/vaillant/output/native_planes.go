@@ -7,7 +7,6 @@ type HistorySlot struct {
 }
 
 // HistoryRead is one stock error-history or service-history reply.
-// Flag and category qualification is not derived from these bytes.
 type HistoryRead struct {
 	Kind           string        `json:"kind,omitempty"`
 	RequestedIndex *uint8        `json:"requested_index,omitempty"`
@@ -15,9 +14,8 @@ type HistoryRead struct {
 	ReturnedIndex  *uint8        `json:"returned_index,omitempty"`
 	Slots          []HistorySlot `json:"slots,omitempty"`
 	DecodeError    string        `json:"decode_error,omitempty"`
-	FlagsKnown     bool          `json:"flags_known,omitempty"`
-	CategoryKnown  bool          `json:"category_known,omitempty"`
-	Ambiguity      string        `json:"ambiguity,omitempty"`
+	// CategoryRecord marks a record of the category form in Raw, which has no index echo and no slots.
+	CategoryRecord bool `json:"category_record,omitempty"`
 }
 
 // HistoryStop is the first failing index of a history list.
@@ -37,71 +35,6 @@ type HistoryList struct {
 	Limit int           `json:"limit,omitempty"`
 	Items []HistoryRead `json:"items,omitempty"`
 	Stop  *HistoryStop  `json:"stop,omitempty"`
-}
-
-// HistoryFlagBit is one bit of an explicitly qualified history flag byte.
-type HistoryFlagBit struct {
-	Index    int    `json:"index"`
-	Name     string `json:"name,omitempty"`
-	Set      bool   `json:"set,omitempty"`
-	Reserved bool   `json:"reserved,omitempty"`
-}
-
-// HistoryFlagReading is a field-level history qualification supplied apart from a stock reply.
-type HistoryFlagReading struct {
-	Field         string           `json:"field,omitempty"`
-	Raw           []byte           `json:"raw,omitempty"`
-	Label         string           `json:"label,omitempty"`
-	Level         string           `json:"level,omitempty"`
-	Unresolved    bool             `json:"unresolved,omitempty"`
-	Qualification string           `json:"qualification,omitempty"`
-	Bits          []HistoryFlagBit `json:"bits,omitempty"`
-}
-
-// HistoryCategoryReading is one text-category alternative for an explicit variant.
-type HistoryCategoryReading struct {
-	Variant    string `json:"variant,omitempty"`
-	Raw        byte   `json:"raw"`
-	Label      string `json:"label,omitempty"`
-	Named      bool   `json:"named,omitempty"`
-	Labelled   bool   `json:"labelled,omitempty"`
-	Level      string `json:"level,omitempty"`
-	Unresolved bool   `json:"unresolved,omitempty"`
-	Ambiguity  string `json:"ambiguity,omitempty"`
-}
-
-// HistoryBranchComponent is one calendar cell state from an explicit branch input.
-type HistoryBranchComponent struct {
-	State string `json:"state,omitempty"`
-}
-
-// HistoryBranchReading is the branch selected from an explicit marker and components.
-type HistoryBranchReading struct {
-	Marker     uint8                    `json:"marker"`
-	State      string                   `json:"state,omitempty"`
-	Meaning    string                   `json:"meaning,omitempty"`
-	Complete   bool                     `json:"complete,omitempty"`
-	Components []HistoryBranchComponent `json:"components,omitempty"`
-}
-
-// HistoryOwnerRecord is the one history record both surfaces serve.
-type HistoryOwnerRecord struct {
-	Reads      []HistoryRead            `json:"reads,omitempty"`
-	List       *HistoryList             `json:"list,omitempty"`
-	Flags      []HistoryFlagReading     `json:"flags,omitempty"`
-	Categories []HistoryCategoryReading `json:"categories,omitempty"`
-	Branches   []HistoryBranchReading   `json:"branches,omitempty"`
-	Ambiguity  string                   `json:"ambiguity,omitempty"`
-}
-
-// GraphQL returns the history record served on the GraphQL surface.
-func (r HistoryOwnerRecord) GraphQL() HistoryOwnerRecord {
-	return cloneHistoryOwner(r)
-}
-
-// MCP returns the history record served on the MCP surface.
-func (r HistoryOwnerRecord) MCP() HistoryOwnerRecord {
-	return cloneHistoryOwner(r)
 }
 
 // ModuleReading is one raw function-module sensor, actuator or mixer value.
@@ -202,19 +135,6 @@ func (r LegacyPlaneRecord) MCP() LegacyPlaneRecord {
 	return cloneLegacyPlaneRecord(r)
 }
 
-// SetHistory stores the shared history record on the system record.
-func (s *SystemStatus) SetHistory(record *HistoryOwnerRecord) {
-	if s == nil {
-		return
-	}
-	s.history = cloneHistoryPtr(record)
-}
-
-// History returns the shared history record.
-func (s SystemStatus) History() *HistoryOwnerRecord {
-	return cloneHistoryPtr(s.history)
-}
-
 // SetFunctionModule stores the shared function-module record on the system record.
 func (s *SystemStatus) SetFunctionModule(record *FunctionModuleRecord) {
 	if s == nil {
@@ -241,19 +161,6 @@ func (s SystemStatus) LegacyPlanes() *LegacyPlaneRecord {
 	return cloneLegacyPlanePtr(s.legacyPlanes)
 }
 
-// SetHistory stores the shared history record on the MCP system record.
-func (s *MCPSystemStatus) SetHistory(record *HistoryOwnerRecord) {
-	if s == nil {
-		return
-	}
-	s.history = cloneHistoryPtr(record)
-}
-
-// History returns the MCP shared history record.
-func (s MCPSystemStatus) History() *HistoryOwnerRecord {
-	return cloneHistoryPtr(s.history)
-}
-
 // SetFunctionModule stores the shared function-module record on the MCP system record.
 func (s *MCPSystemStatus) SetFunctionModule(record *FunctionModuleRecord) {
 	if s == nil {
@@ -278,119 +185,6 @@ func (s *MCPSystemStatus) SetLegacyPlanes(record *LegacyPlaneRecord) {
 // LegacyPlanes returns the MCP shared legacy-plane record.
 func (s MCPSystemStatus) LegacyPlanes() *LegacyPlaneRecord {
 	return cloneLegacyPlanePtr(s.legacyPlanes)
-}
-
-func cloneHistoryPtr(in *HistoryOwnerRecord) *HistoryOwnerRecord {
-	if in == nil {
-		return nil
-	}
-	out := cloneHistoryOwner(*in)
-	return &out
-}
-
-func cloneHistoryOwner(in HistoryOwnerRecord) HistoryOwnerRecord {
-	out := in
-	out.Reads = cloneHistoryReads(in.Reads)
-	out.List = cloneHistoryList(in.List)
-	out.Flags = cloneHistoryFlags(in.Flags)
-	out.Categories = cloneHistoryCategories(in.Categories)
-	out.Branches = cloneHistoryBranches(in.Branches)
-	return out
-}
-
-func cloneHistoryReads(in []HistoryRead) []HistoryRead {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]HistoryRead, len(in))
-	for i, item := range in {
-		out[i] = item
-		out[i].Raw = append([]byte(nil), item.Raw...)
-		out[i].RequestedIndex = cloneByte(item.RequestedIndex)
-		out[i].ReturnedIndex = cloneByte(item.ReturnedIndex)
-		out[i].Slots = cloneHistorySlots(item.Slots)
-	}
-	return out
-}
-
-func cloneHistorySlots(in []HistorySlot) []HistorySlot {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]HistorySlot, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneHistoryList(in *HistoryList) *HistoryList {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	out.Items = cloneHistoryReads(in.Items)
-	out.Stop = cloneHistoryStop(in.Stop)
-	return &out
-}
-
-func cloneHistoryStop(in *HistoryStop) *HistoryStop {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	out.Raw = append([]byte(nil), in.Raw...)
-	out.ReturnedIndex = cloneByte(in.ReturnedIndex)
-	out.Slots = cloneHistorySlots(in.Slots)
-	if in.DecodedSlot != nil {
-		value := *in.DecodedSlot
-		out.DecodedSlot = &value
-	}
-	return &out
-}
-
-func cloneHistoryFlags(in []HistoryFlagReading) []HistoryFlagReading {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]HistoryFlagReading, len(in))
-	for i, item := range in {
-		out[i] = item
-		out[i].Raw = append([]byte(nil), item.Raw...)
-		if len(item.Bits) > 0 {
-			out[i].Bits = append([]HistoryFlagBit(nil), item.Bits...)
-		}
-	}
-	return out
-}
-
-func cloneHistoryCategories(in []HistoryCategoryReading) []HistoryCategoryReading {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]HistoryCategoryReading, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneHistoryBranches(in []HistoryBranchReading) []HistoryBranchReading {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]HistoryBranchReading, len(in))
-	for i, item := range in {
-		out[i] = item
-		if len(item.Components) > 0 {
-			out[i].Components = append([]HistoryBranchComponent(nil), item.Components...)
-		}
-	}
-	return out
-}
-
-func cloneByte(in *uint8) *uint8 {
-	if in == nil {
-		return nil
-	}
-	value := *in
-	return &value
 }
 
 func cloneFunctionModulePtr(in *FunctionModuleRecord) *FunctionModuleRecord {

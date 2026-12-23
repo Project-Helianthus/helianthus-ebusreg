@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Report the bus access totals of the adapter multiplexer in
+  `AdapterTxnSnapshot`: `SessionDiscontinuities`, `UpstreamReconnects`,
+  `ContendedSelections` (`gateway`, `external`), `RetainedBids` (`granted`,
+  `not_granted`), `StartHandoffs` by initiator and `ResponderEvents` (`late`,
+  `stage_discard`, `stale`, `window_send`, `nack`, `retransmit`, `competing`).
+  `CumulativeActiveTxnSnapshot` keeps them across replaced generations and
+  returns the last totals without a running adapter; the entry of an external
+  session in `SessionDiscontinuities` ends with its session. This requires the
+  `helianthus-ebusgo` version that counts them.
 - A one-day holiday, a one-day bank holiday, a ventilation boost and a cylinder
   boost that a circuit, zone or hot-water special-function register reports now
   feed `thermal.overrun.one_day_away`, `thermal.overrun.one_day_at_home`,

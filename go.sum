@@ -1,5 +1,5 @@
-github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261214191310-1c5b6086d997 h1:nla7G0JN43tGFqvLXO2N8m9CmhTEJyo3T3EMravQvYk=
-github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261214191310-1c5b6086d997/go.mod h1:Qz5elrQ4VCJ+A/S63iYtu03l4CQHKMb18ZdyV09nfiw=
+github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261223045851-748934c9cba3 h1:DQLdUHX0JK6HhfSk8FtMvGRb07d/vkOqI0suaCjNQ8E=
+github.com/Project-Helianthus/helianthus-ebusgo v0.5.1-0.20261223045851-748934c9cba3/go.mod h1:Qz5elrQ4VCJ+A/S63iYtu03l4CQHKMb18ZdyV09nfiw=
 github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261223054555-6d0cb51370cb h1:KgIAGEZ1lpGr/PU0wRCWxMfOA6IyyLLqB1M1sq0veG8=
 github.com/Project-Helianthus/helianthus-semreg v0.0.0-20261223054555-6d0cb51370cb/go.mod h1:Nk9VAXLA7iJBXbWPRL6s5+DWqc2OJkUzg8zdlDdUdes=
 golang.org/x/sys v0.30.0 h1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=

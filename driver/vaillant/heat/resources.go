@@ -92,8 +92,10 @@ type graphIndex struct {
 	valves       map[byte]semreg.ResourceID
 	// pumps is keyed by the instance of the circuit that contains the pump. A
 	// pump is not a system member: it belongs to its circuit.
-	pumps   map[byte]semreg.ResourceID
-	members []memberRef
+	pumps map[byte]semreg.ResourceID
+	// sensorStores is keyed by the name of the store.
+	sensorStores map[string]semreg.ResourceID
+	members      []memberRef
 }
 
 type originStamp struct {
@@ -282,7 +284,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	index := graphIndex{
 		root: rootID, rootEvidence: root.evidence,
 		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{}, valves: map[byte]semreg.ResourceID{},
-		pumps: map[byte]semreg.ResourceID{},
+		pumps: map[byte]semreg.ResourceID{}, sensorStores: map[string]semreg.ResourceID{},
 	}
 	index.system = list.add(positioned("system", "resource.thermal_system", semreg.AnchorFunction, parent, groupSlot(0, 0)))
 	if root.role == "generator" {
@@ -298,6 +300,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 	addZones(&list, &index, statement.Zones, parent)
 	addCircuits(&list, &index, statement.Circuits, statement.ControllerReadings, parent)
 	addCylinders(&list, &index, statement.Cylinders, parent)
+	addSensorStores(&list, &index, statement.ControllerReadings, parent)
 	if statement.HotWater {
 		slot := groupSlot(1, 0)
 		id := list.add(positioned("hot-water", "resource.domestic_hot_water", semreg.AnchorFunction, parent, slot))
@@ -346,7 +349,13 @@ func addCircuits(list *resourceList, index *graphIndex, circuits []Circuit, read
 
 func reportsPumpRunningTime(readings []DHWReading, instance byte) bool {
 	feed, ok := FindFeed(CircuitFeeds(), "circuit.pump_hours")
-	return ok && slices.ContainsFunc(readings, func(read DHWReading) bool {
+	return ok && reportsQuantity(feed, readings, instance)
+}
+
+// reportsQuantity reports whether a usable reading of the instance gives the
+// quantity of the feed.
+func reportsQuantity(feed Feed, readings []DHWReading, instance byte) bool {
+	return slices.ContainsFunc(readings, func(read DHWReading) bool {
 		if read.Instance != instance || !matchesThermalReading(feed, read) {
 			return false
 		}
@@ -365,6 +374,27 @@ func addCylinders(list *resourceList, index *graphIndex, cylinders []Cylinder, p
 	for _, cylinder := range copied {
 		slot := groupSlot(5, cylinder.Instance)
 		id := list.add(positioned("store", "resource.thermal_store", semreg.AnchorEquipment, parent, slot))
+		index.members = append(index.members, memberRef{id: id, role: "store", slot: slot})
+	}
+}
+
+// sensorStoreSlot lies under group 0 and ends in the name of the store, so it
+// cannot meet the slot of a solar cylinder in group 5.
+func sensorStoreSlot(name string) string {
+	return groupSlot(0, 0) + "/" + name
+}
+
+// addSensorStores adds the hot-water cylinder and the buffer of which at least
+// one sensor reports a temperature.
+func addSensorStores(list *resourceList, index *graphIndex, readings []DHWReading, parent string) {
+	for _, feed := range sensorStoreFeeds() {
+		name := sensorStoreName(feed.Group, feed.Register)
+		if index.sensorStores[name] != "" || !reportsQuantity(feed, readings, feed.InstanceMin) {
+			continue
+		}
+		slot := sensorStoreSlot(name)
+		id := list.add(positioned("store", "resource.thermal_store", semreg.AnchorEquipment, parent, slot))
+		index.sensorStores[name] = id
 		index.members = append(index.members, memberRef{id: id, role: "store", slot: slot})
 	}
 }

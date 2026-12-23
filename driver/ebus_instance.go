@@ -199,9 +199,11 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if err == nil && !manualAdmission {
 		decision, reportUnitFailure, err = i.selectStartupSourceForHandoff(ctx, cfg, passiveConfig, passive, hooks, scanOptions)
 	}
+	inventory := newDeviceViewSource(substrate.Registry, acquired.RetainedView())
 	if err == nil {
 		roots := i.startBusViewRoots(runCtx, acquired, manualAdmission)
-		err = registerFactoryIndex(registry, i.key, acquired, roots...)
+		roots = append(roots, inventory.roots(runCtx)...)
+		err = i.registerNative(runCtx, registry, acquired, roots)
 	}
 	if err != nil {
 		rollbackStart(acquired, passive, cancel, substrate, adapter)
@@ -210,6 +212,7 @@ func (i *instance) start(ctx context.Context, session semdriver.Session, run *in
 	if planned.startupScan.enableStaticSeedTable && substrate.Registry != nil {
 		applyStaticSeedTable(substrate.Registry)
 	}
+	inventory.retainStartup()
 	acquired.Suspend()
 	revalidate := !manualAdmission && i.runtimeState != nil && decision.Method != "" && substrate.Registry != nil
 	if substrate.Bus != nil && (store != nil || scanOptions.enabled || revalidate) {
@@ -269,6 +272,17 @@ func rollbackStart(acquired *owner.Acquisition, passive *passiveLane, cancel con
 		substrate.CloseTransport = adapter.enh.rollback
 	}
 	_ = closeSubstrate(substrate)
+}
+
+// registerNative registers the indexed views and device rows first, then the root-node methods and streams.
+func (i *instance) registerNative(runCtx context.Context, registry semdriver.NativeRegistry, acquired *owner.Acquisition, roots []output.QueryViewRoot) error {
+	if err := registerFactoryIndex(registry, i.key, acquired, roots...); err != nil {
+		return err
+	}
+	if err := registerInstanceMethods(registry, i, acquired); err != nil {
+		return err
+	}
+	return registerInstanceStreams(runCtx, registry, i, acquired)
 }
 
 func (i *instance) startBusViewRoots(runCtx context.Context, acquired *owner.Acquisition, manualAdmission bool) []output.QueryViewRoot {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,9 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	served := reachableGraphQLFields(t, introspection, roots)
 	fieldTools := make(map[string]string)
 	for field, tool := range roots {
+		if field == "devices" || field == "device" {
+			continue // Device fields name no MCP keys; the energy fields they repeat keep the tool of the energy root.
+		}
 		for local := range reachableGraphQLFields(t, introspection, map[string]string{field: tool}) {
 			fieldTools[local] = tool
 		}
@@ -64,15 +68,25 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	mcpAssigned := frozenMCPAssignments(t)
 	seen := make(map[memberKey]bool)
 	seenFields := make(map[string]bool)
+	joined := 0
 	seenTags := make(map[string]map[string]string)
 	for _, attr := range viewAttributes {
-		if isBusDescriptorRecord(attr.Record) {
+		if isDriverDescriptorRecord(attr.Record) {
 			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
 			if !served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) ||
 				attr.GoField == "" || attr.MCPKey != "" || attr.MCPTool != "" {
-				t.Errorf("wrong retained bus descriptor: %+v", attr)
+				t.Errorf("wrong retained driver descriptor: %+v", attr)
 			}
 			seenFields[attr.Key.Local] = true
+			continue
+		}
+		if isResourceJoinField(attr.Key.Local) {
+			checkDescriptorKey(t, seen, attr.Key, attr.Record+"."+attr.Field)
+			if served[attr.Key.Local] || attr.GoType != descriptorRecordType(attr.Record) || attr.GoField != "ResourceID" ||
+				attr.MCPTool != "" || attr.MCPKey != "" || attr.Unit != "" {
+				t.Errorf("wrong resource join descriptor: %+v", attr)
+			}
+			joined++
 			continue
 		}
 		if attr.Record != "query" {
@@ -126,6 +140,9 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 		}
 		seenFields[attr.Key.Local] = true
 	}
+	if joined != len(resourceJoinRecords) {
+		t.Errorf("%d resource join descriptors, want %d", joined, len(resourceJoinRecords))
+	}
 	if !reflect.DeepEqual(seenFields, served) {
 		for name := range served {
 			if !seenFields[name] {
@@ -145,8 +162,29 @@ func TestVaillantViewDescriptorsMatchServedFields(t *testing.T) {
 	checkDescriptorNodesAndMethods(t, seen, registered, fields, introspection)
 }
 
+// resourceJoinRecords are the heating records that name their graph resource.
+// The old schema has no such field.
+var resourceJoinRecords = []string{"zone", "circuit_status", "dhw_status", "cylinder_status", "boiler_status", "system_status"}
+
+func isResourceJoinField(local string) bool {
+	record, found := strings.CutSuffix(local, ".resource_id")
+	return found && slices.Contains(resourceJoinRecords, record)
+}
+
 func isBusDescriptorRecord(record string) bool {
 	return strings.HasPrefix(record, "bus_") || record == "observe_first_feature_flag_state"
+}
+
+func isDeviceDescriptorRecord(record string) bool {
+	switch record {
+	case "device", "field", "method", "plane", "projection", "projection_edge", "projection_node", "response_schema":
+		return true
+	}
+	return false
+}
+
+func isDriverDescriptorRecord(record string) bool {
+	return isBusDescriptorRecord(record) || isDeviceDescriptorRecord(record)
 }
 
 func TestVaillantEnergyLastObservedDescriptorUsesUTCUnit(t *testing.T) {
@@ -179,6 +217,9 @@ func descriptorRecordType(record string) string {
 	if isBusDescriptorRecord(record) {
 		name = strings.ToLower(name[:1]) + name[1:]
 	}
+	if isDeviceDescriptorRecord(record) {
+		name = "inventory" + name
+	}
 	return name
 }
 
@@ -209,6 +250,8 @@ func frozenRootTools() map[string]string {
 	tools["adapter_hardware_info"] = "ebus_v1_semantic_adapter_info_get"
 	tools["fm5_semantic_mode"] = "ebus_v1_semantic_fm5_mode_get"
 	tools["vaillant_regulator_capability"] = "ebus_v1_runtime_status_get"
+	tools["devices"] = "ebus_v1_registry_devices_list"
+	tools["device"] = "ebus_v1_registry_devices_get"
 	tools["bus_summary"] = "ebus_v1_bus_summary_get"
 	tools["bus_messages"] = "ebus_v1_bus_messages_list"
 	tools["bus_periodicity"] = "ebus_v1_bus_periodicity_list"
@@ -270,7 +313,7 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 		want[name] = true
 	}
 	for name := range introspection {
-		if isBusDescriptorRecord(name) {
+		if isDriverDescriptorRecord(name) {
 			want[name] = true
 		}
 	}
@@ -279,8 +322,8 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 		if !want[node.Key.Local] {
 			t.Errorf("unexpected tree node %+v", node)
 		}
-		if isBusDescriptorRecord(node.Key.Local) && node.GoType != descriptorRecordType(node.Key.Local) {
-			t.Errorf("wrong retained bus tree node %+v", node)
+		if isDriverDescriptorRecord(node.Key.Local) && node.GoType != descriptorRecordType(node.Key.Local) {
+			t.Errorf("wrong retained driver tree node %+v", node)
 		}
 		delete(want, node.Key.Local)
 	}

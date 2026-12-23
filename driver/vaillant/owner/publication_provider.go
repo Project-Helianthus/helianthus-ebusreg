@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 )
 
@@ -75,6 +76,9 @@ type retainedSemanticState struct {
 	schedules                   *output.ScheduleStatus
 	adapter                     *output.AdapterHardwareInfo
 	vaillantRegulatorCapability output.VaillantRegulatorCapability
+	// publishedResources reads the resources of the last committed thermal
+	// publication. It is nil before the first one.
+	publishedResources func() heat.PublishedResources
 
 	energyMerge                *energyMergeStore
 	catalogues                 *instanceCatalogues
@@ -189,9 +193,11 @@ func (provider *retainedSemanticState) Zones() []output.Zone {
 		}
 		return nil
 	}
+	published := provider.publishedResourcesLocked()
 	zones := make([]output.Zone, len(provider.zones))
 	for i, z := range provider.zones {
 		zones[i] = cloneZone(z)
+		zones[i].ResourceID = zoneResourceID(published.Zones, z.ID)
 	}
 	return zones
 }
@@ -206,6 +212,7 @@ func (provider *retainedSemanticState) DHW() *output.DhwStatus {
 		return nil
 	}
 	cp := cloneDhwStatus(provider.dhw)
+	cp.ResourceID = resourceIDPtr(provider.publishedResourcesLocked().HotWater)
 	return cp
 }
 
@@ -221,9 +228,11 @@ func (provider *retainedSemanticState) Circuits() []output.CircuitStatus {
 		}
 		return nil
 	}
+	published := provider.publishedResourcesLocked()
 	out := make([]output.CircuitStatus, len(provider.circuits))
 	for i, status := range provider.circuits {
 		out[i] = cloneCircuitStatus(status)
+		out[i].ResourceID = instanceResourceID(published.Circuits, status.Index)
 	}
 	return out
 }
@@ -304,7 +313,12 @@ func (provider *retainedSemanticState) Cylinders() []output.CylinderStatus {
 	if provider.cylinders == nil {
 		return nil
 	}
-	return cloneCylinderStatuses(provider.cylinders)
+	published := provider.publishedResourcesLocked()
+	cylinders := cloneCylinderStatuses(provider.cylinders)
+	for i := range cylinders {
+		cylinders[i].ResourceID = instanceResourceID(published.Cylinders, cylinders[i].Index)
+	}
+	return cylinders
 }
 
 func (provider *retainedSemanticState) SetFunctionModuleInterpretation(verdict output.FunctionModuleInterpretation) {

@@ -102,8 +102,8 @@ func (s *b503SyntheticSession) Root() semdriver.NodeRef { return s.root }
 func (*b503SyntheticSession) Node(semdriver.NodeSpec) (semdriver.NodeRef, error) {
 	return semdriver.NodeRef{}, errors.ErrUnsupported
 }
-func (*b503SyntheticSession) Method(semdriver.NodeRef, semdriver.MethodSpec, semdriver.NativeMethod) error {
-	return errors.ErrUnsupported
+func (*b503SyntheticSession) Method(_ semdriver.NodeRef, spec semdriver.MethodSpec, _ semdriver.NativeMethod) error {
+	return spec.Validate()
 }
 
 func (s *b503SyntheticSession) ReadMember(node semdriver.NodeRef, spec semdriver.MemberSpec, read semdriver.NativeReader) error {

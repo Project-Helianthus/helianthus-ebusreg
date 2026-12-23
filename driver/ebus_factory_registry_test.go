@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,6 +54,8 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 		"bus_messages":                  {Name: "ebusreg_bus_messages_list", Record: true, Nullable: true},
 		"bus_periodicity":               {Name: "ebusreg_bus_periodicity_list", Record: true, Nullable: true},
 		"bus_identification_evidence":   {Name: "ebusreg_bus_identification_evidence", Record: true},
+		"devices":                       {Name: "ebusreg_device", Record: true, List: true},
+		"device":                        {Name: "ebusreg_device", Record: true, Nullable: true},
 	}
 	for _, id := range []semdriver.InstanceKey{"bus-a", "bus-b"} {
 		bound := &indexedRegistry{
@@ -212,16 +215,27 @@ func testIndexedDeviceMethods(t *testing.T) {
 		t.Fatalf("registered B555 reply decoder = %s, %v", decoded, err)
 	}
 	for _, tc := range []struct {
-		local semdriver.MemberID
-		input string
+		local             semdriver.MemberID
+		input, incomplete string
 	}{
-		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`},
-		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`},
+		{
+			"ebus_v1_semantic_schedules_set_zone_time_program",
+			`{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`,
+			`{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`,
+		},
+		{
+			"ebus_v1_semantic_schedules_set_dhw_time_program",
+			`{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`,
+			`{"weekday":3,"slots":[{}]}`,
+		},
 	} {
 		key.Local = tc.local
 		method := bound.methods[key]
 		if method == nil {
 			t.Fatalf("missing schedule method %+v", key)
+		}
+		if result, err := method(context.Background(), []byte(tc.incomplete)); err == nil || !strings.Contains(err.Error(), "start_hour") {
+			t.Errorf("method %s accepted a slot without times: %s, %v", tc.local, result, err)
 		}
 		result, err := method(context.Background(), []byte(tc.input))
 		if err != nil || !strings.Contains(string(result), `"success":true`) {
@@ -321,8 +335,8 @@ func TestEbusFactoryRefreshesDeviceCallbacks(t *testing.T) {
 		want  string
 	}{
 		{"retained_registers", "{}", "[]"},
-		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"temperature_c":20}]}`, `"success":true`},
-		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_zone_time_program", `{"zone":1,"weekday":2,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0,"temperature_c":20}]}`, `"success":true`},
+		{"ebus_v1_semantic_schedules_set_dhw_time_program", `{"weekday":3,"slots":[{"start_hour":6,"start_minute":0,"end_hour":22,"end_minute":0}]}`, `"success":true`},
 	}
 	callbacks := make([]semdriver.NativeMethod, 0, len(methods))
 	for _, tc := range methods {
@@ -438,8 +452,10 @@ type indexedRegistry struct {
 	root     semdriver.NodeRef
 	instance semdriver.InstanceKey
 	members  map[semdriver.MemberKey]semdriver.NativeReader
-	methods  map[semdriver.MemberKey]semdriver.NativeMethod
-	view     semdriver.ViewSpec
+	methods  map[semdriver.MemberKey]semdriver.NativeMethod // device methods
+	// rootMethods are the methods of the instance itself, which TestInstanceRootNodeListsEachMethodOnce covers.
+	rootMethods []semdriver.MemberID
+	view        semdriver.ViewSpec
 }
 
 func (r *indexedRegistry) Root() semdriver.NodeRef { return r.root }
@@ -458,6 +474,13 @@ func (r *indexedRegistry) Node(spec semdriver.NodeSpec) (semdriver.NodeRef, erro
 func (r *indexedRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
 	if err := spec.Validate(); err != nil {
 		return err
+	}
+	if node == r.root && spec.Scope == "ebusreg" {
+		if slices.Contains(r.rootMethods, spec.Local) {
+			return fmt.Errorf("duplicate root method: %s", spec.Local)
+		}
+		r.rootMethods = append(r.rootMethods, spec.Local)
+		return nil
 	}
 	if spec.Scope != "ebusreg" || !strings.HasPrefix(string(node.ID), string(r.root.ID)+"/"+transportProvider+"/") {
 		return fmt.Errorf("unscoped device method: %+v %+v", node, spec)

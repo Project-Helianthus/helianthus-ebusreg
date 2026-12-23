@@ -1,6 +1,7 @@
 package output
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,7 +34,7 @@ type energyReadSource interface {
 }
 
 // RegisterQueryView publishes the instance-scoped native fields declared by the query view.
-func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource, bus ...QueryViewRoot) error {
+func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.InstanceKey, source ViewSource, roots ...QueryViewRoot) error {
 	query := map[string]viewRoot{
 		"zones":                         viewGetter(source.Zones),
 		"dhw":                           viewGetter(source.DHW),
@@ -53,23 +54,17 @@ func RegisterQueryView(registry semdriver.NativeRegistry, instance semdriver.Ins
 	if energy, ok := source.(energyReadSource); ok {
 		query["energy_totals"] = contextualViewGetter(energy.EnergyTotalsForRead)
 	}
-	for _, root := range bus {
+	for _, root := range roots {
 		query[root.name] = root.reader
 	}
-	records := make(map[string]string, len(viewTreeNodes))
-	for _, record := range viewTreeNodes {
-		records[record.GoType] = record.Key.Local
-	}
-	index := queryViewIndex{
-		records: records, paths: map[string][]viewPath{}, types: map[string]semdriver.ViewType{},
-	}
+	index := newQueryViewIndex()
 	for _, attr := range viewAttributes {
 		if attr.Record != "query" {
 			continue
 		}
 		root, present := query[attr.Field]
 		if !present {
-			if len(bus) == 0 && isBusQueryRecord(attr.GoType) {
+			if isDeviceQueryRecord(attr.GoType) || (len(roots) == 0 && isBusQueryRecord(attr.GoType)) {
 				continue
 			}
 			return fmt.Errorf("no retained reader for %s", attr.Key.Local)
@@ -95,7 +90,7 @@ func BusQueryRoot[T any](name string, get func() T, limit semdriver.ViewProjecto
 	return QueryViewRoot{name: name, reader: root}
 }
 
-// ContextualBusQueryRoot binds a bus record reader that uses the native read context.
+// ContextualBusQueryRoot binds a bus or device record reader that uses the native read context.
 // A nil record reports unavailable data. The nullable argument declares the field's view type.
 func ContextualBusQueryRoot[T any](name string, get func(context.Context) (*T, error), limit semdriver.ViewProjector, nullable bool) QueryViewRoot {
 	fieldType := reflect.TypeOf((*T)(nil))
@@ -120,9 +115,27 @@ func ContextualBusQueryRoot[T any](name string, get func(context.Context) (*T, e
 	return QueryViewRoot{name: name, reader: root}
 }
 
+// AddressQueryRoot binds a nullable record selected by the address input. The retained value holds the record
+// of every address; the projector selects the requested one. A nil map reports unavailable data.
+func AddressQueryRoot[T any](name string, get func(context.Context) (map[int]T, error), project semdriver.ViewProjector) QueryViewRoot {
+	return QueryViewRoot{name: name, reader: viewRoot{
+		fieldType: reflect.TypeOf((*T)(nil)),
+		input:     "address",
+		limit:     project,
+		get: func(ctx context.Context) (reflect.Value, error) {
+			records, err := get(ctx)
+			if err != nil || records == nil {
+				return reflect.Value{}, err
+			}
+			return reflect.ValueOf(records), nil
+		},
+	}}
+}
+
 type viewRoot struct {
 	get         func(context.Context) (reflect.Value, error)
 	fieldType   reflect.Type
+	input       string // The name of the input of the limit projector; empty means "limit".
 	limit       semdriver.ViewProjector
 	unavailable bool
 }
@@ -149,12 +162,27 @@ type viewPath struct {
 	fields []int
 }
 
+func newQueryViewIndex() queryViewIndex {
+	records := make(map[string]string, len(viewTreeNodes))
+	for _, record := range viewTreeNodes {
+		records[record.GoType] = record.Key.Local
+	}
+	return queryViewIndex{records: records, paths: map[string][]viewPath{}, types: map[string]semdriver.ViewType{}}
+}
+
+// EncodeQueryValue encodes a query view record, or a list of them, with the field names and values
+// that the query view gives it.
+func EncodeQueryValue(value any) ([]byte, error) {
+	index := newQueryViewIndex()
+	return json.Marshal(index.encode(reflect.ValueOf(value)))
+}
+
 func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflect.Type) error {
 	viewType, element, err := index.viewType(fieldType)
 	if err != nil {
 		return fmt.Errorf("%s: %w", attr.Key.Local, err)
 	}
-	if viewType.List && isBusQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
+	if viewType.List && isDriverQueryRecord(attr.GoType) && attr.Key.Local != "bus_admission_source_selection.rejected_candidates" {
 		viewType.Nullable = false
 	}
 	if isEnergyQueryObservationField(attr) {
@@ -167,6 +195,14 @@ func (index *queryViewIndex) add(attr viewField, path viewPath, fieldType reflec
 	}
 	// The three bus roots expose the same status. Bind its members through the summary.
 	if viewType.Name == "bus_observability_status" && attr.Record != "bus_summary" {
+		return nil
+	}
+	// A device repeats the energy totals of the query root, which already binds their members.
+	if attr.Key.Local == "device.energy_totals" {
+		return nil
+	}
+	// The devices root already binds the device members.
+	if attr.Key.Local == "query.device" {
 		return nil
 	}
 	for _, field := range viewAttributes {
@@ -209,7 +245,7 @@ func (index *queryViewIndex) viewType(fieldType reflect.Type) (semdriver.ViewTyp
 }
 
 func (index *queryViewIndex) recordName(t reflect.Type) string {
-	if t.Kind() == reflect.Struct && (t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() || isBusQueryRecord(t.Name())) {
+	if t.Kind() == reflect.Struct && (t.PkgPath() == reflect.TypeOf(Zone{}).PkgPath() || isDriverQueryRecord(t.Name())) {
 		return index.records[t.Name()]
 	}
 	return ""
@@ -267,9 +303,9 @@ func (index *queryViewIndex) register(registry semdriver.NativeRegistry, instanc
 		record := &spec.Records[position]
 		field := semdriver.ViewField{Name: attr.Field, Type: shape, Unit: attr.Unit, Member: key}
 		if attr.Record == "query" {
-			if limit := index.paths[attr.Key.Local][0].root.limit; limit != nil {
-				field.Inputs = []semdriver.ViewInput{{Name: "limit", Type: semdriver.ViewInputInt32}}
-				field.Project = limit
+			if root := index.paths[attr.Key.Local][0].root; root.limit != nil {
+				field.Inputs = []semdriver.ViewInput{{Name: cmp.Or(root.input, "limit"), Type: semdriver.ViewInputInt32}}
+				field.Project = root.limit
 			}
 		}
 		record.Fields = append(record.Fields, field)
@@ -351,6 +387,12 @@ func (index *queryViewIndex) encode(value reflect.Value) any {
 			list[i] = index.encode(value.Index(i))
 		}
 		return list
+	case reflect.Map:
+		records := make(map[string]any, value.Len())
+		for _, key := range value.MapKeys() {
+			records[fmt.Sprint(key)] = index.encode(value.MapIndex(key))
+		}
+		return records
 	case reflect.Struct:
 		name := index.recordName(value.Type())
 		if name == "" {

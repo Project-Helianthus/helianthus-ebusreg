@@ -11,6 +11,62 @@
   configured direct source without explicit targets uses bounded structural
   startup probes (#760), and passive discovery and the indexed B503 history
   reads wait for the instance's startup scan (#761).
+- Accept source address zero when it is the admitted source. `set_boiler_config`,
+  `set_system_config`, `set_circuit_config`, `set_zone_config`,
+  `set_zone_time_program`, `set_dhw_time_program` and `invoke` refused it as
+  `source selection not active` without sending a frame; they now send from it.
+  Without an admission they refuse as before.
+- The `ebus_v1_semantic_schedules_set_zone_time_program` and
+  `ebus_v1_semantic_schedules_set_dhw_time_program` methods refuse a request in
+  which a slot omits `start_hour`, `start_minute`, `end_hour` or `end_minute`,
+  or gives it as null. The error names the slot and the field, and nothing is
+  written. Before, such a time was written as 00:00. An explicit 0 stays valid.
+- Register the live updates as native event streams of the eBUS instance root
+  node, under the names of the former GraphQL subscriptions: `zone_update`,
+  `dhw_update`, `energy_update`, `boiler_status_update`, `radio_devices_update`
+  and `broadcast`. Each update event carries one published record with the field
+  names and values of the eBUS query view; a zone event carries only the changed
+  zone. A `broadcast` event carries `source`, `target`, `primary`, `secondary`
+  and `data` of one received broadcast frame, and the optional `primary` and
+  `secondary` arguments select frames. It reads the passive lane, so it is silent
+  on an instance without one. A subscriber that falls behind misses events and
+  does not delay acquisition. The delivery to a host sink is unchanged, and a
+  host without the streaming port starts the driver without the streams. The
+  `helianthus-semreg` pin moves to the revision with that port.
+- Fix a possible panic when a subscriber leaves while an update is published.
+- Add a nullable `resource_id` to the zone, circuit, hot-water, cylinder, boiler
+  status and system records of the eBUS query view: the id of the shared-graph
+  resource the last committed publication placed the row under, including
+  operator links. It is null while the row has no published resource. The
+  driver now publishes zone, circuit, hot-water, mixing-valve and system links
+  as qualified when the controller serial they require is present, and the
+  thermal facts it publishes through a qualified link as promoted.
+  Qualification, validity, availability and freshness of those facts keep their
+  values. No bus traffic is added.
+- Register the configuration and schedule writes, the generic `invoke` and the
+  B503 operations as native methods of the eBUS instance root node, under the
+  names, arguments and results of the former GraphQL fields:
+  `set_boiler_config`, `set_system_config`, `set_circuit_config`,
+  `set_zone_config`, `set_zone_time_program`, `set_dhw_time_program`, `invoke`,
+  `vaillant_capabilities`, `vaillant_errors`, `vaillant_errors_history`,
+  `vaillant_error_history`, `vaillant_service_current`,
+  `vaillant_service_history`, `vaillant_live_monitor` and
+  `vaillant_live_monitor_session`. A refused or failed operation is reported in
+  the JSON result; a B503 failure is `{"error":{"code","message"}}`. Circuit and
+  zone writes go to the regulator at the first registered canonical address,
+  whatever its product family. The methods of the device nodes are unchanged.
+  Once an instance starts stopping, these calls and the configuration and
+  schedule writes of `Factory` begin no further bus exchange, on a lent bus too.
+- Serve the device inventory from a `devices` root in the eBUS query view: the
+  addresses, identity, product, provenance and version fields of each registry
+  entry with its planes, methods and projections, and the energy totals of a
+  regulator, in the names, types and order of the old `devices` query. Each read
+  takes the retained registry entries, so a device found after start appears
+  without a restart, and causes no bus traffic. A registry entry that cannot be
+  served leaves the last complete inventory in place, beginning with the one
+  taken at start. A `device` root returns the device holding a given address,
+  with the discovery source and verification state of that address. The existing
+  roots are unchanged.
 - Keep retained register observations, including boiler flow temperature and
   its age, readable across uninterrupted direct confirmation of the same
   qualified device. Retained replies keep their original observation time and

@@ -32,6 +32,8 @@ type Publisher struct {
 	mu                sync.Mutex
 	next              uint64
 	operator          map[semreg.NativeBindingID]semreg.ResourceID
+	unqualified       map[semreg.NativeBindingID]bool
+	published         PublishedResources
 }
 
 // operatorLinkRefusal is the commit error when a batch link replaces a
@@ -70,6 +72,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		return false, errors.New("heat: nil session publisher")
 	}
 	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.boiler.facts) == 0 {
+		p.notePublishedResources(PublishedResources{})
 		return false, nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
@@ -94,6 +97,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
 	var settings map[byte]managedSetting
 	var capabilities map[semreg.ResourceID]semreg.CapabilityInstance
+	var published PublishedResources
 	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedSettings))
 	maps.Copy(qualified, p.qualifiedSettings)
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
@@ -104,7 +108,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
-			dhw, dhwMode = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{})
+			dhw, dhwMode = p.stageDHW(batch, index, "", nil, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
 			boiler = p.boiler.stage(batch, nil, nil, "", "")
@@ -119,7 +123,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 				State: semreg.SourceCurrent, Revision: "1",
 			}}
 		}
-		binding := semreg.NativeBindingID("binding.thermal." + digestParts("binding", string(index.root)))
+		binding := rootBinding(index.root)
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
 		index, buildErr = p.stageThermalGraph(ctx, session, statement, stamp, batch)
 		if buildErr != nil {
@@ -137,6 +141,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}}
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
 			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
@@ -152,11 +157,12 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, committedLinks)
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
+		published = publishedResources(statement, index, batch.ResourceUpserts, carried, committedLinks)
 		var readings []DHWReading
 		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
 			readings = statement.DHWReadings
 		}
-		dhw, dhwMode = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer)
+		dhw, dhwMode = p.stageDHW(batch, index, dhwBinding, readings, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
 		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
@@ -195,6 +201,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	}
 	p.held.remember(batch.ResourceUpserts)
 	p.noteOperatorLinks(pending)
+	p.notePublishedResources(published)
 	p.dhw = dhw
 	p.commitDHWMode(dhwMode)
 	p.controllerFacts = controllerFacts
@@ -296,12 +303,17 @@ func (p *Publisher) noteOperatorLinks(pending []semreg.IdentityLink) {
 	if p.operator == nil {
 		p.operator = make(map[semreg.NativeBindingID]semreg.ResourceID)
 	}
+	if p.unqualified == nil {
+		p.unqualified = make(map[semreg.NativeBindingID]bool)
+	}
 	for _, link := range pending {
 		if link.State == semreg.LinkWithdrawn {
 			delete(p.operator, link.BindingID)
+			delete(p.unqualified, link.BindingID)
 			continue
 		}
 		p.operator[link.BindingID] = linkedResource(link)
+		p.unqualified[link.BindingID] = link.State != semreg.LinkQualified
 	}
 }
 

@@ -10,12 +10,7 @@ import (
 const publicationHubBufferSize = 16
 
 type publicationHubSubscriber struct {
-	ch        chan interface{}
-	closeOnce sync.Once
-}
-
-func (sub *publicationHubSubscriber) close() {
-	sub.closeOnce.Do(func() { close(sub.ch) })
+	ch chan interface{}
 }
 
 // publicationEvents is the neutral sink the publication owner emits its
@@ -26,6 +21,26 @@ type publicationEvents interface {
 	PublishEnergyUpdate(totals *output.EnergyTotals)
 	PublishBoilerStatusUpdate(status *output.BoilerStatus)
 	PublishRadioDevicesUpdate(devices []output.RadioDevice)
+}
+
+// PublicationUpdate is one kind of published update: its name and the feed of
+// its payloads. Subscribe opens a feed that ends when ctx ends. A subscriber
+// that falls behind misses updates; it never delays the publication.
+type PublicationUpdate struct {
+	Name      string
+	Subscribe func(ctx context.Context) (chan interface{}, error)
+}
+
+// PublicationUpdates returns the kinds of update this owner publishes.
+func (a *Acquisition) PublicationUpdates() []PublicationUpdate {
+	hub := a.publications
+	return []PublicationUpdate{
+		{"zone_update", hub.SubscribeZones},
+		{"dhw_update", hub.SubscribeDHW},
+		{"energy_update", hub.SubscribeEnergy},
+		{"boiler_status_update", hub.SubscribeBoiler},
+		{"radio_devices_update", hub.SubscribeRadioDevices},
+	}
 }
 
 // publicationHub fans the published updates out to buffered subscribers; a
@@ -39,6 +54,7 @@ type publicationHub struct {
 	radio   map[uint64]*publicationHubSubscriber
 	nextID  uint64
 	observe func(kind string, payload any)
+	state   *retainedSemanticState // names the resource of each update for the subscribers
 }
 
 func newPublicationHub() *publicationHub {
@@ -73,6 +89,9 @@ func (hub *publicationHub) SubscribeRadioDevices(ctx context.Context) (chan inte
 
 func (hub *publicationHub) PublishZoneUpdate(zone output.Zone) {
 	hub.observeUpdate("zone", zone)
+	if hub.state != nil {
+		zone.ResourceID = hub.state.zoneResource(zone.ID)
+	}
 	hub.publish(hub.zones, zone)
 }
 
@@ -81,7 +100,11 @@ func (hub *publicationHub) PublishDHWUpdate(status *output.DhwStatus) {
 	if status == nil {
 		return
 	}
-	hub.publish(hub.dhw, status)
+	named := *status
+	if hub.state != nil {
+		named.ResourceID = hub.state.hotWaterResource()
+	}
+	hub.publish(hub.dhw, &named)
 }
 
 func (hub *publicationHub) PublishEnergyUpdate(totals *output.EnergyTotals) {
@@ -97,7 +120,11 @@ func (hub *publicationHub) PublishBoilerStatusUpdate(status *output.BoilerStatus
 	if status == nil {
 		return
 	}
-	hub.publish(hub.boiler, status)
+	named := *status
+	if hub.state != nil {
+		named.ResourceID = hub.state.boilerResource()
+	}
+	hub.publish(hub.boiler, &named)
 }
 
 func (hub *publicationHub) PublishRadioDevicesUpdate(devices []output.RadioDevice) {
@@ -107,6 +134,26 @@ func (hub *publicationHub) PublishRadioDevicesUpdate(devices []output.RadioDevic
 		out[i] = cloneRadioDevice(device)
 	}
 	hub.publish(hub.radio, out)
+}
+
+// zoneResource, hotWaterResource and boilerResource name the resource that the
+// query view gives the same record when the update is published.
+func (provider *retainedSemanticState) zoneResource(id string) *string {
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	return zoneResourceID(provider.publishedResourcesLocked().Zones, id)
+}
+
+func (provider *retainedSemanticState) hotWaterResource() *string {
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	return resourceIDPtr(provider.publishedResourcesLocked().HotWater)
+}
+
+func (provider *retainedSemanticState) boilerResource() *string {
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	return resourceIDPtr(provider.publishedResourcesLocked().Boiler)
 }
 
 func (hub *publicationHub) observeUpdate(kind string, payload any) {
@@ -129,24 +176,19 @@ func (hub *publicationHub) subscribe(ctx context.Context, subscribers map[uint64
 	go func() {
 		<-ctx.Done()
 		hub.mu.Lock()
-		removed := subscribers[id]
+		defer hub.mu.Unlock()
 		delete(subscribers, id)
-		hub.mu.Unlock()
-		if removed != nil {
-			removed.close()
-		}
+		close(sub.ch)
 	}()
 	return sub.ch, nil
 }
 
+// publish sends under the lock that a leaving subscriber takes to close its
+// channel, so an update never meets a closed channel. The sends do not wait.
 func (hub *publicationHub) publish(subscribers map[uint64]*publicationHubSubscriber, payload any) {
 	hub.mu.RLock()
-	list := make([]*publicationHubSubscriber, 0, len(subscribers))
+	defer hub.mu.RUnlock()
 	for _, sub := range subscribers {
-		list = append(list, sub)
-	}
-	hub.mu.RUnlock()
-	for _, sub := range list {
 		select {
 		case sub.ch <- payload:
 		default:

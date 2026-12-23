@@ -190,6 +190,7 @@ func (provider *retainedSemanticState) BoilerStatus() *output.BoilerStatus {
 	defer provider.mu.RUnlock()
 	cp := provider.boilerLocked()
 	if cp != nil {
+		cp.ResourceID = resourceIDPtr(provider.publishedResourcesLocked().Boiler)
 		provider.maskEndedBoilerFlowLocked(&cp.State)
 	}
 	return cp

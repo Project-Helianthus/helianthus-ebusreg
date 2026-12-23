@@ -2,8 +2,12 @@ package owner
 
 import (
 	"context"
+	"math"
 	"sort"
+	"strconv"
+	"strings"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
@@ -69,8 +73,68 @@ func (p *vaillantSemanticPoller) publishThermalGraph() (bool, error) {
 	if err := publisher.Publish(ctx, session, statement); err != nil {
 		return false, err
 	}
+	p.joinPublishedResources(ctx, publisher)
 	p.registerNativeDevices(draft, statement)
 	return true, nil
+}
+
+// joinPublishedResources lets the retained records name the resources of the
+// publisher's last committed publication. The end of the session's context
+// ends the join.
+func (p *vaillantSemanticPoller) joinPublishedResources(ctx context.Context, publisher thermalGraphPublisher) {
+	source, ok := publisher.(interface {
+		PublishedResources() heat.PublishedResources
+	})
+	owner := publicationOwner(p)
+	if !ok || owner == nil {
+		return
+	}
+	owner.state.setPublishedResources(func() heat.PublishedResources {
+		if ctx.Err() != nil {
+			return heat.PublishedResources{}
+		}
+		return source.PublishedResources()
+	})
+}
+
+func (provider *retainedSemanticState) setPublishedResources(published func() heat.PublishedResources) {
+	if provider == nil {
+		return
+	}
+	provider.mu.Lock()
+	provider.publishedResources = published
+	provider.mu.Unlock()
+}
+
+func (provider *retainedSemanticState) publishedResourcesLocked() heat.PublishedResources {
+	if provider.publishedResources == nil {
+		return heat.PublishedResources{}
+	}
+	return provider.publishedResources()
+}
+
+func resourceIDPtr(resource semreg.ResourceID) *string {
+	if resource == "" {
+		return nil
+	}
+	id := string(resource)
+	return &id
+}
+
+func instanceResourceID(resources map[byte]semreg.ResourceID, instance int) *string {
+	if instance < 0 || instance > math.MaxUint8 {
+		return nil
+	}
+	return resourceIDPtr(resources[byte(instance)])
+}
+
+// zoneResourceID reads the native instance from the one-based zone identifier.
+func zoneResourceID(resources map[byte]semreg.ResourceID, id string) *string {
+	number, err := strconv.Atoi(strings.TrimPrefix(id, "zone-"))
+	if err != nil {
+		return nil
+	}
+	return instanceResourceID(resources, number-1)
 }
 
 func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {

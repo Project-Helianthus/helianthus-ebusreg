@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Serve the standard eBUS services as read-only methods of the eBUS instance
+  root node: `standard_services` (no argument), `standard_commands` (optional
+  `pb`, 0 to 255), `standard_command` (`id`), `standard_decode` (`pb`, `sb`,
+  `direction`, `frame_type`, `payload_hex`) and `standard_responder_capability`
+  (no argument). The first four return the document of the matching `Factory`
+  function; the last returns `{"capability":...}`, null for a transport without
+  one. A request that the catalogue refuses returns
+  `{"error":{"code","message"}}` with the code `UNKNOWN_COMMAND` or
+  `INVALID_PAYLOAD`. None of them sends on the bus.
+- Add `query.watch_summary` and `query.bus_protocol_specimens` to the eBUS query
+  view. The first holds the summary of watched registers, the second the
+  retained sample telegrams of every protocol family. The optional `family`
+  input selects one family: it is the number that the family's four hex digits
+  spell, so family `0704` is 1796. Without watched registers or samples the
+  fields are empty.
 - Remove the eBUS factory that started an instance on a bus lent by the host,
   with its passive observation and watch-efficiency attachments, startup scan
   barrier, bus view provider, boiler flow admission and substrate ownership

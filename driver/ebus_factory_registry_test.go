@@ -54,6 +54,8 @@ func TestEbusFactoryRegistersIndexed(t *testing.T) {
 		"bus_messages":                  {Name: "ebusreg_bus_messages_list", Record: true, Nullable: true},
 		"bus_periodicity":               {Name: "ebusreg_bus_periodicity_list", Record: true, Nullable: true},
 		"bus_identification_evidence":   {Name: "ebusreg_bus_identification_evidence", Record: true},
+		"watch_summary":                 {Name: "ebusreg_watch_summary", Record: true},
+		"bus_protocol_specimens":        {Name: "ebusreg_bus_protocol_specimen", Record: true, List: true},
 		"devices":                       {Name: "ebusreg_device", Record: true, List: true},
 		"device":                        {Name: "ebusreg_device", Record: true, Nullable: true},
 	}

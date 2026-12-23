@@ -282,6 +282,8 @@ func (i *instance) drainOwnedWork() error {
 	i.fenceTransport()
 	acquired.StopHostSink()
 	i.cancel()
+	// A register scan ends with the stopping signal; its end is part of the drained work.
+	i.explorer.wait()
 
 	i.mu.Lock()
 	i.cancel = nil

@@ -2,8 +2,11 @@ package native
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -190,6 +193,9 @@ var replyForms = []replyFormRow{
 	form("B50E", "00", "rule index echo", "b50e000100", "fields.rule_index"),
 	form("B50E", "01", "optional index echo", "b50e01ffff", "fields.rule_index.label=\"all-cleared\""),
 	form("B50E", "02", "data type and value row", "b50e0200000000000000000001aa", "fields.data_type", "fields.value_row"),
+	form("B50E", "02", "uint8 with inverse byte", "b50e02000000000000000000 0901fe", "views.0.result.fields.inverse.raw"),
+	form("B50E", "02", "uint32 with inverse bytes", "b50e02000000000000000000 0d01020304fefdfcfb", "views.0.result.fields.inverse.raw"),
+	form("B50E", "02", "temperature with state byte", "b50e02000000000000000000 11900100", "views.0.result.fields.status.label=\"okay\""),
 	form("B50E", "03", "buffer part", "b50e030000000002 00aabb", "fields.data"),
 	form("B50E", "04", "feedback", "b50e0401", "fields.feedback"),
 	form("B50E", "05", "versions and capacities", "b50e05010264 0000040000", "fields.buffer_size"),
@@ -302,6 +308,15 @@ var replyForms = []replyFormRow{
 	form("B51A", "04", "sequence and register table", "b51a040107c0cfc07b3c00b01b20000000", "fields.sequence.number=1", "views.0.result.results.enable.flags"),
 	form("B51A", "05", "observed register read", "b51a05ff083e9001", "views.3.alternative=\"register-read\"", "views.3.result.fields.class.label=\"temperature\"", "views.3.result.fields.value.number=400"),
 	form("B51A", "05", "observed value not available", "b51a05ff01", "views.3.result.fields.status.label=\"not-available\""),
+	form("B51A", "05", "register read, pressure word", "b51a05ff082c8000", "views.3.result.fields.value.value=2"),
+	form("B51A", "05", "register read, utilization word", "b51a05ff0838f0ff", "views.3.result.fields.value.value=-1"),
+	form("B51A", "05", "register read, COP word", "b51a054d08192300", "views.3.result.fields.value.value=3.5"),
+	form("B51A", "05", "register read, signed power byte", "b51a05ff0835f6", "views.3.result.fields.value.number=-10"),
+	form("B51A", "05", "register read, signed temperature word", "b51a05ff083ef0ff", "views.3.result.fields.value.number=-16"),
+	form("B51A", "05", "register read, counter word", "b51a05a10828ffff", "views.3.result.fields.value.number=65535"),
+	form("B51A", "05", "register read, hours, energy width", "b51a05ff082701020304", "views.3.result.fields.value.number=67305985"),
+	form("B51A", "05", "register read, energy, energy width", "b51a05ff082601020304", "views.3.result.fields.value.number=67305985"),
+	form("B51A", "05", "register read, flow", "b51a05ff080e01020304", "views.3.result.fields.value.raw"),
 	form("B51A", "05", "diagnostic point configuration", "b51a050101", "views.2.view=\"four-byte\""),
 	form("B51A", "06", "save, one or two value bytes", "b51a0601020304050607", "views.0.alternative=\"value-width-1\"", "views.1.alternative=\"value-width-2\""),
 
@@ -523,21 +538,226 @@ func TestValuerangeReplyAddressNarrowsTheDictionary(t *testing.T) {
 	}
 }
 
-// A cut reply of a documented form answers reply_too_short and no value.
-func TestCutDocumentedReplyFormsAreShort(t *testing.T) {
+// documentedShorterReplies names, by the row of a form, each logical length
+// below the whole row at which a page documents another reply.
+var documentedShorterReplies = map[string]map[int]string{
+	"B504 00 date, time and outside temperature": {11: "8-byte date and time"},
+	"B504 09 heating-circuit parameters":         {8: "5 data bytes, positions unknown"},
+	"B504 0d heat demand":                        {4: "1 data byte, position unknown"},
+	// The current-code list of B503 is any number of whole codes, so every even
+	// body length of a category form is a list.
+	"B503 00 category form, five code slots":          {3: "empty list", 5: "list of 1", 7: "list of 2", 9: "list of 3", 11: "list of 4"},
+	"B503 00 repeated code list":                      {3: "empty list", 5: "list of 1"},
+	"B503 00 03 HMU live monitor status and function": {3: "empty list"},
+	// B519 states no position for its CRC and no minimum for its data.
+	"B519 00 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 01 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 02 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 04 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 07 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 08 CRC without a position; overview CRC at 3": {3: "prefix, CRC position unknown"},
+	"B519 03 data":         {3: "empty data"},
+	"B517 - tunnel prefix": {2: "empty tunnel data"},
+	// The sensor replies of operations 03 and 07 have three raw bytes after the
+	// sensors, one fewer than the row.
+	"B523 03 sensor values": {18: "sensors and three raw bytes"},
+	"B523 07 sensor values": {18: "sensors and three raw bytes"},
+	// The width of B509 register data depends on the register.
+	"B509 0d register data, three competing forms":                       {4: "register data", 5: "register data", 6: "register data"},
+	"B509 0d emulated room temperature register, temperature and status": {4: "register data", 5: "register data"},
+	"B509 29 address and data":                                           {6: "address and one data byte"},
+	"B509 28 product number, NN 4 to 12":                                 {7: "NN 4", 9: "NN 6", 10: "NN 7"},
+	"B50E 01 optional index echo":                                        {3: "no echo"},
+	"B510 00 feedback and capability":                                    {4: "feedback only"},
+	"B511 07 current power and state": {9: "maximum extent 9", 10: "maximum extent 9 and one byte",
+		11: "maximum extent 9 and two bytes", 12: "maximum extent 9 and three bytes"},
+	"B513 04 up to two ignored bytes after the address": {13: "no ignored byte", 14: "one ignored byte"},
+	"B515 - read reply with day and channel":            {3: "write reply, the weekday", 9: "template form", 10: "template form with one ignored byte"},
+	"B515 - template form":                              {3: "write reply, the weekday"},
+	"B516 14 status and two words":                      {11: "NN 8, no second word"},
+	"B516 18 summary yield, competing ignored byte":     {7: "summary yield without an ignored byte"},
+	"B51A 01 mirror handshake":                          {11: "catalogue view through the family code"},
+	"B51A 02 mirror get":                                {6: "one data byte"},
+	"B51A 05 register read, hours, energy width":        {8: "word register"},
+	"B51A 05 register read, energy, energy width":       {8: "word register"},
+	"B51A 05 register read, flow":                       {8: "word register"},
+	"B51C - positive prefix F5":                         {1: "prefix only"},
+	"B51D - positive prefix F5":                         {1: "prefix only"},
+	"B520 00 ADC and temperatures":                      {18: "the stated extent of 18"},
+	"B520 03 block data or error":                       {5: "no block data", 6: "one block data byte"},
+	"B520 06 block data or errors":                      {6: "no block data"},
+	"B520 07 reserved identifier, offset, data":         {9: "no data", 10: "one data byte"},
+	// The description spans of B524 have equal widths of one, two or four bytes.
+	"B524 01 description of a parameter": {9: "one-byte spans"},
+	// A B524 register value and device description have no fixed length.
+	"B524 02 flags, group, register, value":     {7: "header only"},
+	"B524 02 reply with an opcode echo":         {7: "header only", 8: "one value byte"},
+	"B524 06 flags, group, register, value":     {7: "header only", 8: "one value byte"},
+	"B524 07 description of a device parameter": {6: "header only", 7: "one data byte"},
+}
+
+// replyValueNames are the members that state a reading of reply bytes.
+var replyValueNames = []string{"number", "value", "label", "value_kwh", "percent", "feedback", "status", "function",
+	"fan_running", "raw_flag", "raw_overlay", "room_setpoint_celsius", "raw_pressure", "pressure_percent"}
+
+// replyReading is a stated value and the raw bytes of its field. The bytes are
+// empty where the member carries the whole record instead.
+type replyReading struct{ value, raw string }
+
+func (r replyReading) matches(other replyReading) bool {
+	return r.value == other.value && (r.raw == other.raw || r.raw == "" || other.raw == "")
+}
+
+// readings lists each stated reading of a decode, by path. A catalogue cell
+// marked absent states none.
+func readings(t *testing.T, decode json.RawMessage, record []byte) map[string]replyReading {
+	t.Helper()
+	found := map[string]replyReading{}
+	if decode == nil {
+		return found
+	}
+	var root any
+	if err := json.Unmarshal(decode, &root); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(any, string)
+	walk = func(value any, path string) {
+		switch node := value.(type) {
+		case map[string]any:
+			for name, member := range node {
+				switch member.(type) {
+				case map[string]any, []any:
+					if name != "candidates" && name != "arguments" && name != "context" && name != "defaults" {
+						walk(member, path+"."+name)
+					}
+				case nil:
+				default:
+					if slices.Contains(replyValueNames, name) && node["raw_present"] != false {
+						value, err := json.Marshal(member)
+						if err != nil {
+							t.Fatal(err)
+						}
+						raw, err := json.Marshal(node["raw"])
+						if err != nil {
+							t.Fatal(err)
+						}
+						if node["raw"] == base64.StdEncoding.EncodeToString(record) {
+							raw = nil
+						}
+						found[path+"."+name] = replyReading{string(value), string(raw)}
+					}
+				}
+			}
+		case []any:
+			for i, member := range node {
+				walk(member, path+"."+strconv.Itoa(i))
+			}
+		}
+	}
+	walk(root, "")
+	return found
+}
+
+// Every documented reply form is cut at every length. A cut is a shorter form
+// that a page documents, or it answers reply_too_short and states no reading
+// that the whole reply does not state from the same bytes. A form for which no
+// page states a position keeps its reason and states no reading.
+func TestEveryCutOfADocumentedReplyIsShortOrDocumented(t *testing.T) {
 	method := catalogueMethod(t)
-	for service, logical := range map[string]string{
-		"B514": "b514053f007a", "B513": "b51304000001", "B516": "b516140100", "B520": "b52005010203",
-		"B51A": "b51a05ff083e", "B531": "b53101",
+	used := map[string]bool{}
+	for _, row := range replyForms {
+		name := row.service + " " + row.operation + " " + row.form
+		shorter := documentedShorterReplies[name]
+		used[name] = true
+		t.Run(name, func(t *testing.T) {
+			input := replyFormInput(t, row)
+			logical := input.Logical
+			whole := readings(t, method(input).Decode, logical)
+			for length := range shorter {
+				if length >= len(logical) {
+					t.Errorf("length %d is not below the row", length)
+				}
+			}
+			for length := range logical {
+				input.Logical = logical[:length]
+				reply := method(input)
+				if !bytes.Equal(reply.Raw, logical[:length]) {
+					t.Fatalf("length %d: raw = %x", length, reply.Raw)
+				}
+				if form, documented := shorter[length]; documented {
+					// Only the write reply of B515 is read as short.
+					if (reply.Reason == replyReasonShort) != (form == "write reply, the weekday") {
+						t.Errorf("length %d (%s): reason = %q", length, form, reply.Reason)
+					}
+					continue
+				}
+				stated := readings(t, reply.Decode, logical[:length])
+				unplaced := row.reason == replyReasonPosition || row.reason == replyReasonLocal
+				if unplaced && reply.Reason == row.reason {
+					if len(stated) != 0 {
+						t.Errorf("length %d: readings without a position: %v", length, stated)
+					}
+					continue
+				}
+				if reply.Reason != replyReasonShort {
+					t.Errorf("length %d: reason = %q, decode %s", length, reply.Reason, reply.Decode)
+				}
+				for path, reading := range stated {
+					if !reading.matches(whole[path]) {
+						t.Errorf("length %d: %s = %v, whole reply %v", length, path, reading, whole[path])
+					}
+				}
+			}
+		})
+	}
+	for name := range documentedShorterReplies {
+		if !used[name] {
+			t.Errorf("no form is named %q", name)
+		}
+	}
+}
+
+// A value with fewer bytes than its width keeps them and states no reading.
+func TestCutValuesKeepTheirBytesOnly(t *testing.T) {
+	method := catalogueMethod(t)
+	for _, tc := range []struct {
+		name, service, logical, path, raw string
+	}{
+		{"pressure without its second byte", "B51A", "b51a05ff082c80", "views.3.result.fields.value", `"gA=="`},
+		{"hours of three bytes", "B51A", "b51a05ff0827010203", "views.3.result.fields.value", `"AQID"`},
+		{"uint32 rule value of one byte", "B50E", "b50e020000000000000000000daa", "views.0.result.fields.value", `[170]`},
+		{"float32 data point of two bytes", "B509", "b509540201de087623", "fields.value", `"diM="`},
 	} {
-		t.Run(service, func(t *testing.T) {
-			raw, err := hex.DecodeString(logical)
+		t.Run(tc.name, func(t *testing.T) {
+			logical, err := hex.DecodeString(tc.logical)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if reply := method(remainingInput(service, raw)); reply.Reason != replyReasonShort {
-				t.Errorf("reason = %q, decode %s", reply.Reason, reply.Decode)
+			reply := method(remainingInput(tc.service, logical))
+			if reply.Reason != replyReasonShort {
+				t.Errorf("reason = %q", reply.Reason)
+			}
+			if got := decodedPath(t, reply.Decode, tc.path+".raw"); got != tc.raw {
+				t.Errorf("raw = %s, want %s", got, tc.raw)
+			}
+			for _, member := range []string{".number", ".value", ".label"} {
+				if got := decodedPath(t, reply.Decode, tc.path+member); got != "absent" {
+					t.Errorf("%s = %s", member, got)
+				}
 			}
 		})
+	}
+}
+
+// A class that no page types keeps the bytes and states no number.
+func TestUntypedRegisterClassStatesNoNumber(t *testing.T) {
+	reply := catalogueMethod(t)(remainingInput("B51A", []byte{0xb5, 0x1a, 0x05, 0xff, 0x08, 0x99, 0x01, 0x02}))
+	if got := decodedPath(t, reply.Decode, "views.3.result.fields.value.raw"); got != `"AQI="` || reply.Reason != "" {
+		t.Errorf("raw = %s, reason = %q", got, reply.Reason)
+	}
+	for _, member := range []string{"number", "value"} {
+		if got := decodedPath(t, reply.Decode, "views.3.result.fields.value."+member); got != "absent" {
+			t.Errorf("%s = %s", member, got)
+		}
 	}
 }

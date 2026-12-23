@@ -53,8 +53,28 @@ var replyWeekdays = map[uint64]string{0: "monday", 1: "tuesday", 2: "wednesday",
 var replyRegisterClasses = map[uint64]string{0x27: "hours", 0x28: "counts", 0x19: "cop", 0x26: "kwh",
 	0x35: "kw", 0x3e: "temperature", 0x2c: "pressure", 0x38: "utilization", 0x0e: "flow"}
 
-// replyClassDivisors are the confirmed divisors of the B51A value classes.
-var replyClassDivisors = map[byte]float64{0x2c: 64, 0x19: 10, 0x38: 16}
+// replyClass is what the B51A page types for the registers of a value class:
+// their widths, their signedness and the confirmed divisor.
+type replyClass struct {
+	widths  []int
+	signed  bool
+	opaque  bool // the codec of the class is not one number type
+	divisor float64
+}
+
+// replyClasses holds the B51A value classes. The word registers have two bytes,
+// the energy registers four, D1B is a signed byte and D2C a signed word.
+var replyClasses = map[byte]replyClass{
+	0x27: {widths: []int{2, 4}},
+	0x28: {widths: []int{2}},
+	0x19: {widths: []int{2}, divisor: 10},
+	0x26: {widths: []int{2, 4}},
+	0x35: {widths: []int{1}, signed: true},
+	0x3e: {widths: []int{2}, signed: true},
+	0x2c: {widths: []int{2}, signed: true, divisor: 64},
+	0x38: {widths: []int{2}, signed: true, divisor: 16},
+	0x0e: {widths: []int{2, 4}, opaque: true},
+}
 
 // replyAlternatives holds the competing readings by secondary and operation.
 var replyAlternatives = map[byte]map[byte][]replyAlternative{
@@ -159,12 +179,33 @@ func (d *replyDecoder) toolboxValue() {
 // dataPointValue reads the float32 value of an observed B509 54 reply: address
 // byte 02, success, and a data-point type that carries float32.
 func (d *replyDecoder) dataPointValue() {
-	field, ok := d.out.Fields["value"]
-	if !ok || len(field.Raw) != 4 || d.logical[3] != 0x02 || d.logical[4] != 0x01 ||
+	if len(d.logical) < 7 || d.logical[3] != 0x02 || d.logical[4] != 0x01 ||
 		!slices.Contains([]byte{0x08, 0x09, 0x0a, 0x0e}, d.logical[6]) {
 		return
 	}
-	d.out.Fields["value"] = replyFloatField(field)
+	// Such a value is the four bytes from position 7.
+	if len(d.logical) < 11 {
+		d.short = true
+		return
+	}
+	if field, ok := d.out.Fields["value"]; ok && len(field.Raw) == 4 {
+		d.out.Fields["value"] = replyFloatField(field)
+	}
+}
+
+// bufferLength compares the length that a B50E log-buffer reply states with the
+// data that it carries.
+func (d *replyDecoder) bufferLength() {
+	const first = 9
+	if len(d.logical) < first {
+		return
+	}
+	switch stated := int(binary.LittleEndian.Uint16(d.logical[7:first])); {
+	case len(d.logical)-first < stated:
+		d.short = true
+	case len(d.logical)-first > stated:
+		d.reason = replyReasonExtent
+	}
 }
 
 func replyFloatField(field replyField) replyField {
@@ -207,6 +248,8 @@ func (d *replyDecoder) derivedFields() {
 		d.toolboxValue()
 	case d.secondary == 0x09 && d.operation == 0x54:
 		d.dataPointValue()
+	case d.secondary == 0x0e && d.operation == 0x03:
+		d.bufferLength()
 	case d.secondary == 0x24 && d.operation == 0x01:
 		d.descriptionSpans()
 	}
@@ -275,6 +318,9 @@ func (d *replyDecoder) alternatives() error {
 			reading.classValue()
 		}
 		complete = complete || !reading.short
+		if reading.reason != "" {
+			d.reason = reading.reason
+		}
 		d.positioned = d.positioned || reading.positioned
 		fields := reading.out.Fields
 		if fields == nil {
@@ -291,19 +337,39 @@ func (d *replyDecoder) alternatives() error {
 	return nil
 }
 
-// classValue gives the number of a B51A register value, and scales it where the
-// divisor of its class is confirmed.
+// classValue reads a B51A register value that has a width of its class, and
+// scales it where the divisor of the class is confirmed. A value of a class that
+// no page types keeps its bytes only.
 func (d *replyDecoder) classValue() {
 	field, ok := d.out.Fields["value"]
-	if !ok || len(field.Raw) > 8 {
+	if !ok {
+		return
+	}
+	class, known := replyClasses[d.logical[5]]
+	switch {
+	case !known:
+		return
+	case slices.Contains(class.widths, len(field.Raw)):
+	case len(field.Raw) < slices.Max(class.widths):
+		d.short = true
+		return
+	default:
+		d.reason = replyReasonExtent
+		return
+	}
+	if class.opaque {
 		return
 	}
 	var word [8]byte
 	copy(word[:], field.Raw)
-	number := binary.LittleEndian.Uint64(word[:])
+	number := int64(binary.LittleEndian.Uint64(word[:]))
+	if class.signed {
+		shift := 64 - 8*len(field.Raw)
+		number = number << shift >> shift
+	}
 	field.Number = &number
-	if divisor, known := replyClassDivisors[d.logical[5]]; known && len(field.Raw) <= 4 {
-		value := float64(number) / divisor
+	if class.divisor != 0 {
+		value := float64(number) / class.divisor
 		field.Number, field.Value = nil, &value
 	}
 	d.out.Fields["value"] = field
@@ -320,7 +386,7 @@ func overviewChecksum(operation byte, logical []byte, decode json.RawMessage) (j
 	if err := json.Unmarshal(decode, &view); err != nil {
 		return nil, err
 	}
-	number := uint64(logical[3])
+	number := int64(logical[3])
 	field, err := json.Marshal(replyField{LogicalPosition: 3, Raw: logical[3:4], Number: &number, Grade: replyGrade})
 	if err != nil {
 		return nil, err

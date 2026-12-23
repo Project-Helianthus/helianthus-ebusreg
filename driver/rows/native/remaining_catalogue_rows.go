@@ -43,7 +43,7 @@ type remainingReply struct {
 type replyField struct {
 	LogicalPosition int      `json:"logical_position"`
 	Raw             []byte   `json:"raw"`
-	Number          *uint64  `json:"number,omitempty"`
+	Number          *int64   `json:"number,omitempty"`
 	Value           *float64 `json:"value,omitempty"`
 	Unit            string   `json:"unit,omitempty"`
 	Label           string   `json:"label,omitempty"`
@@ -163,7 +163,8 @@ func replyHasPrefix(secondary, operation byte, logical []byte) bool {
 }
 
 // span returns the bytes of a field at a stated position. Width 0 means through
-// the end of the reply. A field that is not wholly present has no bytes.
+// the end of the reply. A field that is not wholly present has no bytes, and a
+// reply that ends inside it is short, whether or not the field may be absent.
 func (d *replyDecoder) span(position, width int) ([]byte, bool) {
 	if !d.prefixed {
 		return nil, false
@@ -173,6 +174,7 @@ func (d *replyDecoder) span(position, width int) ([]byte, bool) {
 		end = len(d.logical)
 	}
 	if position >= len(d.logical) || end > len(d.logical) {
+		d.short = d.short || position < len(d.logical)
 		return nil, false
 	}
 	return d.logical[position:end], true
@@ -245,7 +247,7 @@ func (d *replyDecoder) addField(name string, position, width int, raw []byte) re
 	if width > 0 && width <= 8 {
 		var word [8]byte
 		copy(word[:], raw)
-		number := binary.LittleEndian.Uint64(word[:])
+		number := int64(binary.LittleEndian.Uint64(word[:]))
 		field.Number = &number
 	}
 	d.out.Fields[name], d.positioned = field, true
@@ -273,11 +275,9 @@ func (d *replyDecoder) documentedFields() {
 	}
 	// The B510 capability bit is read only when the feedback is 1 and the reply
 	// carries more than two data bytes.
-	if d.secondary == 0x10 && d.operation == 0 {
-		if raw, ok := d.span(3, 3); ok && raw[0] == 1 {
-			field := d.addField("heat_pump_supported", 4, 2, raw[1:])
-			*field.Number = *field.Number >> 6 & 1
-		}
+	if d.secondary == 0x10 && d.operation == 0 && d.prefixed && len(d.logical) >= 6 && d.logical[3] == 1 {
+		field := d.addField("heat_pump_supported", 4, 2, d.logical[4:6])
+		*field.Number = *field.Number >> 6 & 1
 	}
 }
 
@@ -308,6 +308,9 @@ func (d *replyDecoder) timerForm() {
 // 00, 09 and 0D also have shorter documented forms, so their length is checked
 // before any byte gets a name.
 func (d *replyDecoder) replyForm(layouts []replyLayout) []replyLayout {
+	if d.secondary == 0x16 && d.operation == 0x14 && d.prefixed {
+		return d.powerForm(layouts)
+	}
 	if d.secondary != 0x04 || !d.prefixed {
 		return layouts
 	}
@@ -334,8 +337,6 @@ func (d *replyDecoder) replyForm(layouts []replyLayout) []replyLayout {
 	switch {
 	case data >= full:
 		return layouts
-	case d.operation == 0x00 && data > 8:
-		d.reason = replyReasonExtent
 	case shorter != 0 && data == shorter:
 		d.reason = replyReasonPosition
 	default:
@@ -343,6 +344,18 @@ func (d *replyDecoder) replyForm(layouts []replyLayout) []replyLayout {
 	}
 	d.matched = true
 	return nil
+}
+
+// powerForm reads a B516 operation 14 reply. Its requester takes a reply of NN
+// 8, which has no second word, and rejects a shorter one.
+func (d *replyDecoder) powerForm(layouts []replyLayout) []replyLayout {
+	switch {
+	case len(d.logical) == replyTwoWordExtent-1:
+		return slices.DeleteFunc(slices.Clone(layouts), func(layout replyLayout) bool { return layout.name == "second_word" })
+	case len(d.logical) < replyTwoWordExtent-1:
+		d.short = true
+	}
+	return layouts
 }
 
 // layoutField records the field of one layout when its bytes are present.
@@ -356,14 +369,14 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 	if field.Number == nil {
 		return
 	}
-	number := *field.Number
+	number := uint64(*field.Number)
 	if layout.mask != 0 {
 		number &= uint64(layout.mask)
 	}
 	if layout.bits != 0 {
 		number = number >> layout.bit & (1<<layout.bits - 1)
 	}
-	*field.Number = number
+	*field.Number = int64(number)
 	field.Unit = layout.unit
 	if layout.labels != nil {
 		if label, known := layout.labels[number]; known {
@@ -382,7 +395,7 @@ func (d *replyDecoder) layoutField(layout replyLayout) {
 		case high > 9 || low > 9:
 			field.Number = nil
 		default:
-			*field.Number = 10*high + low
+			*field.Number = int64(10*high + low)
 		}
 	case replyTime10, replyTime30:
 		step := uint64(10)
@@ -475,6 +488,12 @@ func (d *replyDecoder) views() error {
 		if err != nil {
 			return err
 		}
+		// The evaluator knows the width of the value row that the key selects.
+		short, err := evaluatedShort(result)
+		if err != nil {
+			return err
+		}
+		d.short = d.short || short
 		d.out.Views = append(d.out.Views, replyView{View: "row-spans", Result: result})
 	}
 	return nil

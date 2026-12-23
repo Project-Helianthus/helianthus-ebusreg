@@ -205,7 +205,7 @@ var replyOperationLayouts = map[byte]map[byte][]replyLayout{
 		0x24: {byteAt("leading", 3), opaqueAt("serial_characters", 4, 8)},
 		0x25: {opaqueAt("serial_characters", 3, 9)},
 		0x26: {opaqueAt("serial_characters", 3, 9)},
-		0x27: {opaqueAt("serial_characters", 3, 2), restAt("filler", 5).orAbsent()},
+		0x27: {opaqueAt("serial_characters", 3, 2), opaqueAt("filler", 5, 7)},
 		0x28: {opaqueAt("identity_byte", 3, 1), byteAt("product_number", 4), opaqueAt("version", 5, 2), wordAt("product_number_word", 7).orAbsent(),
 			byteAt("build", 9).orAbsent(), opaqueAt("identity_string", 10, 5).orAbsent()},
 		0x29: {wordAt("address", 3), restAt("value", 5)},
@@ -229,12 +229,12 @@ var replyOperationLayouts = map[byte]map[byte][]replyLayout{
 	},
 	0x16: {
 		0x03: {opaqueAt("network_id", 3, 2), byteAt("channel", 5)},
-		0x0f: {feedbackAt(3, "rejected"), restAt("time_and_date", 4)},
+		0x0f: {feedbackAt(3, "rejected"), opaqueAt("time_and_date", 4, 7)},
 		0x11: {byteAt("version", 3), byteAt("build", 4), byteAt("total_energies", 5), byteAt("days", 6), byteAt("daily_energies", 7),
 			byteAt("months", 8), byteAt("monthly_energies", 9), byteAt("years", 10), byteAt("yearly_energies", 11)},
 		0x12: replyFlags(3, "request_not_supported", "energy_type_not_available", "operation_mode_not_available"),
 		// The type and scale of the second word are not established.
-		0x14: {byteAt("status", 3), floatAt("power", 4).in("W"), restAt("second_word", 8).orAbsent()},
+		0x14: {byteAt("status", 3), floatAt("power", 4).in("W"), opaqueAt("second_word", 8, 4).orAbsent()},
 		0x19: replyFeedbackOnly,
 		0x1a: {longAt("yield", 3).in("kWh")},
 	},

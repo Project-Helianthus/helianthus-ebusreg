@@ -27,7 +27,14 @@
   `reply_extent_unexpected`, `field_position_unknown` or
   `local_catalogue_only`). The `local` input also names the catalogues
   `appliance_information`, `outdoor_module`, `fan_demand`, `pump_roles`,
-  `room_actions`, `holiday`, `legacy_timer` and `tunnel`.
+  `room_actions`, `holiday`, `legacy_timer` and `tunnel`. A reply that
+  ends inside a value of documented width answers `reply_too_short`, keeps the
+  bytes and gives no number, scaled value or name for that value, in every
+  service; a 9-byte B504 date and time reply is such a reply. A B51A register is
+  read with the width, sign and divisor of its class; a class with no documented reading
+  keeps its bytes only. A B50E buffer reply with more data than its stated
+  length answers `reply_extent_unexpected`, and one with less answers
+  `reply_too_short`.
 - Add `record_device` (`address`; optional `include_pii`, `include_frames`) to
   the eBUS instance root node. It reads the identification, the B509 registers
   `0x2800` to `0x28E0` in steps of `0x20` and the B524 registers `0x0000` to

@@ -139,6 +139,12 @@ func decodeVaillantCatalogue(primary, secondary, operation byte, subselector *by
 	if !result.Found && err == nil {
 		err = decodeRemainingCatalogue(&result, secondary, operation, subselector, context, logical)
 	}
+	if err == nil && result.Reason == "" {
+		var short bool
+		if short, err = switchReplyShort(secondary, operation, subselector, logical, result.Decode); short {
+			result.Reason = replyReasonShort
+		}
+	}
 	return result, err
 }
 
@@ -166,4 +172,62 @@ func evaluateLogicalReply(secondary, operation byte, view string, logical []byte
 		return nil, err
 	}
 	return evaluate(encoded)
+}
+
+// switchReplyExtent is the logical extent of a reply that the switch of
+// decodeVaillantCatalogue reads and whose evaluator states no span state.
+func switchReplyExtent(secondary, operation byte, subselector *byte) int {
+	switch {
+	case secondary == 0x01 || secondary == 0x02 || secondary == 0x19:
+		return 3
+	case secondary == 0x17:
+		return 2
+	case secondary == 0x03 && operation == 0 && subselector != nil:
+		return 3
+	case secondary == 0x03 && operation == 1 && subselector != nil:
+		return 11
+	case secondary == 0x03 && (operation == 6 || operation == 7),
+		secondary == 0x07 && operation == 9 && subselector != nil && *subselector == 0x31,
+		secondary == 0x23 && (operation == 0 || operation == 4):
+		return 4
+	case secondary == 0x12 && operation == 6:
+		return 7
+	case secondary == 0x16 && operation == 0x10:
+		return 14
+	}
+	return 0
+}
+
+// switchReplyShort applies the short-reply rule to the replies that the switch
+// reads.
+func switchReplyShort(secondary, operation byte, subselector *byte, logical []byte, decode json.RawMessage) (bool, error) {
+	if len(logical) < switchReplyExtent(secondary, operation, subselector) {
+		return true, nil
+	}
+	// A B503 current-code list holds whole two-byte codes.
+	if secondary == 0x03 && operation == 0 && subselector != nil && len(logical)%2 == 0 {
+		return true, nil
+	}
+	return evaluatedShort(decode)
+}
+
+// evaluatedShort carries the state of an evaluator that found a span incomplete:
+// a partial result or view, or the short payload of a timer form.
+func evaluatedShort(decode json.RawMessage) (bool, error) {
+	if len(decode) == 0 || decode[0] != '{' {
+		return false, nil
+	}
+	var result map[string]any
+	if err := json.Unmarshal(decode, &result); err != nil {
+		return false, err
+	}
+	if result["state"] == "partial" || result["reason"] == "short_payload" {
+		return true, nil
+	}
+	for _, member := range result {
+		if view, ok := member.(map[string]any); ok && view["state"] == "partial" {
+			return true, nil
+		}
+	}
+	return false, nil
 }

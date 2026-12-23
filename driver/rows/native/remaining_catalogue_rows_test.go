@@ -265,6 +265,10 @@ func TestRemainingRepliesSayWhyNoValueFollows(t *testing.T) {
 		{"other service in the reply", "B505", replyReasonPrefix, []byte{0xb5, 0x06, 0x30, 0x01}},
 		{"limit words with a tail", "B531", replyReasonExtent, []byte{0xb5, 0x31, 0x02, 1, 0, 2, 0, 3}},
 		{"one limit word", "B531", replyReasonShort, []byte{0xb5, 0x31, 0x02, 1, 0}},
+		{"a cut dictionary row", "B513", replyReasonShort, []byte{0xb5, 0x13, 0x04, 0x00, 0x00, 0x01}},
+		{"buffer data below its stated length", "B50E", replyReasonShort, []byte{0xb5, 0x0e, 0x03, 0, 0, 0, 0, 8, 0, 0xaa}},
+		{"buffer data above its stated length", "B50E", replyReasonExtent, []byte{0xb5, 0x0e, 0x03, 0, 0, 0, 0, 1, 0, 0xaa, 0xbb}},
+		{"power byte with a tail", "B51A", replyReasonExtent, []byte{0xb5, 0x1a, 0x05, 0xff, 0x08, 0x35, 1, 2}},
 		// B507 operation 06 has stated positions; no page states one for B511 operation 03.
 		{"position not stated", "B511", replyReasonPosition, []byte{0xb5, 0x11, 0x03, 1}},
 	} {
@@ -563,7 +567,7 @@ func TestShorterHeatingReplyFormsKeepTheirOwnNames(t *testing.T) {
 			"fields.second": `absent`, "fields.weekday": `absent`,
 		}},
 		{"cut date and time", 0x00, []byte{0xb5, 0x04, 0x00, 1, 0x12, 0x34, 0x23, 0x11}, replyReasonShort, map[string]string{"fields": `absent`}},
-		{"9-byte date and time", 0x00, []byte{0xb5, 0x04, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9}, replyReasonExtent, map[string]string{"fields": `absent`}},
+		{"9-byte date and time", 0x00, []byte{0xb5, 0x04, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9}, replyReasonShort, map[string]string{"fields": `absent`}},
 		{"5-byte parameters", 0x09, []byte{0xb5, 0x04, 0x09, 1, 2, 3, 4, 5}, replyReasonPosition, map[string]string{"fields": `absent`}},
 		{"cut parameters", 0x09, []byte{0xb5, 0x04, 0x09, 1, 2, 3}, replyReasonShort, map[string]string{"fields": `absent`}},
 		{"1-byte status", 0x0d, []byte{0xb5, 0x04, 0x0d, 1}, replyReasonPosition, map[string]string{"fields": `absent`}},

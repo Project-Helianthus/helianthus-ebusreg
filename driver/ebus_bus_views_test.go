@@ -123,16 +123,13 @@ func TestFactoryBusPeriodicityPreservesRetainedIntervals(t *testing.T) {
 
 func TestFactoryBusViewsRejectUnavailableInstances(t *testing.T) {
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Lent: true}, nil
+		return owner.Substrate{}, nil
 	})
 	constructSubstrateFixture(t, factory, "unstarted", "", "")
-	lent, session := constructSubstrateFixture(t, factory, "lent", "", "")
-	startSteppedPassFixture(t, lent, session)
 
 	for _, tc := range []struct{ key, reason string }{
 		{"unknown", "was not constructed"},
 		{"unstarted", "is not running"},
-		{"lent", "lent substrate"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			for _, view := range []struct {
@@ -301,16 +298,13 @@ func TestFactoryBusSnapshotIsCoherentWhileObservationsArrive(t *testing.T) {
 
 func TestFactoryBusSnapshotRejectsUnavailableInstances(t *testing.T) {
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Lent: true}, nil
+		return owner.Substrate{}, nil
 	})
 	constructSubstrateFixture(t, factory, "unstarted", "", "")
-	lent, session := constructSubstrateFixture(t, factory, "lent", "", "")
-	startSteppedPassFixture(t, lent, session)
 
 	for _, tc := range []struct{ key, reason string }{
 		{"unknown", "was not constructed"},
 		{"unstarted", "is not running"},
-		{"lent", "lent substrate"},
 	} {
 		got, err := factory.BusSnapshot(tc.key)
 		_, summaryErr := factory.BusSummary(tc.key)

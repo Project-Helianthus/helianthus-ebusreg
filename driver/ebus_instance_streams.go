@@ -76,9 +76,9 @@ type broadcastEvent struct {
 	Data      []int `json:"data"`
 }
 
-// streamBroadcasts emits the broadcast frames that the passive lane receives, on an owned and on a lent
-// bus. The optional primary and secondary arguments select frames by their command bytes. An instance
-// without a passive lane receives no frames, so its stream stays silent.
+// streamBroadcasts emits the broadcast frames that the passive lane receives. The optional primary and
+// secondary arguments select frames by their command bytes. An instance without a passive lane receives
+// no frames, so its stream stays silent.
 func (i *instance) streamBroadcasts(ctx context.Context, input []byte, emit func([]byte)) error {
 	var args struct {
 		Primary   *integerArgument `json:"primary"`

@@ -63,7 +63,7 @@ func expireHistoryIdleTimer(acquired *Acquisition) {
 // consume the autonomous disable: the one disable goes out when the gate opens,
 // and the recorded outcome is the actual one.
 func TestAcquisitionIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
 	enableHistoryDispatchMonitor(t, ctx, acquired)
 	acquired.LockDispatcher()
 	released := false
@@ -100,40 +100,34 @@ func TestAcquisitionIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
 // deadline is read at the send boundary, with no wait on a real-time hold.
 func TestAcquisitionIdleCleanupBusDeadlineIsCleanupBudget(t *testing.T) {
 	const cleanupBudget = 5 * time.Second // b503session cleanup budget
-	for _, lent := range []bool{false, true} {
-		name := "owned"
-		if lent {
-			name = "lent"
-		}
-		t.Run(name, func(t *testing.T) {
-			ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, lent)
-			enableHistoryDispatchMonitor(t, ctx, acquired)
-			deadlines := make(chan time.Time, 1)
-			acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
-				got, ok := ctx.Deadline()
-				if !ok {
-					got = time.Time{}
-				}
-				deadlines <- got
-				return &protocol.Frame{Data: []byte{1, 0}}, nil
-			})
-			before := time.Now()
-			expireHistoryIdleTimer(acquired)
-			got := awaitHistoryDispatch(t, ctx, deadlines)
-			after := time.Now()
-			if got.Before(before.Add(cleanupBudget)) || got.After(after.Add(cleanupBudget)) {
-				t.Fatalf("cleanup bus deadline = %v, want within [%v, %v] (start + cleanup budget, not the %v request window)",
-					got, before.Add(cleanupBudget), after.Add(cleanupBudget), historyDispatchSemanticBudget)
+	t.Run("owned", func(t *testing.T) {
+		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
+		enableHistoryDispatchMonitor(t, ctx, acquired)
+		deadlines := make(chan time.Time, 1)
+		acquired.dispatcher.bus = historyDispatchSend(func(ctx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+			got, ok := ctx.Deadline()
+			if !ok {
+				got = time.Time{}
 			}
-			awaitHistoryCleanupAttempt(t, ctx, acquired)
+			deadlines <- got
+			return &protocol.Frame{Data: []byte{1, 0}}, nil
 		})
-	}
+		before := time.Now()
+		expireHistoryIdleTimer(acquired)
+		got := awaitHistoryDispatch(t, ctx, deadlines)
+		after := time.Now()
+		if got.Before(before.Add(cleanupBudget)) || got.After(after.Add(cleanupBudget)) {
+			t.Fatalf("cleanup bus deadline = %v, want within [%v, %v] (start + cleanup budget, not the %v request window)",
+				got, before.Add(cleanupBudget), after.Add(cleanupBudget), historyDispatchSemanticBudget)
+		}
+		awaitHistoryCleanupAttempt(t, ctx, acquired)
+	})
 }
 
 // A transport rollover while the disable waits for the gate cancels it: the
 // obligation stays retained and nothing is sent when the gate opens.
 func TestAcquisitionIdleCleanupDoesNotEmitLateAfterTransportRollover(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
 	enableHistoryDispatchMonitor(t, ctx, acquired)
 	acquired.LockDispatcher()
 	released := false
@@ -159,7 +153,7 @@ func TestAcquisitionIdleCleanupDoesNotEmitLateAfterTransportRollover(t *testing.
 // nothing to send when the gate opens, whatever the ordinary request timeout.
 func TestAutomaticCleanupDispatchNotEmittedAfterCancellation(t *testing.T) {
 	for _, timeout := range []time.Duration{0, historyDispatchSemanticBudget} {
-		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, timeout, false)
+		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, timeout)
 		acquired.LockDispatcher()
 		cleanupCtx, cancel := context.WithCancel(ctx)
 		done := make(chan B503DispatchOutcome, 1)
@@ -199,7 +193,7 @@ func (g *delayedGate) Unlock() { g.inner.Unlock() }
 // disable with the cleanup budget: a poll that holds the gate past the ordinary
 // request window when that disable starts must not consume the attempt unsent.
 func TestAcquisitionDeferredIdleCleanupSurvivesHeldPollPastRequestWindow(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
 	// Acquisitions of the gate: the enable, the read, then the disable.
 	acquired.dispatcher.readMu = &delayedGate{inner: acquired.gate, delayAt: 3, delay: 3 * historyDispatchSemanticBudget}
 	enableHistoryDispatchMonitor(t, ctx, acquired)
@@ -280,7 +274,7 @@ func TestAcquisitionIdleCleanupCurrentWithdrawalCancelsHeldDisable(t *testing.T)
 			name = "current generation"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
 			enableHistoryDispatchMonitor(t, ctx, acquired)
 			acquired.LockDispatcher()
 			released := false
@@ -355,7 +349,7 @@ func TestAcquisitionIdleCleanupAdmittedSendOrdersAgainstWithdrawal(t *testing.T)
 			name = "current generation"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget, false)
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchSemanticBudget)
 			enableHistoryDispatchMonitor(t, ctx, acquired)
 			admitted, proceed := make(chan struct{}), make(chan struct{})
 			acquired.dispatcher.afterPendingEmission = func() {
@@ -401,7 +395,7 @@ func TestAcquisitionIdleCleanupAdmittedSendOrdersAgainstWithdrawal(t *testing.T)
 // current generation returns at once and does not wait for that reply; the
 // entered send keeps its real native result, and nothing is sent afterwards.
 func TestAcquisitionFailedEnableCleanupDoesNotBlockWithdrawal(t *testing.T) {
-	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+	ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 	acquired.Runtime().EBusDriverActivated(2)
 	b503session.ReleaseRestartFenceForTest(acquired.History())
 
@@ -530,7 +524,7 @@ func TestAcquisitionDeferredIdleExpiryAfterFailingRead(t *testing.T) {
 		{name: "emitted read failure, no elapsed timer", configured: historyDispatchGenerousBudget, emitted: true, readText: "synthetic read failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.configured, false)
+			ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, tc.configured)
 			gate := newHeldGate(t, acquired.gate, 3) // enable, read, then the disable
 			acquired.dispatcher.readMu = gate
 			enableHistoryDispatchMonitor(t, ctx, acquired)

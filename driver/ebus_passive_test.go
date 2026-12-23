@@ -42,7 +42,8 @@ func testPassiveScheduledPressure(t *testing.T, policy engine.ObserveFirstExtern
 	ctx := context.Background()
 	stream := newPassiveFixtureStream()
 	options := bytes.ReplaceAll([]byte(passiveStateOptions), []byte("record_only"), []byte(policy))
-	f := constructPassiveFixture(t, string(options), passiveFixtureTransport, stream, true)
+	options = append(options[:len(options)-1], `,"startup_source_override":49}`...)
+	f := constructPassiveFixture(t, string(options), passiveFixtureTransport, stream)
 	f.built.HoldPolling()
 	f.built.SetPollTiming(time.Now, func(context.Context, time.Duration) bool { return true })
 	startSteppedPassFixture(t, f.built, f.session)
@@ -146,19 +147,17 @@ func testPassiveScheduledPressure(t *testing.T, policy engine.ObserveFirstExtern
 	}
 }
 
-func TestFactoryPassiveLaneSkipsDisabledUnsupportedAndLentTransport(t *testing.T) {
+func TestFactoryPassiveLaneSkipsDisabledUnsupported(t *testing.T) {
 	for _, tc := range []struct {
 		name, options, endpoint string
-		lent                    bool
 	}{
-		{"observe-first off", `{"passive_state_direct_apply":true,"broadcast_listen":true}`, passiveFixtureTransport, false},
-		{"no lane flag", `{"observe_first":true,"broadcast_listen":true}`, passiveFixtureTransport, false},
-		{"broadcast off", `{"observe_first":true,"passive_state_direct_apply":true}`, passiveFixtureTransport, false},
-		{"unsupported", passiveStateOptions, `{"protocol":"ebusd-tcp","network":"unix","address":"synthetic-passive"}`, false},
-		{"lent without stream", passiveStateOptions, passiveFixtureTransport, true},
+		{"observe-first off", `{"passive_state_direct_apply":true,"broadcast_listen":true}`, passiveFixtureTransport},
+		{"no lane flag", `{"observe_first":true,"broadcast_listen":true}`, passiveFixtureTransport},
+		{"broadcast off", `{"observe_first":true,"passive_state_direct_apply":true}`, passiveFixtureTransport},
+		{"unsupported", passiveStateOptions, `{"protocol":"ebusd-tcp","network":"unix","address":"synthetic-passive"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := constructPassiveFixture(t, tc.options, tc.endpoint, nil, tc.lent)
+			f := constructPassiveFixture(t, tc.options, tc.endpoint, nil)
 			f.built.HoldPolling()
 			startSteppedPassFixture(t, f.built, f.session)
 			if f.built.passive != nil || f.chain.attaches.Load() != 0 || f.dials.Load() != 0 {
@@ -175,13 +174,13 @@ func TestFactoryPassiveLaneStartsBeforeOwnerPollingAndStops(t *testing.T) {
 		name, options  string
 		awaitAdmission bool
 	}{
-		{"automatic state", passiveStateOptions, false},
+		{"automatic state", `{"observe_first":true,"broadcast_listen":true,"passive_state_direct_apply":true,"startup_source_override":49}`, false},
 		{"admitted write", `{"observe_first":true,"broadcast_listen":true,"external_write_policy":"invalidate_only"}`, true},
-		{"automatic config", `{"observe_first":true,"broadcast_listen":true,"passive_config_direct_apply":true}`, false},
+		{"automatic config", `{"observe_first":true,"broadcast_listen":true,"passive_config_direct_apply":true,"startup_source_override":49}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream := newPassiveFixtureStream()
-			f := constructPassiveFixture(t, tc.options, passiveFixtureTransport, stream, true)
+			f := constructPassiveFixture(t, tc.options, passiveFixtureTransport, stream)
 			if tc.awaitAdmission {
 				if err := f.built.factory.AwaitAdmission(f.built.key); err != nil {
 					t.Fatal(err)
@@ -226,7 +225,7 @@ func TestFactoryPassiveLaneStartsBeforeOwnerPollingAndStops(t *testing.T) {
 }
 
 func TestFactoryOwnedPassiveLaneDialsOnceAndReleasesConnection(t *testing.T) {
-	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, nil, false)
+	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, nil)
 	active, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close() })
 	t.Cleanup(func() { _ = active.Close() })
@@ -253,7 +252,7 @@ func TestFactoryOwnedPassiveLaneDialsOnceAndReleasesConnection(t *testing.T) {
 }
 
 func TestFactoryPassiveLaneStartFailureRollsBackAttachment(t *testing.T) {
-	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, nil, false)
+	f := constructPassiveFixture(t, passiveStateOptions, passiveFixtureTransport, nil)
 	f.built.HoldPolling()
 	err := f.built.Start(context.Background(), f.session)
 	if !errors.Is(err, errPassiveFixtureDial) {
@@ -281,7 +280,7 @@ type passiveFixture struct {
 
 var errPassiveFixtureDial = errors.New("synthetic passive dial failed")
 
-func constructPassiveFixture(t *testing.T, options, endpoint string, stream transport.RawTransport, lent bool) *passiveFixture {
+func constructPassiveFixture(t *testing.T, options, endpoint string, stream transport.RawTransport) *passiveFixture {
 	t.Helper()
 	wire := &steppedPassWire{requested: make(chan struct{})}
 	chain := &passiveFixtureObserver{wire: wire, pressure: make(chan protocol.BusEvent, 1)}
@@ -293,12 +292,12 @@ func constructPassiveFixture(t *testing.T, options, endpoint string, stream tran
 	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		return owner.Substrate{
-			Registry: devices, Bus: bus, Transport: wire, Lent: lent,
+			Registry: devices, Bus: bus, Transport: wire,
 			PassiveTransport: stream, AttachActiveObserver: chain.attach,
 		}, nil
 	})
 	plans, err := factory.Plan(semdriver.Config{
-		Instance: "passive", Enabled: true, Transport: json.RawMessage(endpoint), Options: json.RawMessage(options),
+		Instance: "passive", Enabled: true, Transport: json.RawMessage(endpoint), Options: optionsWithoutStartupScan(t, json.RawMessage(options)),
 	})
 	if err != nil || len(plans) != 1 {
 		t.Fatalf("plan passive fixture: %v, %v", plans, err)

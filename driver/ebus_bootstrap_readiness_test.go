@@ -33,7 +33,7 @@ func TestOwnedBootstrapSeparatesDiscoveryAndB503HistoryFromStartupScan(t *testin
 		{"energy and passive member", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			factory := newBootstrapFixtureFactory(t, false)
+			factory := newBootstrapFixtureFactory(t)
 			built, stream, notices, release := startBootstrapFixture(t, factory, bootstrapScanOptions)
 			const scanRequest = "31>08 0704:"
 			if frames := retainedCallsFrames(built); !slices.Equal(frames, []string{scanRequest}) {
@@ -81,7 +81,7 @@ func TestOwnedBootstrapSeparatesDiscoveryAndB503HistoryFromStartupScan(t *testin
 func TestOwnedBootstrapDiscardsAbandonedWork(t *testing.T) {
 	for _, end := range []string{"cancel", "scan failure", "loss", "withdraw"} {
 		t.Run(end, func(t *testing.T) {
-			factory := newBootstrapFixtureFactory(t, false)
+			factory := newBootstrapFixtureFactory(t)
 			options := bootstrapScanOptions
 			if end == "scan failure" {
 				options = `{"broadcast_listen":true,"scan":true,"startup_source_override":49}`
@@ -147,20 +147,6 @@ func TestOwnedBootstrapDiscardsAbandonedWork(t *testing.T) {
 	}
 }
 
-func TestLentHistoryKeepsItsAdmissionWhileLocalScanRuns(t *testing.T) {
-	built, _, _, release := startBootstrapFixture(t, newBootstrapFixtureFactory(t, true), bootstrapScanOptions)
-	factory, key := built.factory, string(built.key)
-	ctx := context.Background()
-	if got, err := factory.ErrorHistory(key, ctx, 0x08); err != nil || got.FirstActiveError == nil || *got.FirstActiveError != 42 {
-		t.Fatalf("lent history with local scan pending = %+v, %v", got, err)
-	}
-	if frames := retainedCallsFrames(built); !slices.Equal(frames, []string{"31>08 0704:", "31>08 b503:0101"}) {
-		t.Fatalf("lent requests = %v", frames)
-	}
-	release()
-	assertScanFinished(t, built.scanSignals, true, false)
-}
-
 func TestBootstrapCoalescesPendingPassiveRefreshes(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -211,7 +197,7 @@ func TestBootstrapCoalescesPendingPassiveRefreshes(t *testing.T) {
 	}
 }
 
-func newBootstrapFixtureFactory(t *testing.T, lent bool) *Factory {
+func newBootstrapFixtureFactory(t *testing.T) *Factory {
 	t.Helper()
 	return NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		stream := newPassiveFixtureStream()
@@ -222,12 +208,7 @@ func newBootstrapFixtureFactory(t *testing.T, lent bool) *Factory {
 			devices.Register(registry.DeviceInfo{Address: address, Manufacturer: "Synthetic"})
 		}
 		bus := protocol.NewBus(wire, protocol.BusConfig{}, 0)
-		if lent {
-			ctx, cancel := context.WithCancel(context.Background())
-			bus.Run(ctx)
-			t.Cleanup(func() { cancel(); <-bus.Done() })
-		}
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices, PassiveTransport: stream, Lent: lent}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices, PassiveTransport: stream}, nil
 	})
 }
 

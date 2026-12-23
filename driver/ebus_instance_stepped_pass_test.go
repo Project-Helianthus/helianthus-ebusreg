@@ -518,10 +518,10 @@ func constructSteppedPassFixtureWithOptions(t *testing.T, options json.RawMessag
 	devices := registry.NewDeviceRegistry(nil)
 	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices, Lent: true}, nil
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: devices}, nil
 	})
 	plans, err := factory.Plan(semdriver.Config{
-		Instance: "stepped", Enabled: true, Transport: json.RawMessage(`{"scan_source":49}`), Options: options,
+		Instance: "stepped", Enabled: true, Transport: json.RawMessage(`{"scan_source":49}`), Options: optionsWithoutStartupScan(t, options),
 	})
 	if err != nil || len(plans) != 1 {
 		t.Fatalf("plan stepped fixture: %v, %v", plans, err)
@@ -532,6 +532,24 @@ func constructSteppedPassFixtureWithOptions(t *testing.T, options json.RawMessag
 		t.Fatal(err)
 	}
 	return built, newIndexedSession(plan.Instance), wire
+}
+
+// These scripted fixtures cover admission, passive observation or acquisition.
+// Their wire does not provide the replies for a startup inventory scan.
+func optionsWithoutStartupScan(t *testing.T, raw json.RawMessage) json.RawMessage {
+	t.Helper()
+	options := map[string]json.RawMessage{}
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &options); err != nil {
+			t.Fatal(err)
+		}
+	}
+	options["scan"] = json.RawMessage("false")
+	encoded, err := json.Marshal(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 func startSteppedPassFixture(t *testing.T, built semdriver.Instance, session *indexedSession) {

@@ -65,18 +65,6 @@ func (f *Factory) AdapterDiagnostics(key string) (AdapterDiagnostics, error) {
 	return AdapterDiagnostics{}, fmt.Errorf("instance %q was not planned by this factory", key)
 }
 
-// Lent reports whether the running instance uses a caller-supplied substrate.
-func (f *Factory) Lent(key string) (bool, error) {
-	diagnostics, err := f.AdapterDiagnostics(key)
-	if err != nil {
-		return false, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	built := f.runningAdapterViewInstance(diagnostics.key)
-	return built != nil && built.substrate.Lent, nil
-}
-
 func (f *Factory) runningAdapterViewInstance(key semdriver.InstanceKey) *instance {
 	built := f.instances[key]
 	if built == nil || built.run == nil {

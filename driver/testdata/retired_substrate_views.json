@@ -1,0 +1,1671 @@
+{
+  "provider": {
+    "AdapterHardwareInfo": {
+      "FirmwareVersion": "",
+      "FirmwareChecksum": "",
+      "BootloaderVersion": "",
+      "BootloaderChecksum": "",
+      "HardwareID": "",
+      "HardwareConfig": "",
+      "Features": 0,
+      "Jumpers": 0,
+      "JumperFlags": null,
+      "IsWiFi": false,
+      "IsEthernet": false,
+      "TemperatureC": null,
+      "SupplyVoltageMV": null,
+      "BusVoltageMaxDV": null,
+      "BusVoltageMinDV": null,
+      "ResetCause": null,
+      "ResetCauseCode": null,
+      "RestartCount": null,
+      "WiFiRSSIDBm": null,
+      "LastIdentityQuery": null,
+      "LastTelemetryQuery": null,
+      "VersionResponseLen": 0,
+      "InfoSupported": false
+    },
+    "BoilerStatus": {
+      "State": {
+        "FlowTemperatureC": null,
+        "ReturnTemperatureC": null,
+        "CentralHeatingPumpActive": null,
+        "WaterPressureBar": null,
+        "ExternalPumpActive": null,
+        "CirculationPumpActive": null,
+        "GasValveActive": null,
+        "FlameActive": null,
+        "DiverterValvePositionPct": null,
+        "FanSpeedRpm": null,
+        "TargetFanSpeedRpm": null,
+        "IonisationVoltageUa": null,
+        "DhwWaterFlowLpm": null,
+        "DhwDemandActive": null,
+        "HeatingSwitchActive": null,
+        "StorageLoadPumpPct": null,
+        "ModulationPct": null,
+        "PrimaryCircuitFlowLpm": null,
+        "FlowTempDesiredC": null,
+        "DhwTempDesiredC": null,
+        "StateNumber": null,
+        "DhwTemperatureC": 0,
+        "DhwTargetTemperatureC": null
+      },
+      "Config": {
+        "DhwOperatingMode": null,
+        "FlowsetHcMaxC": null,
+        "FlowsetHwcMaxC": null,
+        "PartloadHcKW": null,
+        "PartloadHwcKW": null,
+        "InstallerMenuCode": null,
+        "PhoneNumber": null,
+        "HoursTillService": null
+      },
+      "Diagnostics": {
+        "HeatingStatusRaw": null,
+        "DhwStatusRaw": null,
+        "CentralHeatingHours": null,
+        "DhwHours": null,
+        "CentralHeatingStarts": null,
+        "DhwStarts": null,
+        "PumpHours": null,
+        "FanHours": null,
+        "DeactivationsIFC": null,
+        "DeactivationsTemplimiter": null
+      },
+      "Selectors": null,
+      "Operations": null
+    },
+    "Circuits": [],
+    "Cylinders": [],
+    "DHW": {
+      "State": {
+        "CurrentTempC": 0,
+        "OverrunActive": null,
+        "SpecialFunction": "",
+        "HeatingDemandPct": null,
+        "Enumerations": null
+      },
+      "Config": {
+        "OperatingMode": "off",
+        "OperationModeChangeable": null,
+        "Preset": "manual",
+        "TargetTempC": null,
+        "HolidayStartDate": "",
+        "HolidayEndDate": ""
+      }
+    },
+    "EnergyTotals": null,
+    "FM5Interpretation": {
+      "Mode": "",
+      "DegradedReason": "",
+      "EvidenceRevision": ""
+    },
+    "FM5SemanticMode": "ABSENT",
+    "RadioDevices": [],
+    "Schedules": {
+      "Programs": null
+    },
+    "SemanticRegistryState": {
+      "Error": null,
+      "Snapshot": {
+        "Authority": "ebus.promoted",
+        "Leaves": [
+          {
+            "Path": "/zones/0/Config/CircuitType",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayEndDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayEndTime",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayStartDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayStartTime",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/OperatingMode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/Preset",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/QuickVeto",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/QuickVetoExpiry",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/ID",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Name",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/State/HvacAction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/State/SpecialFunction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/HolidayEndDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/HolidayStartDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/OperatingMode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/Preset",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/State/CurrentTempC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/State/SpecialFunction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/boiler/State/DhwTemperatureC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/MaxC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/MinC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/NarrowedOnly",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Profile",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Reason",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Source",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Properties/FunctionModuleConfigurationCode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Properties/SystemScheme",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/State/SystemWaterPressure",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/BootloaderChecksum",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/BootloaderVersion",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/Features",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/FirmwareChecksum",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/FirmwareVersion",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/HardwareConfig",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/HardwareID",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/InfoSupported",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/IsEthernet",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/IsWiFi",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/Jumpers",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/VersionResponseLen",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          }
+        ]
+      }
+    },
+    "Solar": {
+      "CollectorTemperatureC": null,
+      "ReturnTemperatureC": null,
+      "PumpActive": null,
+      "CurrentYield": null,
+      "PumpHours": null,
+      "SolarEnabled": null,
+      "FunctionMode": null
+    },
+    "StartupEpochs": {
+      "CacheEpoch": 0,
+      "LiveEpoch": 4
+    },
+    "StartupPhase": "LIVE_READY",
+    "System": {
+      "State": {
+        "SystemOff": null,
+        "SystemWaterPressure": 0,
+        "SystemFlowTemperature": null,
+        "OutdoorTemperature": null,
+        "OutdoorTemperatureDailyAverage": null,
+        "MaintenanceDue": null,
+        "HwcCylinderTemperatureTop": null,
+        "HwcCylinderTemperatureBottom": null
+      },
+      "Config": {
+        "AdaptiveHeatingCurve": null,
+        "AlternativePoint": null,
+        "HeatingCircuitBivalencePoint": null,
+        "DhwBivalencePoint": null,
+        "DhwBivalenceBound": {
+          "MinC": -20,
+          "MaxC": 50,
+          "Source": "unmatched_policy",
+          "Reason": "unknown_profile",
+          "Profile": "",
+          "NarrowedOnly": false
+        },
+        "HcEmergencyTemperature": null,
+        "HwcMaxFlowTempDesired": null,
+        "MaxRoomHumidity": null,
+        "MaintenanceDate": null,
+        "InstallerName": null,
+        "InstallerPhone": null,
+        "InstallerMenuCode": null
+      },
+      "Properties": {
+        "SystemScheme": 0,
+        "FunctionModuleConfigurationCode": 0
+      },
+      "GatewayBrand": null,
+      "GatewayVendor": null,
+      "Ventilation": null,
+      "Catalogue": null
+    },
+    "VaillantRegulatorCapability": "UNKNOWN",
+    "Zones": [
+      {
+        "ID": "zone-1",
+        "Name": "Zone 1",
+        "State": {
+          "CurrentTempC": null,
+          "CurrentHumidityPct": null,
+          "HvacAction": "",
+          "SpecialFunction": "",
+          "HeatingDemandPct": null,
+          "ValvePositionPct": null,
+          "Enumerations": null
+        },
+        "Config": {
+          "OperatingMode": "",
+          "OperationModeChangeable": null,
+          "SourceLabel": null,
+          "Preset": "",
+          "TargetTempC": null,
+          "AllowedModes": null,
+          "CircuitType": "",
+          "AssociatedCircuit": null,
+          "RoomTemperatureZoneMapping": null,
+          "QuickVeto": false,
+          "QuickVetoSetpointC": null,
+          "QuickVetoDurationH": null,
+          "QuickVetoExpiry": "",
+          "HolidayStartDate": "",
+          "HolidayEndDate": "",
+          "HolidaySetpointC": null,
+          "HolidayStartTime": "",
+          "HolidayEndTime": ""
+        }
+      }
+    ]
+  },
+  "mcp": {
+    "AdapterHardwareInfo": {
+      "firmware_version": "",
+      "firmware_checksum": "",
+      "bootloader_version": "",
+      "bootloader_checksum": "",
+      "hardware_id": "",
+      "hardware_config": "",
+      "features": 0,
+      "jumpers": 0,
+      "jumper_flags": null,
+      "is_wifi": false,
+      "is_ethernet": false,
+      "version_response_len": 0,
+      "info_supported": false
+    },
+    "BoilerStatus": {
+      "state": {
+        "dhw_temperature_c": 0
+      },
+      "config": {},
+      "diagnostics": {}
+    },
+    "Circuits": [],
+    "Cylinders": [],
+    "DHW": {
+      "state": {
+        "dhw_temperature": 0
+      },
+      "config": {
+        "dhw_operating_mode": "off",
+        "preset": "manual"
+      }
+    },
+    "EnergyTotals": null,
+    "FM5Interpretation": {
+      "mode": "",
+      "degraded_reason": null,
+      "evidence_revision": ""
+    },
+    "FM5SemanticMode": "ABSENT",
+    "M8SemanticRegistryState": {
+      "Error": null,
+      "State": {
+        "Authority": "ebus.promoted",
+        "Leaves": [
+          {
+            "Path": "/zones/0/Config/CircuitType",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayEndDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayEndTime",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayStartDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/HolidayStartTime",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/OperatingMode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/Preset",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/QuickVeto",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Config/QuickVetoExpiry",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/ID",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/Name",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/State/HvacAction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/zones/0/State/SpecialFunction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/HolidayEndDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/HolidayStartDate",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/OperatingMode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/Config/Preset",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/State/CurrentTempC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/dhw/State/SpecialFunction",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/boiler/State/DhwTemperatureC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/MaxC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/MinC",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/NarrowedOnly",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Profile",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Reason",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Config/DhwBivalenceBound/Source",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Properties/FunctionModuleConfigurationCode",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/Properties/SystemScheme",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/system/State/SystemWaterPressure",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/BootloaderChecksum",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/BootloaderVersion",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/Features",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/FirmwareChecksum",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/FirmwareVersion",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/HardwareConfig",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/HardwareID",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/InfoSupported",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/IsEthernet",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/IsWiFi",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/Jumpers",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          },
+          {
+            "Path": "/adapter/VersionResponseLen",
+            "PromotionState": "PROMOTED",
+            "Source": "ebus"
+          }
+        ]
+      }
+    },
+    "RadioDevices": [],
+    "Schedules": {
+      "programs": null
+    },
+    "Solar": {},
+    "System": {
+      "state": {
+        "water_pressure": 0
+      },
+      "config": {
+        "dhw_outdoor_bivalence_temperature_limit_bound": {
+          "narrowed_only": false,
+          "min_c": -20,
+          "max_c": 50,
+          "source": "unmatched_policy",
+          "reason": "unknown_profile"
+        }
+      },
+      "properties": {
+        "hydraulic_scheme_code": 0,
+        "functional_module_configuration_code": 0
+      }
+    },
+    "Zones": [
+      {
+        "id": "zone-1",
+        "name": "Zone 1",
+        "state": {},
+        "config": {
+          "operating_mode": "",
+          "preset": "",
+          "quick_veto": false
+        }
+      }
+    ]
+  },
+  "energy-stale": {
+    "Gas": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 12.5,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "stale",
+          "Provenance": "broadcast",
+          "LastObservedUTC": "2026-02-26T12:00:00Z",
+          "AgeSeconds": 0,
+          "Stale": true
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "Electric": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "Solar": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "RegisterDirections": null,
+    "CatalogueDirections": null,
+    "ResidualFields": null,
+    "CandidateFields": null
+  },
+  "energy-mcp-stale": {
+    "gas": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 12.5,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "stale",
+          "provenance": "broadcast",
+          "last_observed_utc": "2026-02-26T12:00:00Z",
+          "stale": true
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    },
+    "electric": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    },
+    "solar": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    }
+  },
+  "energy-unavailable": {
+    "Gas": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 12.5,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "broadcast",
+          "LastObservedUTC": "2026-02-26T12:00:00Z",
+          "AgeSeconds": 3600,
+          "Stale": true
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "Electric": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "Solar": {
+      "DHW": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      },
+      "Climate": {
+        "Today": 0,
+        "Yearly": null,
+        "Monthly": null,
+        "TodayMeta": {
+          "FreshnessState": "unavailable",
+          "Provenance": "none",
+          "LastObservedUTC": "",
+          "AgeSeconds": 0,
+          "Stale": false
+        },
+        "YearlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ],
+        "MonthlyMeta": [
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          },
+          {
+            "FreshnessState": "unavailable",
+            "Provenance": "none",
+            "LastObservedUTC": "",
+            "AgeSeconds": 0,
+            "Stale": false
+          }
+        ]
+      }
+    },
+    "RegisterDirections": null,
+    "CatalogueDirections": null,
+    "ResidualFields": null,
+    "CandidateFields": null
+  },
+  "energy-mcp-unavailable": {
+    "gas": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 12.5,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "broadcast",
+          "last_observed_utc": "2026-02-26T12:00:00Z",
+          "age_seconds": 3600,
+          "stale": true
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    },
+    "electric": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    },
+    "solar": {
+      "dhw": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      },
+      "climate": {
+        "today": 0,
+        "yearly": null,
+        "today_meta": {
+          "freshness_state": "unavailable",
+          "provenance": "none",
+          "stale": false
+        },
+        "yearly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ],
+        "monthly_meta": [
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          },
+          {
+            "freshness_state": "unavailable",
+            "provenance": "none",
+            "stale": false
+          }
+        ]
+      }
+    }
+  }
+}

@@ -84,7 +84,7 @@ func TestStartupSourceSelectionWithoutPassiveWarmup(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := constructPassiveFixture(t, tt.options, tt.transport, nil, true)
+			fixture := constructPassiveFixture(t, tt.options, tt.transport, nil)
 			built := fixture.built
 			if err := built.factory.AttachStartupSourceHint(built.key, func() (byte, bool) {
 				t.Error("startup called the hint supplier without warmup")
@@ -153,7 +153,7 @@ func TestStartupSourceWarmupValidatesOnTheInstanceBus(t *testing.T) {
 			if tt.fixed {
 				transport = `{"protocol":"tcp-plain","scan_source":240}`
 			}
-			fixture := constructPassiveFixture(t, tt.options, transport, stream, true)
+			fixture := constructPassiveFixture(t, tt.options, transport, stream)
 			built := fixture.built
 			hintRead := make(chan struct{})
 			if err := built.factory.AttachStartupSourceHint(built.key, func() (byte, bool) {

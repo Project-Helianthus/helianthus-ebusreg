@@ -22,10 +22,10 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	factory := NewFactory()
 	first, peer := constructAdapterViewFixture(t, factory, "primary", true)
 	views := requireAdapterDiagnostics(t, factory, "primary")
-	assertAdapterViewState(t, factory, "primary", false, false)
+	assertAdapterViewState(t, factory, "primary", false)
 	assertInactiveAdapterDiagnostics(t, views, 0)
 	startSteppedPassFixture(t, first, newIndexedSession(first.key))
-	assertAdapterViewState(t, factory, "primary", true, false)
+	assertAdapterViewState(t, factory, "primary", true)
 	endAdapterViewTransaction(t, first, peer(), 0x31, 0x08)
 	assertRolloutTotals(t, views, BusRolloutCounters{})
 	firstEvents, firstDropped := recordAdapterShadowFaults(t, first, time.Unix(1, 0), 300)
@@ -40,7 +40,7 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	assertInactiveAdapterDiagnostics(t, otherViews, 0)
 	assertAdapterTotals(t, otherViews, 0, 0)
 	startSteppedPassFixture(t, other, newIndexedSession(other.key))
-	assertAdapterViewState(t, factory, "secondary", false, false)
+	assertAdapterViewState(t, factory, "secondary", false)
 	endAdapterViewTransaction(t, other, otherPeer(), 0x32, 0x15)
 	otherEvents, otherDropped := recordAdapterShadowFaults(t, other, time.Unix(2, 0), 2)
 	assertAdapterAdminEvents(t, otherViews, otherEvents, otherDropped, false)
@@ -48,7 +48,7 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	assertAdapterTotals(t, views, 1, 300)
 
 	first.FenceWithdrawal()
-	assertAdapterViewState(t, factory, "primary", false, false)
+	assertAdapterViewState(t, factory, "primary", false)
 	assertSubstrateStop(t, first)
 	assertInactiveAdapterDiagnostics(t, views, 1)
 	assertAdapterTotals(t, views, 1, 300)
@@ -57,7 +57,7 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	assertInactiveAdapterDiagnostics(t, views, 1)
 	assertAdapterTotals(t, views, 1, 300)
 	startSteppedPassFixture(t, next, newIndexedSession(next.key))
-	assertAdapterViewState(t, factory, "primary", false, false)
+	assertAdapterViewState(t, factory, "primary", false)
 	endAdapterViewTransaction(t, next, nextPeer(), 0x33, 0x26)
 	nextEvents, nextDropped := recordAdapterShadowFaults(t, next, time.Unix(3, 0), 2)
 	assertAdapterAdminEvents(t, views, nextEvents, nextDropped, false)
@@ -68,9 +68,9 @@ func TestAdapterDiagnosticsResolveTheCurrentInstance(t *testing.T) {
 	assertAdapterTotals(t, otherViews, 1, 2)
 }
 
-func TestFactoryAdapterViewsForLentAndUnknownInstances(t *testing.T) {
+func TestFactoryAdapterViewsForNonAdapterAndUnknownInstances(t *testing.T) {
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Lent: true}, nil
+		return owner.Substrate{}, nil
 	})
 	if _, err := factory.ProxyReady("unknown"); err == nil {
 		t.Fatal("ProxyReady accepted an unknown instance")
@@ -78,20 +78,17 @@ func TestFactoryAdapterViewsForLentAndUnknownInstances(t *testing.T) {
 	if _, err := factory.AdapterDiagnostics("unknown"); err == nil {
 		t.Fatal("AdapterDiagnostics accepted an unknown instance")
 	}
-	if _, err := factory.Lent("unknown"); err == nil {
-		t.Fatal("Lent accepted an unknown instance")
-	}
-	plan := planInstance(t, factory, "lent", 0x31, time.Hour)
-	views := requireAdapterDiagnostics(t, factory, "lent")
-	assertAdapterViewState(t, factory, "lent", false, false)
+	plan := planInstance(t, factory, "no-adapter", 0x31, time.Hour)
+	views := requireAdapterDiagnostics(t, factory, "no-adapter")
+	assertAdapterViewState(t, factory, "no-adapter", false)
 	assertInactiveAdapterDiagnostics(t, views, 0)
 	built := constructHeld(t, factory, plan)
 	startSteppedPassFixture(t, built, newIndexedSession(plan.Instance))
-	assertAdapterViewState(t, factory, "lent", false, true)
+	assertAdapterViewState(t, factory, "no-adapter", false)
 	assertInactiveAdapterDiagnostics(t, views, 0)
 	assertAdapterTotals(t, views, 0, 0)
 	assertSubstrateStop(t, built)
-	assertAdapterViewState(t, factory, "lent", false, false)
+	assertAdapterViewState(t, factory, "no-adapter", false)
 }
 
 func requireAdapterDiagnostics(t *testing.T, factory *Factory, key string) AdapterDiagnostics {
@@ -103,13 +100,10 @@ func requireAdapterDiagnostics(t *testing.T, factory *Factory, key string) Adapt
 	return views
 }
 
-func assertAdapterViewState(t *testing.T, factory *Factory, key string, ready, lent bool) {
+func assertAdapterViewState(t *testing.T, factory *Factory, key string, ready bool) {
 	t.Helper()
 	if got, err := factory.ProxyReady(key); err != nil || got != ready {
 		t.Fatalf("ProxyReady(%q) = %t, %v, want %t", key, got, err, ready)
-	}
-	if got, err := factory.Lent(key); err != nil || got != lent {
-		t.Fatalf("Lent(%q) = %t, %v, want %t", key, got, err, lent)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +17,26 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
+
+type lentBusTreeSession struct {
+	factoryInstallationSession
+	registry semdriver.NativeRegistry
+}
+
+func (s lentBusTreeSession) Native() semdriver.NativeRegistry { return s.registry }
+
+type lentBusTreeLife struct {
+	tree.LifecycleSource
+	generation atomic.Uint64
+}
+
+func (*lentBusTreeLife) OnFence(func(tree.Fence)) func() { return func() {} }
+func (l *lentBusTreeLife) State(tree.InstanceRef) (tree.InstanceState, error) {
+	return tree.InstanceState{Name: "running", Generation: l.generation.Load()}, nil
+}
 
 func TestFactoryBusQueryFieldsMatchLegacySchema(t *testing.T) {
 	left, right := busQueryRegistry(t, "bus-a", owner.Config{}, owner.Substrate{}), busQueryRegistry(t, "bus-b", owner.Config{}, owner.Substrate{})
@@ -321,7 +340,7 @@ func TestFactoryBusQueryReadsSharedStatusMembers(t *testing.T) {
 	}
 }
 
-func TestFactoryBusQueryReadsLentStoresSuppliedByHost(t *testing.T) {
+func TestFactoryBusQueryReadsInjectedStores(t *testing.T) {
 	cfg := engine.DefaultConfig()
 	cfg.TransportConfig.Protocol = engine.TransportENS
 	cfg.BroadcastListen = true
@@ -336,12 +355,12 @@ func TestFactoryBusQueryReadsLentStoresSuppliedByHost(t *testing.T) {
 	at := *store.Snapshot().Summary.LastUpdatedAt
 	evidenceAt := time.Unix(100, 123).UTC()
 	evidence := engine.NewIdentificationEvidenceStore(func() time.Time { return evidenceAt })
-	built, registry := startBusQueryInstance(t, owner.Substrate{Lent: true, Observability: store, IdentificationEvidence: evidence},
+	built, registry := startBusQueryInstance(t, owner.Substrate{Observability: store, IdentificationEvidence: evidence},
 		func(factory *Factory, id semdriver.InstanceKey) error { return factory.AwaitAdmission(id) })
 	fillBusQueryFixture(t, store, evidence, at, &evidenceAt)
 	summary := readBusQuery[busSummary](t, registry, "bus_summary", nil)
 	if summary.Status == nil || summary.Status.Startup == nil || summary.Status.BusAdmission != nil {
-		t.Fatalf("lent status = %s", busQueryJSON(summary.Status))
+		t.Fatalf("injected store status = %s", busQueryJSON(summary.Status))
 	}
 	if err := built.factory.Admit(built.key, 119, 124); err != nil {
 		t.Fatal(err)
@@ -353,18 +372,18 @@ func TestFactoryBusQueryReadsLentStoresSuppliedByHost(t *testing.T) {
 	session := evidence.Snapshot().SessionID
 	messages, series, exchanges := wantBusQueryItems(at, session)
 	checkBusQueryLists(t, registry, semdriver.ViewInputs{"limit": 1}, summary, messages, series, exchanges, session)
-	t.Log("four namespace roots read the supplied lent stores, with admission remaining host-owned")
+	t.Log("four namespace roots read the injected stores, with admission remaining host-owned")
 }
 
-func TestFactoryBusQueryRejectsReadsWithoutLentStores(t *testing.T) {
+func TestFactoryBusQueryRejectsReadsWithoutStores(t *testing.T) {
 	raw := newSimulatedTransport()
 	t.Cleanup(func() { _ = raw.Close() })
 	bus := protocol.NewBus(raw, protocol.BusConfig{}, 1)
 	devices := registry.NewDeviceRegistry(nil)
-	factory := NewLentFactory(func(context.Context) (any, any, any, any, func() int, func() string, error) {
-		return devices, bus, raw, nil, nil, nil, nil
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		return owner.Substrate{Registry: devices, Bus: bus, Transport: raw}, nil
 	})
-	built := constructHeld(t, factory, planInstance(t, factory, "lent-bus", 17, time.Second))
+	built := constructHeld(t, factory, planInstance(t, factory, "no-stores", 17, time.Second))
 	session := newIndexedSession(built.key)
 	startSteppedPassFixture(t, built, session)
 	registered := session.registry.(*indexedRegistry)

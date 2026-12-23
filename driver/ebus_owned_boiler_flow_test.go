@@ -1034,21 +1034,6 @@ func TestOwnedBoilerFlowFailsClosedWithoutAdmission(t *testing.T) {
 	})
 }
 
-func TestOwnedBoilerFlowStaysOutOfLentInstances(t *testing.T) {
-	built, _, _ := newLentBoilerFlowFixture(t)
-	if _, err := built.factory.OwnedBoilerFlow(built.key); err == nil {
-		t.Fatal("opened an owned binding on a lent bus")
-	}
-	first := &lentFlowHandle{"source:synthetic-boiler", "epoch:first", "1"}
-	host := newOwnedFlowHost(first)
-	owned := newOwnedFlowFactory(t)
-	run := owned.start("guard")
-	if err := run.built.factory.AdmitLentBoilerFlow(run.built.key, 0x31, 0, first, "", host.declare, host.begin, host.readAdmitted, host.snapshot); err == nil {
-		t.Fatal("the lent entry point accepted an owned bus")
-	}
-	assertOwnedFlowNoHostCalls(t, host)
-}
-
 func TestOwnedBoilerFlowAddsNoReadOrOperation(t *testing.T) {
 	steps := []string{"discovery", "boiler_fast", "boiler_medium", "boiler_fast"}
 	runSteps := func(bound bool) []string {

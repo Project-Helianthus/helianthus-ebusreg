@@ -167,19 +167,6 @@ func TestLateDevicePromoterRegistersWithAdmittedZeroSource(t *testing.T) {
 	}
 }
 
-func TestLentSubstrateDoesNotStartLateDevicePromoter(t *testing.T) {
-	store := newLateDeviceTestStore(t)
-	devices := registry.NewDeviceRegistry(nil)
-	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Lent: true, Registry: devices, Observability: store}, nil
-	})
-	built := constructRetainedCalls(t, factory, "lent-device", 0x31)
-	startSteppedPassFixture(t, built, newIndexedSession(built.key))
-	if built.lateDevices != nil {
-		t.Fatal("lent substrate started a late-device promoter against the host's store")
-	}
-}
-
 func TestLateDevicePromoterOnlyConfirmsAddressOnlyPassiveEntries(t *testing.T) {
 	const target = 0x15
 	tests := []struct {

@@ -325,7 +325,7 @@ func TestStartupSelectionObserverSkippedAndHelperSelectionsAreNotStartupCycles(t
 	stream := newPassiveFixtureStream()
 	t.Cleanup(func() { _ = stream.Close() })
 	fixture := constructPassiveFixture(t, `{"broadcast_listen":true,"startup_probe_targets":[21]}`,
-		`{"protocol":"tcp-plain","scan_source":240,"scan_source_auto":true}`, stream, true)
+		`{"protocol":"tcp-plain","scan_source":240,"scan_source_auto":true}`, stream)
 	built := fixture.built
 	observer := newRecordingStartupObserver()
 	if err := built.factory.AttachStartupSelectionObserver(built.key, observer); err != nil {

@@ -41,7 +41,7 @@ type lateDeviceAttempt struct {
 
 func (i *instance) startLateDevices() {
 	substrate := i.substrate
-	if substrate.Lent || substrate.Registry == nil {
+	if substrate.Registry == nil {
 		return
 	}
 	evidence := substrate.Observability.EvidenceBuffer()

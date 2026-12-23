@@ -87,12 +87,12 @@ func (units *startupUnits) fail(name string, err error) func() {
 	return func() { hook(name, err) }
 }
 
-func (i *instance) startInstancePassiveLane(ctx context.Context, cfg owner.Config, substrate owner.Substrate, acquired *owner.Acquisition, lentObservation bool) (*passiveLane, error) {
+func (i *instance) startInstancePassiveLane(ctx context.Context, cfg owner.Config, substrate owner.Substrate, acquired *owner.Acquisition) (*passiveLane, error) {
 	lane, err := startPassiveLane(ctx, cfg, substrate, acquired)
 	if err == nil && i.factory.ownedTransport {
 		lane, err = startOwnedBroadcastRouting(ctx, cfg, substrate, lane)
 	}
-	if err == nil && lane == nil && substrate.PassiveTransport != nil && !lentObservation {
+	if err == nil && lane == nil && substrate.PassiveTransport != nil {
 		lane, err = startReportingSourceLane(ctx, cfg, substrate)
 	}
 	return lane, err

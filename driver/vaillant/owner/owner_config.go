@@ -75,7 +75,6 @@ type Substrate struct {
 	Transport              transport.RawTransport
 	PassiveTransport       transport.RawTransport
 	AttachActiveObserver   func(protocol.BusObserver) (detach func())
-	Lent                   bool
 	RefreshRouterPlanes    func() int
 	Router                 *router.BusEventRouter
 	PassiveState           func() string

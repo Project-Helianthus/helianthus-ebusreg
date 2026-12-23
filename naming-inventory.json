@@ -706,14 +706,9 @@
     "driver/ebus_address_table_test.go",
     "driver/ebus_late_devices.go",
     "driver/ebus_late_devices_test.go",
-    "driver/ebus_lent_factory.go",
-    "driver/ebus_lent_factory_test.go",
-    "driver/ebus_lent_boiler_flow.go",
-    "driver/ebus_lent_boiler_flow_test.go",
+    "driver/ebus_boiler_flow_fence_test.go",
     "driver/ebus_owned_boiler_flow.go",
     "driver/ebus_owned_boiler_flow_test.go",
-    "driver/ebus_lent_passive.go",
-    "driver/ebus_lent_passive_test.go",
     "driver/ebus_views.go",
     "driver/ebus_views_test.go",
     "driver/vaillant/owner/topology_seed.go",
@@ -13585,70 +13580,6 @@
       ]
     },
     {
-      "owning_file": "driver/vaillant/owner/owner_config.go",
-      "identity": {
-        "lexical_location": 67,
-        "declaration": "Lent"
-      },
-      "current_name": "Lent",
-      "target": "Lent",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/vaillant/owner/owner_config.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": [
-        "driver/ebus_admission_test.go",
-        "driver/ebus_instance.go"
-      ]
-    },
-    {
-      "owning_file": "driver/ebus_lent_factory.go",
-      "identity": {
-        "lexical_location": 16,
-        "declaration": "NewLentFactory"
-      },
-      "current_name": "NewLentFactory",
-      "target": "NewLentFactory",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/ebus_lent_factory.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": [
-        "driver/ebus_lent_factory_test.go"
-      ]
-    },
-    {
-      "owning_file": "driver/ebus_lent_boiler_flow.go",
-      "identity": {
-        "lexical_location": 12,
-        "declaration": "AdmitLentBoilerFlow"
-      },
-      "current_name": "AdmitLentBoilerFlow",
-      "target": "AdmitLentBoilerFlow",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/ebus_lent_boiler_flow.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": [
-        "driver/ebus_lent_boiler_flow_test.go"
-      ]
-    },
-    {
       "owning_file": "driver/ebus_owned_boiler_flow.go",
       "identity": {
         "lexical_location": 41,
@@ -13689,48 +13620,6 @@
       "consumer_files": [
         "driver/ebus_owned_boiler_flow.go",
         "driver/vaillant/owner/acquisition_admission_test.go"
-      ]
-    },
-    {
-      "owning_file": "driver/ebus_lent_passive.go",
-      "identity": {
-        "lexical_location": 23,
-        "declaration": "AttachLentPassive"
-      },
-      "current_name": "AttachLentPassive",
-      "target": "AttachLentPassive",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/ebus_lent_passive.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": [
-        "driver/ebus_lent_passive_test.go"
-      ]
-    },
-    {
-      "owning_file": "driver/ebus_lent_passive.go",
-      "identity": {
-        "lexical_location": 42,
-        "declaration": "AttachLentWatchEfficiency"
-      },
-      "current_name": "AttachLentWatchEfficiency",
-      "target": "AttachLentWatchEfficiency",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/ebus_lent_passive.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": [
-        "driver/ebus_lent_passive_test.go"
       ]
     },
     {
@@ -227072,27 +226961,6 @@
       {
         "owning_file": "driver/ebus_adapter_views.go",
         "identity": {
-          "lexical_location": 62,
-          "declaration": "Lent"
-        },
-        "current_name": "Lent",
-        "target": "Lent",
-        "kind": "go_identifier",
-        "roles": [],
-        "public_evidence": [
-          "driver/ebus_adapter_views.go"
-        ],
-        "value_class": null,
-        "unit": null,
-        "status": "unchanged",
-        "open_question": "",
-        "consumer_files": [
-          "driver/ebus_adapter_views_test.go"
-        ]
-      },
-      {
-        "owning_file": "driver/ebus_adapter_views.go",
-        "identity": {
           "lexical_location": 105,
           "declaration": "ActiveArbitrationHoldReason"
         },
@@ -227258,10 +227126,10 @@
         "owning_file": "driver/ebus_adapter_views_test.go",
         "identity": {
           "lexical_location": 70,
-          "declaration": "TestFactoryAdapterViewsForLentAndUnknownInstances"
+          "declaration": "TestFactoryAdapterViewsForNonAdapterAndUnknownInstances"
         },
-        "current_name": "TestFactoryAdapterViewsForLentAndUnknownInstances",
-        "target": "TestFactoryAdapterViewsForLentAndUnknownInstances",
+        "current_name": "TestFactoryAdapterViewsForNonAdapterAndUnknownInstances",
+        "target": "TestFactoryAdapterViewsForNonAdapterAndUnknownInstances",
         "kind": "go_identifier",
         "roles": [],
         "public_evidence": [
@@ -227466,25 +227334,6 @@
       },
       "current_name": "TestBusRolloutTotalsWithAdapterDirect",
       "target": "TestBusRolloutTotalsWithAdapterDirect",
-      "kind": "go_identifier",
-      "roles": [],
-      "public_evidence": [
-        "driver/ebus_rollout_diagnostics_test.go"
-      ],
-      "value_class": null,
-      "unit": null,
-      "status": "unchanged",
-      "open_question": "",
-      "consumer_files": []
-    },
-    {
-      "owning_file": "driver/ebus_rollout_diagnostics_test.go",
-      "identity": {
-        "lexical_location": 240,
-        "declaration": "TestBusRolloutTotalsDoNotRetainLentBusActivity"
-      },
-      "current_name": "TestBusRolloutTotalsDoNotRetainLentBusActivity",
-      "target": "TestBusRolloutTotalsDoNotRetainLentBusActivity",
       "kind": "go_identifier",
       "roles": [],
       "public_evidence": [
@@ -228564,11 +228413,7 @@
         "driver/ebus_late_devices.go",
         "driver/ebus_late_devices_lifecycle_test.go",
         "driver/ebus_late_devices_test.go",
-        "driver/ebus_lent_boiler_flow.go",
-        "driver/ebus_lent_boiler_flow_test.go",
-        "driver/ebus_lent_bus_capture_test.go",
-        "driver/ebus_lent_bus_view.go",
-        "driver/ebus_lent_bus_view_test.go",
+        "driver/ebus_boiler_flow_fence_test.go",
         "driver/ebus_revalidate.go",
         "driver/ebus_watch.go",
         "driver/ebus_watch_test.go"
@@ -228643,7 +228488,6 @@
         "driver/ebus_late_devices.go",
         "driver/ebus_late_devices_lifecycle_test.go",
         "driver/ebus_late_devices_test.go",
-        "driver/ebus_lent_passive_test.go",
         "driver/ebus_passive_test.go",
         "driver/ebus_revalidate.go",
         "driver/ebus_revalidate_test.go",

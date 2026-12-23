@@ -17,9 +17,9 @@ import (
 // BusSummary, BusMessages and BusPeriodicity encode them, except that the
 // engine omits "messages" and "periodicity" when they are empty. The bytes are
 // owned by the caller and never change after the call returns. The same errors
-// as BusSummary are returned for an unknown key, an instance that is not
-// running and an instance on a lent substrate. The call adds no bus traffic and
-// no collector; identification evidence, specimens and metrics stay separate.
+// as BusSummary are returned for an unknown key or an instance that is not
+// running. The call adds no bus traffic or collector. Identification evidence,
+// specimens and metrics stay separate.
 func (f *Factory) BusSnapshot(key string) ([]byte, error) {
 	acquired, err := f.runningBusAcquisition(key)
 	if err != nil {
@@ -91,9 +91,6 @@ func (f *Factory) runningBusAcquisition(key string) (*owner.Acquisition, error) 
 	defer built.mu.Unlock()
 	if built.cancel == nil {
 		return nil, fmt.Errorf("instance %q is not running", key)
-	}
-	if built.substrate.Lent {
-		return nil, fmt.Errorf("instance %q uses a lent substrate", key)
 	}
 	return built.acquired, nil
 }

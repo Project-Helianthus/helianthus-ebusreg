@@ -143,14 +143,12 @@ func assertBroadcastEnergy(t *testing.T, energy *output.EnergyTotals) {
 	}
 }
 
-func TestOwnedPassiveBroadcastSkipsDisabledUnsupportedAndLent(t *testing.T) {
+func TestOwnedPassiveBroadcastSkipsDisabledUnsupported(t *testing.T) {
 	for _, tc := range []struct {
 		name, endpoint, options string
-		lent                    bool
 	}{
-		{"disabled", passiveFixtureTransport, `{"broadcast_listen":false}`, false},
-		{"unsupported", ownedSubstrateDocument, `{"broadcast_listen":true}`, false},
-		{"lent", passiveFixtureTransport, `{"broadcast_listen":true}`, true},
+		{"disabled", passiveFixtureTransport, `{"broadcast_listen":false}`},
+		{"unsupported", ownedSubstrateDocument, `{"broadcast_listen":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			built, session := constructSubstrateFixture(t, NewFactory(), "broadcast", tc.endpoint, tc.options)
@@ -161,7 +159,7 @@ func TestOwnedPassiveBroadcastSkipsDisabledUnsupportedAndLent(t *testing.T) {
 			}
 			eventRouter := router.NewBusEventRouter(nil)
 			built.open = func(context.Context, owner.Config) (owner.Substrate, error) {
-				return owner.Substrate{Lent: tc.lent, Router: eventRouter}, nil
+				return owner.Substrate{Router: eventRouter}, nil
 			}
 			startSteppedPassFixture(t, built, session)
 			if built.passive != nil || dials.Load() != 0 {

@@ -22,7 +22,7 @@ import (
 func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *testing.T) {
 	enable := []byte{historyDispatchTestSource, historyDispatchTestTarget, 0xb5, 3, 2, 0, 3}
 	t.Run("autonomous idle disable", func(t *testing.T) {
-		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 		enableHistoryDispatchMonitor(t, ctx, acquired)
 		var once sync.Once
 		acquired.dispatcher.afterEmissionRelease = func() {
@@ -43,7 +43,7 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 	})
 	t.Run("autonomous idle disable bus error", func(t *testing.T) {
 		busErr := errors.New("synthetic bus failure of the disable")
-		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 		enableHistoryDispatchMonitor(t, ctx, acquired)
 		realBus := acquired.dispatcher.bus
 		sends := 0
@@ -71,7 +71,7 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 		}
 	})
 	t.Run("read of the old generation", func(t *testing.T) {
-		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		ctx, acquired, bus, wire := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 		enableHistoryDispatchMonitor(t, ctx, acquired)
 		var once sync.Once
 		acquired.dispatcher.afterEmissionRelease = func() {
@@ -87,7 +87,7 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 	// the raw bus error never reaches the public code or message, and no reply
 	// body is returned.
 	t.Run("read of the old generation with a negative acknowledgement", func(t *testing.T) {
-		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+		ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 		enableHistoryDispatchMonitor(t, ctx, acquired)
 		realBus := acquired.dispatcher.bus
 		acquired.dispatcher.bus = historyDispatchSend(func(sendCtx context.Context, frame protocol.Frame) (*protocol.Frame, error) {
@@ -117,7 +117,7 @@ func TestAcquisitionReplyBeforeRolloverKeepsNativeEvidenceUnderOldObligation(t *
 // that carries no pending-operation identity is a stale completion that records
 // no native evidence.
 func TestRawFrameDispatcherUnfencedRolloverStaysAmbiguousStale(t *testing.T) {
-	ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget, false)
+	ctx, acquired, _, _ := newHistoryDispatchAcquisition(t, historyDispatchGenerousBudget)
 	enableHistoryDispatchMonitor(t, ctx, acquired)
 	acquired.dispatcher.afterEmissionRelease = func() { t.Error("the fence hook ran for an unfenced send") }
 	realBus := acquired.dispatcher.bus

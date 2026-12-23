@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Remove the eBUS factory that started an instance on a bus lent by the host,
+  with its passive observation and watch-efficiency attachments, startup scan
+  barrier, bus view provider, boiler flow admission and substrate ownership
+  diagnostic. A host constructs the driver with `NewFactory` or
+  `NewFactoryWithTransport`, and each instance owns the connection, passive
+  observation and shutdown of its substrate (#676). With that ownership, a
+  configured direct source without explicit targets uses bounded structural
+  startup probes (#760), and passive discovery and the indexed B503 history
+  reads wait for the instance's startup scan (#761).
 - Accept source address zero when it is the admitted source. `set_boiler_config`,
   `set_system_config`, `set_circuit_config`, `set_zone_config`,
   `set_zone_time_program`, `set_dhw_time_program` and `invoke` refused it as

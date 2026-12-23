@@ -13,7 +13,7 @@ type BusRolloutCounters struct {
 // BusRolloutTotals reads the owned bus counters for this factory and instance key.
 // The totals include the current bus, including during startup and shutdown, and
 // the final counts from retired buses, including buses retired after a failed start.
-// With no owned bus the totals hold their last value. Lent buses contribute nothing.
+// With no owned bus the totals hold their last value.
 // This read performs no I/O and is independent of the session-scoped bus view.
 // Each field is read independently as the transport updates its counters.
 func (d AdapterDiagnostics) BusRolloutTotals() BusRolloutCounters {

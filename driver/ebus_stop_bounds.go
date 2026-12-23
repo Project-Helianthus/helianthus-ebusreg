@@ -270,7 +270,7 @@ func waitForStop(ctx context.Context, done <-chan struct{}) error {
 
 func (i *instance) fenceTransport() {
 	i.fenceOnce.Do(func() {
-		if !i.substrate.Lent && i.substrate.FenceTransport != nil {
+		if i.substrate.FenceTransport != nil {
 			i.substrate.FenceTransport()
 		}
 	})
@@ -302,9 +302,6 @@ func (i *instance) drainOwnedWork() error {
 	withdrawErr := acquired.WithdrawAdmission()
 	i.admitMu.Unlock()
 	passiveErr := passive.close(acquired)
-	if i.closeLentPassive != nil {
-		passiveErr = errors.Join(passiveErr, i.closeLentPassive())
-	}
 	for _, worker := range done {
 		if worker != nil {
 			<-worker
@@ -325,12 +322,10 @@ func (i *instance) drainOwnedWork() error {
 	if i.ownedFlow.afterStopBound != nil {
 		i.ownedFlow.afterStopBound()
 	}
-	if withdrawErr != nil && !substrate.Lent && !bound {
-		// Only an owning instance has a slot that a fence cleanup can settle; a lent instance keeps its
-		// single withdrawal attempt and its error. An overlapping fence cleanup withdrew the fact through
-		// the hub and retired the binding after this withdrawal failed: the rejection was transient and
-		// nothing is left to retry. Asking the owner again reports the fact's real state, which is nil
-		// once it is gone.
+	if withdrawErr != nil && !bound {
+		// An overlapping fence cleanup withdrew the fact through the hub and retired the binding after
+		// this withdrawal failed: the rejection was transient and nothing is left to retry. Asking the
+		// owner again reports the fact's real state, which is nil once it is gone.
 		withdrawErr = acquired.WithdrawBoilerThermal()
 	}
 	retry := withdrawErr != nil && bound

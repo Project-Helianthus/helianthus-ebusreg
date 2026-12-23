@@ -12,7 +12,7 @@ import (
 	"io"
 	"math"
 	"net"
-	"reflect"
+	"os"
 	"runtime/pprof"
 	"strconv"
 	"strings"
@@ -29,159 +29,120 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
-	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
-	"github.com/Project-Helianthus/helianthus-ebusreg/providers/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
-	"github.com/Project-Helianthus/helianthus-ebusreg/router"
-	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/system"
 )
 
 const ownedSubstrateDocument = `{"protocol":"ebusd-tcp","network":"unix","address":"synthetic-active","scan_source":49}`
 
-func TestFactoryOwnedSubstrateDiscoveryMatchesLentPublicViews(t *testing.T) {
-	owned, ownedSession := constructSubstrateFixture(t, NewFactory(), "owned", ownedSubstrateDocument, "")
+func TestFactoryOwnedSubstrateDiscoveryMatchesFrozenPublicViews(t *testing.T) {
+	owned, session := constructSubstrateFixture(t, NewFactory(), "owned", ownedSubstrateDocument, "")
 	active, _ := newSubstrateFixtureWire(t, retainedDiscoveryReply)
 	owned.cfg.TransportConfig.Dial = func(context.Context, string, string, time.Duration) (net.Conn, error) {
 		return active, nil
 	}
-	hostConn, _ := newSubstrateFixtureWire(t, retainedDiscoveryReply)
-	hostRaw := transport.NewEbusdTCPTransport(hostConn, time.Second, time.Second)
-	hostBus := protocol.NewBus(hostRaw, protocol.DefaultBusConfig(), 0)
-	hostCtx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	hostBus.Run(hostCtx)
-	hostFactory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: hostBus, Transport: hostRaw, Registry: registry.NewDeviceRegistry(vaillant.Default()), Lent: true}, nil
+	owned.HoldPolling()
+	now := time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC)
+	owned.SetPollTiming(func() time.Time { return now }, func(_ context.Context, duration time.Duration) bool {
+		now = now.Add(duration)
+		return true
 	})
-	lent, lentSession := constructSubstrateFixture(t, hostFactory, "lent", ownedSubstrateDocument, "")
-
-	for _, fixture := range []struct {
-		built   *instance
-		session *indexedSession
-	}{{owned, ownedSession}, {lent, lentSession}} {
-		built := fixture.built
-		built.HoldPolling()
-		now := time.Date(2026, 1, 5, 5, 30, 0, 0, time.UTC)
-		built.SetPollTiming(func() time.Time { return now }, func(_ context.Context, duration time.Duration) bool {
-			now = now.Add(duration)
-			return true
-		})
-		startSteppedPassFixture(t, built, fixture.session)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := built.RunRefreshStep(ctx, "discovery")
-		cancel()
-		if err != nil {
-			t.Fatalf("%s discovery: %v", built.key, err)
-		}
-		assertRetainedSingleZone(t, built)
+	startSteppedPassFixture(t, owned, session)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := owned.RunRefreshStep(ctx, "discovery"); err != nil {
+		t.Fatal(err)
 	}
-	ownedProvider, ownedMCP, ownedErr := owned.SteppedPublicViews()
-	lentProvider, lentMCP, lentErr := lent.SteppedPublicViews()
-	if ownedErr != nil || lentErr != nil {
-		t.Fatalf("public views: owned=%v, lent=%v", ownedErr, lentErr)
+	assertRetainedSingleZone(t, owned)
+	provider, mcp, err := owned.SteppedPublicViews()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, value := range lentProvider {
-		if !reflect.DeepEqual(ownedProvider[name], value) {
-			t.Errorf("provider view %s differs: owned=%v, lent=%v", name, ownedProvider[name], value)
-		}
-	}
-	for name, value := range lentMCP {
-		if !reflect.DeepEqual(ownedMCP[name], value) {
-			t.Errorf("MCP view %s differs: owned=%v, lent=%v", name, ownedMCP[name], value)
-		}
-	}
+	want := readRetiredSubstrateViews(t)
+	assertFrozenSubstrateView(t, "provider", provider, want)
+	assertFrozenSubstrateView(t, "mcp", mcp, want)
 }
 
-func TestFactoryOwnedSubstratePublishesLikeLentSubstrate(t *testing.T) {
+func TestFactoryOwnedSubstratePublishesFrozenBroadcastViews(t *testing.T) {
 	active, closed := newSubstrateFixtureWire(t, constantSubstrateReply)
-	owned, ownedSession := constructSubstrateFixture(t, NewFactory(), "owned", ownedSubstrateDocument, "")
+	owned, session := constructSubstrateFixture(t, NewFactory(), "owned", ownedSubstrateDocument, "")
 	owned.cfg.TransportConfig.Dial = func(_ context.Context, network, address string, _ time.Duration) (net.Conn, error) {
 		if network != "unix" || address != "synthetic-active" {
 			return nil, fmt.Errorf("unexpected active endpoint %s/%s", network, address)
 		}
 		return active, nil
 	}
-	startSteppedPassFixture(t, owned, ownedSession)
-
-	hostConn, hostClosed := newSubstrateFixtureWire(t, constantSubstrateReply)
-	hostRaw := transport.NewEbusdTCPTransport(hostConn, time.Second, time.Second)
-	hostBus := protocol.NewBus(hostRaw, protocol.DefaultBusConfig(), 0)
-	hostCtx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { _ = hostRaw.Close() })
-	t.Cleanup(cancel)
-	hostBus.Run(hostCtx)
-	hostRegistry := registry.NewDeviceRegistry(nil)
-	hostRouter := router.NewBusEventRouter(hostBus)
-	hostFactory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{
-			Bus: hostBus, Transport: hostRaw, Registry: hostRegistry, Router: hostRouter, Lent: true,
-			PassiveState: func() string { return "unavailable" },
-		}, nil
-	})
-	lent, lentSession := constructSubstrateFixture(t, hostFactory, "lent", ownedSubstrateDocument, "")
-	startSteppedPassFixture(t, lent, lentSession)
-
+	startSteppedPassFixture(t, owned, session)
 	runSubstrateExchange(t, owned)
-	runSubstrateExchange(t, lent)
-	compareSubstratePublications(t, owned, lent)
+	assertOwnedBroadcastPublications(t, owned)
 	assertSubstrateStop(t, owned)
 	waitSubstrateWireClosed(t, closed)
 	assertBusRunLoopStopped(t, owned.substrate.Bus)
-
-	assertSubstrateStop(t, lent)
-	if lent.substrate.Bus != hostBus || lent.substrate.Registry != hostRegistry ||
-		lent.substrate.Router != hostRouter || lent.substrate.Transport != hostRaw || lent.substrate.Observability != nil {
-		t.Fatal("factory replaced or augmented the lent substrate")
-	}
-	runSubstrateExchange(t, lent)
-	select {
-	case <-hostClosed:
-		t.Fatal("Stop closed the host's transport")
-	default:
-	}
 }
 
-func compareSubstratePublications(t *testing.T, owned, lent *instance) {
+func assertOwnedBroadcastPublications(t *testing.T, owned *instance) {
 	t.Helper()
 	var elapsed atomic.Int64
 	start := time.Date(2026, 2, 26, 12, 0, 0, 0, time.UTC)
-	now := func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	state := owned.acquired.RetainedView().(interface{ SetEnergyClock(func() time.Time) })
+	state.SetEnergyClock(func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
 	device := registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI"}
 	owned.substrate.Registry.Register(device)
 	if count := owned.substrate.RefreshRouterPlanes(); count == 0 {
 		t.Fatal("router refresh installed no Vaillant planes")
 	}
-	plane := system.NewProvider().CreatePlanes(device)[0].(router.Plane)
-	lent.substrate.Router.SetPlanes([]router.Plane{plane})
-
-	for _, built := range []*instance{owned, lent} {
-		state := built.acquired.RetainedView().(interface{ SetEnergyClock(func() time.Time) })
-		state.SetEnergyClock(now)
-		if errs := built.substrate.Router.HandleBroadcast(substrateEnergyBroadcast()); len(errs) != 0 {
-			t.Fatalf("router broadcast: %v", errs)
-		}
-		waitSubstrate(t, "energy broadcast publication", func() bool {
-			energy := built.acquired.RetainedView().EnergyTotals()
-			return energy != nil && energy.Gas.Climate.Today == 12.5
-		})
+	if errs := owned.substrate.Router.HandleBroadcast(substrateEnergyBroadcast()); len(errs) != 0 {
+		t.Fatalf("router broadcast: %v", errs)
 	}
+	waitSubstrate(t, "energy broadcast publication", func() bool {
+		energy := owned.acquired.RetainedView().EnergyTotals()
+		return energy != nil && energy.Gas.Climate.Today == 12.5
+	})
+
+	want := readRetiredSubstrateViews(t)
 	for _, point := range []struct {
-		at   time.Duration
-		want output.EnergyFreshnessState
+		name  string
+		at    time.Duration
+		state output.EnergyFreshnessState
 	}{
-		{0, output.EnergyFreshnessStateStale},
-		{time.Hour, output.EnergyFreshnessStateUnavailable},
+		{"stale", 0, output.EnergyFreshnessStateStale},
+		{"unavailable", time.Hour, output.EnergyFreshnessStateUnavailable},
 	} {
 		elapsed.Store(int64(point.at))
 		got := owned.acquired.RetainedView().EnergyTotals()
-		want := lent.acquired.RetainedView().EnergyTotals()
-		if !reflect.DeepEqual(got, want) ||
-			!reflect.DeepEqual(output.MCPEnergyTotalsFromGraphQL(got), output.MCPEnergyTotalsFromGraphQL(want)) {
-			t.Fatalf("owned and lent energy publications differ at %v", point.at)
+		assertFrozenSubstrateView(t, "energy-"+point.name, got, want)
+		assertFrozenSubstrateView(t, "energy-mcp-"+point.name, output.MCPEnergyTotalsFromGraphQL(got), want)
+		if meta := got.Gas.Climate.TodayMeta; meta.FreshnessState != point.state || !meta.Stale || meta.Provenance != output.EnergyProvenanceBroadcast {
+			t.Fatalf("energy freshness at %v = %+v, want %s", point.at, meta, point.state)
 		}
-		if meta := got.Gas.Climate.TodayMeta; meta.FreshnessState != point.want || !meta.Stale || meta.Provenance != output.EnergyProvenanceBroadcast {
-			t.Fatalf("energy freshness at %v = %+v, want %s", point.at, meta, point.want)
-		}
+	}
+}
+
+// These views were captured from the synthetic fixture of the retired host-supplied substrate.
+func readRetiredSubstrateViews(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	body, err := os.ReadFile("testdata/retired_substrate_views.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var views map[string]json.RawMessage
+	if err := json.Unmarshal(body, &views); err != nil {
+		t.Fatal(err)
+	}
+	return views
+}
+
+func assertFrozenSubstrateView(t *testing.T, name string, value any, views map[string]json.RawMessage) {
+	t.Helper()
+	got, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	if err := json.Compact(&want, views[name]); err != nil {
+		t.Fatalf("frozen %s: %v", name, err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s view = %s; want %s", name, got, want.Bytes())
 	}
 }
 
@@ -190,7 +151,7 @@ func TestFactoryOwnedSubstratesAreIndependent(t *testing.T) {
 	left := startOwnedSubstrateFixture(t, factory, "left", ownedSubstrateDocument, "")
 	right := startOwnedSubstrateFixture(t, factory, "right", ownedSubstrateDocument, "")
 	a, b := left.substrate, right.substrate
-	if left.key == right.key || a.Lent || b.Lent || a.Bus == b.Bus || a.Registry == b.Registry ||
+	if left.key == right.key || a.Bus == b.Bus || a.Registry == b.Registry ||
 		a.Router == b.Router || a.Transport == b.Transport || a.Observability == b.Observability {
 		t.Fatal("the instance keys do not have independent owned substrates")
 	}
@@ -333,24 +294,6 @@ func substrateEnergyBroadcast() protocol.Frame {
 	}
 	binary.LittleEndian.PutUint32(frame.Data[7:], math.Float32bits(12500))
 	return frame
-}
-
-func TestFactoryLeavesLentTransportAndMissingComponentsWithHost(t *testing.T) {
-	raw := newSimulatedTransport()
-	t.Cleanup(func() { _ = raw.Close() })
-	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Transport: raw, Lent: true}, nil
-	})
-	built, session := constructSubstrateFixture(t, factory, "lent", "", "")
-	built.HoldPolling()
-	startSteppedPassFixture(t, built, session)
-	if s := built.substrate; s.Transport != raw || s.Bus != nil || s.Registry != nil || s.Router != nil || s.Observability != nil {
-		t.Fatal("factory added components to a transport lent without them")
-	}
-	assertSubstrateStop(t, built)
-	if raw.closed() {
-		t.Fatal("lent transport was closed")
-	}
 }
 
 func TestFactorySelectsAdapterDirectOpener(t *testing.T) {

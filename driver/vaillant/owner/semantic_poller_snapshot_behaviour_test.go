@@ -86,6 +86,7 @@ func TestVaillantOwnerVaillantSemanticPollerRefreshDiscoverySetsRegulatorCapabil
 	}
 	poller.nowFn = func() time.Time { return time.Date(2026, time.February, 26, 12, 0, 0, 0, time.UTC) }
 
+	poller.startupPrimingBudget = testStartupPrimingBudget
 	poller.refreshDiscovery(context.Background())
 
 	poller.mu.Lock()

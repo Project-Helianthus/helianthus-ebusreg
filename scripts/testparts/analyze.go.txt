@@ -1,0 +1,366 @@
+// The analyzer reads the `go list -deps -test -export -json` stream of this
+// module and reports, for each of its packages, whether the product code or a
+// test, benchmark, fuzz target or example starts a goroutine, directly or
+// through any function it refers to.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type listed struct {
+	ImportPath   string
+	Dir          string
+	Export       string
+	Standard     bool
+	ForTest      string
+	GoFiles      []string
+	CgoFiles     []string
+	TestGoFiles  []string
+	XTestGoFiles []string
+	ImportMap    map[string]string
+	Module       *struct{ Main bool }
+}
+
+type report struct {
+	// Product is true when the product code of the package starts a goroutine.
+	Product bool `json:"product"`
+	// Tests maps each test function to whether it starts a goroutine.
+	Tests map[string]bool `json:"tests"`
+}
+
+// standardStarters are the standard library functions that start a goroutine
+// for their caller or run a test beside other tests.
+var standardStarters = map[string]bool{
+	"(*testing.T).Parallel":                    true,
+	"(*testing.B).RunParallel":                 true,
+	"(*sync.WaitGroup).Go":                     true,
+	"time.AfterFunc":                           true,
+	"context.AfterFunc":                        true,
+	"os/signal.Notify":                         true,
+	"os/signal.NotifyContext":                  true,
+	"net/http.Serve":                           true,
+	"net/http.ListenAndServe":                  true,
+	"(*net/http.Server).Serve":                 true,
+	"(*net/http.Server).ListenAndServe":        true,
+	"net/http/httptest.NewServer":              true,
+	"net/http/httptest.NewTLSServer":           true,
+	"(*net/http/httptest.Server).Start":        true,
+	"(*net/http/httptest.Server).StartTLS":     true,
+	"(*os/exec.Cmd).Start":                     true,
+	"(*os/exec.Cmd).Run":                       true,
+	"(*os/exec.Cmd).Output":                    true,
+	"(*os/exec.Cmd).CombinedOutput":            true,
+}
+
+type analyzer struct {
+	fset     *token.FileSet
+	packages map[string]*listed
+	checked  map[string]*types.Package
+	standard types.Importer
+	starters map[string]bool
+}
+
+type mapped struct {
+	a         *analyzer
+	importMap map[string]string
+	self      *types.Package
+}
+
+func (m mapped) Import(path string) (*types.Package, error) {
+	if target, ok := m.importMap[path]; ok {
+		path, _, _ = strings.Cut(target, " ")
+	}
+	if m.self != nil && m.self.Path() == path {
+		return m.self, nil
+	}
+	p := m.a.packages[path]
+	if p == nil || p.Standard {
+		return m.a.standard.Import(path)
+	}
+	if found := m.a.checked[path]; found != nil {
+		return found, nil
+	}
+	found, _, _, err := m.a.check(path, p, append(append([]string{}, p.GoFiles...), p.CgoFiles...), mapped{a: m.a, importMap: p.ImportMap})
+	if err != nil {
+		return nil, err
+	}
+	m.a.checked[path] = found
+	return found, nil
+}
+
+func (a *analyzer) check(path string, p *listed, names []string, imports mapped) (*types.Package, []*ast.File, *types.Info, error) {
+	var files []*ast.File
+	for _, name := range names {
+		file, err := parser.ParseFile(a.fset, filepath.Join(p.Dir, name), nil, 0)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		files = append(files, file)
+	}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+	config := types.Config{Importer: imports}
+	checked, err := config.Check(path, a.fset, files, info)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("type check %s: %w", path, err)
+	}
+	a.mark(files, info)
+	return checked, files, info, nil
+}
+
+func key(object types.Object) string {
+	switch found := object.(type) {
+	case *types.Func:
+		return found.Origin().FullName()
+	case *types.TypeName:
+		// A type is a starter when one of its methods is: a value of it may
+		// run that method through an interface.
+		if found.Pkg() != nil && found.Parent() == found.Pkg().Scope() {
+			return "type " + found.Pkg().Path() + "." + found.Name()
+		}
+	case *types.Var:
+		if found.Pkg() != nil && found.Parent() == found.Pkg().Scope() {
+			return found.Pkg().Path() + "." + found.Name()
+		}
+	}
+	return ""
+}
+
+// receiverKey is the key of the type that declares a method, or empty.
+func receiverKey(object types.Object) string {
+	method, ok := object.(*types.Func)
+	if !ok {
+		return ""
+	}
+	receiver := method.Type().(*types.Signature).Recv()
+	if receiver == nil {
+		return ""
+	}
+	kind := receiver.Type()
+	if pointer, ok := kind.(*types.Pointer); ok {
+		kind = pointer.Elem()
+	}
+	if named, ok := kind.(*types.Named); ok {
+		return key(named.Obj())
+	}
+	return ""
+}
+
+// mark adds every package-level declaration of the files that starts a
+// goroutine to the set of starters.
+func (a *analyzer) mark(files []*ast.File, info *types.Info) {
+	type declaration struct {
+		name     string
+		receiver string
+		direct   bool
+		refers   []string
+	}
+	var found []declaration
+	add := func(name, receiver string, body ast.Node) {
+		entry := declaration{name: name, receiver: receiver}
+		ast.Inspect(body, func(node ast.Node) bool {
+			switch current := node.(type) {
+			case *ast.GoStmt:
+				entry.direct = true
+			case *ast.Ident:
+				if used := info.Uses[current]; used != nil {
+					if name := key(used); name != "" {
+						entry.refers = append(entry.refers, name)
+					}
+				}
+			}
+			return true
+		})
+		found = append(found, entry)
+	}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			switch current := decl.(type) {
+			case *ast.FuncDecl:
+				name := key(info.Defs[current.Name])
+				if current.Recv == nil && current.Name.Name == "init" {
+					name = file.Name.Name + ".init"
+				}
+				add(name, receiverKey(info.Defs[current.Name]), current)
+			case *ast.GenDecl:
+				for _, spec := range current.Specs {
+					value, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for _, ident := range value.Names {
+						if object := info.Defs[ident]; object != nil {
+							add(key(object), "", value)
+						}
+					}
+				}
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, entry := range found {
+			if a.starters[entry.name] {
+				continue
+			}
+			starts := entry.direct
+			for _, name := range entry.refers {
+				starts = starts || a.starters[name]
+			}
+			if starts {
+				a.starters[entry.name] = true
+				if entry.receiver != "" {
+					a.starters[entry.receiver] = true
+				}
+				changed = true
+			}
+		}
+	}
+}
+
+func isTest(name string) bool {
+	for _, prefix := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// declares reports whether any function of the files that satisfies match is
+// a starter.
+func (a *analyzer) declares(files []*ast.File, info *types.Info, match func(*ast.FuncDecl) bool) bool {
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			current, ok := decl.(*ast.FuncDecl)
+			if !ok || !match(current) {
+				continue
+			}
+			name := key(info.Defs[current.Name])
+			if current.Recv == nil && current.Name.Name == "init" {
+				name = file.Name.Name + ".init"
+			}
+			if a.starters[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *analyzer) report(path string, p *listed) (report, error) {
+	result := report{Tests: map[string]bool{}}
+	product := append(append([]string{}, p.GoFiles...), p.CgoFiles...)
+	if len(product) > 0 {
+		_, files, info, err := a.check(path, p, product, mapped{a: a, importMap: p.ImportMap})
+		if err != nil {
+			return result, err
+		}
+		result.Product = a.declares(files, info, func(*ast.FuncDecl) bool { return true })
+	}
+	var augmented *types.Package
+	collect := func(path string, names []string, imports mapped) (*types.Package, error) {
+		checked, files, info, err := a.check(path, p, names, imports)
+		if err != nil {
+			return nil, err
+		}
+		everything := a.declares(files, info, func(d *ast.FuncDecl) bool {
+			return d.Recv == nil && (d.Name.Name == "init" || d.Name.Name == "TestMain")
+		})
+		for _, file := range files {
+			if !strings.HasSuffix(a.fset.Position(file.Pos()).Filename, "_test.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				current, ok := decl.(*ast.FuncDecl)
+				if !ok || current.Recv != nil || !isTest(current.Name.Name) || current.Name.Name == "TestMain" {
+					continue
+				}
+				result.Tests[current.Name.Name] = everything || a.starters[key(info.Defs[current.Name])]
+			}
+		}
+		return checked, nil
+	}
+	if len(p.TestGoFiles) > 0 {
+		checked, err := collect(path, append(append([]string{}, product...), p.TestGoFiles...), mapped{a: a, importMap: p.ImportMap})
+		if err != nil {
+			return result, err
+		}
+		augmented = checked
+	}
+	if len(p.XTestGoFiles) > 0 {
+		if _, err := collect(path+"_test", p.XTestGoFiles, mapped{a: a, importMap: p.ImportMap, self: augmented}); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+func run() error {
+	a := &analyzer{fset: token.NewFileSet(), packages: map[string]*listed{}, checked: map[string]*types.Package{}, starters: map[string]bool{}}
+	for name := range standardStarters {
+		a.starters[name] = true
+	}
+	var own []string
+	decoder := json.NewDecoder(os.Stdin)
+	for {
+		p := &listed{}
+		if err := decoder.Decode(p); err == io.EOF {
+			break
+		} else if err != nil {
+			return err
+		}
+		// Test variants repeat a package; the plain entry carries its files.
+		if p.ForTest != "" || strings.HasSuffix(p.ImportPath, ".test") || strings.Contains(p.ImportPath, " ") {
+			continue
+		}
+		a.packages[p.ImportPath] = p
+		if p.Module != nil && p.Module.Main {
+			own = append(own, p.ImportPath)
+		}
+	}
+	a.standard = importer.ForCompiler(a.fset, "gc", func(path string) (io.ReadCloser, error) {
+		p := a.packages[path]
+		if p == nil || p.Export == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(p.Export)
+	})
+	sort.Strings(own)
+	result := map[string]report{}
+	// Importing a package first records the starters that others refer to.
+	for _, path := range own {
+		p := a.packages[path]
+		if len(p.GoFiles)+len(p.CgoFiles) > 0 {
+			if _, err := (mapped{a: a}).Import(path); err != nil {
+				return err
+			}
+		}
+	}
+	for _, path := range own {
+		found, err := a.report(path, a.packages[path])
+		if err != nil {
+			return err
+		}
+		result[path] = found
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

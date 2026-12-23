@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// testStartupPrimingBudget ends the startup priming retries of a scripted
+// installation that never becomes complete.
+const testStartupPrimingBudget = time.Second
+
 func TestVaillantOwnerRefreshDiscoveryRetriesDHWBeforeStartupZoneScan(t *testing.T) {
 	if testing.Short() {
 		t.Skip("measured long-running coverage; exercised by full CI")
@@ -72,6 +76,7 @@ func TestVaillantOwnerRefreshDiscoveryRetriesDHWBeforeStartupZoneScan(t *testing
 		return &protocol.Frame{Data: data}, nil
 	}
 
+	poller.startupPrimingBudget = testStartupPrimingBudget
 	poller.refreshDiscovery(context.Background())
 
 	if dhwRequests < 4 {

@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
@@ -14,9 +15,11 @@ type passiveLane struct {
 	detach        func()
 	reconstructor *engine.PassiveTransactionReconstructor
 	deduplicator  *engine.ActivePassiveDeduplicator
+	// listenWarmup shortens the source selection listening window for a test; zero keeps the product window.
+	listenWarmup time.Duration
 }
 
-func startPassiveLane(ctx context.Context, options owner.Config, substrate owner.Substrate, acquired *owner.Acquisition) (*passiveLane, error) {
+func startPassiveLane(ctx context.Context, options owner.Config, substrate owner.Substrate, acquired *owner.Acquisition, recoveryHysteresis time.Duration) (*passiveLane, error) {
 	flags := engine.NormalizeObserveFirstFeatureFlags(options.ObserveFirstEnabled, options.PassiveStateDirectApply, options.PassiveConfigDirectApply, options.ExternalWritePolicy)
 	laneEnabled := options.PassiveStateDirectApply || options.PassiveConfigDirectApply ||
 		flags.ExternalWritePolicy() != engine.ObserveFirstExternalWritePolicyRecordOnly
@@ -32,6 +35,9 @@ func startPassiveLane(ctx context.Context, options owner.Config, substrate owner
 	cfg.PassiveConfigDirectApply = options.PassiveConfigDirectApply
 	cfg.ExternalWritePolicy = options.ExternalWritePolicy
 	cfg.Collaborator = owner.EngineCollaborator{}
+	if recoveryHysteresis > 0 {
+		cfg.PassiveDedupRecoveryHysteresis = recoveryHysteresis
+	}
 	if !engine.PassiveTransportSupported(cfg) {
 		return nil, nil
 	}

@@ -99,13 +99,42 @@ func (l *Limits) Populate(ctx context.Context) error {
 // QueryZoneSetpointLimits describes the selected zone's manual setpoint.
 func QueryZoneSetpointLimits(ctx context.Context, transport Transport, live Owner, instance byte) (limits *semdriver.ValueLimits, replied bool, err error) {
 	const id = "thermal.operation.set_temperature"
-	row, ok := Operation(id)
+	return describeRegister(ctx, transport, live, id, id, instance, "")
+}
+
+// QueryDHWSetpointLimits describes the hot-water target temperature, at the
+// instance the limit table uses for it.
+func QueryDHWSetpointLimits(ctx context.Context, transport Transport, live Owner) (limits *semdriver.ValueLimits, replied bool, err error) {
+	return describeRegister(ctx, transport, live,
+		"ebusreg.operation.dhw_temperature_setpoint", "thermal.operation.set_dhw_temperature", 0xff, "")
+}
+
+// QueryQuickVetoSetpointLimits describes a zone's quick veto setpoint, in kelvin.
+func QueryQuickVetoSetpointLimits(ctx context.Context, transport Transport, live Owner, instance byte) (limits *semdriver.ValueLimits, replied bool, err error) {
+	const id = "ebusreg.operation.zone_quick_veto_temperature"
+	return describeRegister(ctx, transport, live, id, id, instance, "kelvin_celsius")
+}
+
+// QueryQuickVetoDurationLimits describes a zone's quick veto duration, in
+// hours as the register holds it.
+func QueryQuickVetoDurationLimits(ctx context.Context, transport Transport, live Owner, instance byte) (limits *semdriver.ValueLimits, replied bool, err error) {
+	const id = "ebusreg.operation.zone_quick_veto_duration"
+	return describeRegister(ctx, transport, live, id, id, instance, "native_float32")
+}
+
+// describeRegister sends one description request for the register of the
+// inventory row. kind, when set, replaces the row's codec.
+func describeRegister(ctx context.Context, transport Transport, live Owner, rowID, id string, instance byte, kind string) (*semdriver.ValueLimits, bool, error) {
+	row, ok := Operation(rowID)
 	if !ok {
 		return nil, false, nil
 	}
 	numbers, ok := parseSelector(row.Selector)
 	if !ok {
 		return nil, false, nil
+	}
+	if kind != "" {
+		row.Kind = kind
 	}
 	response, err := transport.Send(ctx, describeFrame(live, numbers, instance, numbers.register))
 	if err != nil || response == nil {

@@ -196,6 +196,13 @@ func Apply(feed Feed, reading Reading) Outcome {
 		return applyQuantity(feed, reading, out)
 	case "symbol":
 		return applySymbol(feed, reading, out)
+	case "low_byte_symbol":
+		// The reply has one or two bytes and the low byte carries the code.
+		if reading.Code != nil {
+			low := *reading.Code & 0xff
+			reading.Code = &low
+		}
+		return applySymbol(feed, reading, out)
 	case "maintenance":
 		return applyMaintenance(feed, reading, out)
 	case "capability":

@@ -197,6 +197,7 @@ func (p *vaillantSemanticPoller) refreshState(ctx context.Context) {
 		if zoneSFOK || zoneValveOK {
 			liveReadSuccess = true
 		}
+		p.refreshZoneHoldState(ctx, instance)
 		cachedOpMode, cachedZoneSF, circuitType, hasCircuitType := p.cachedZoneDerivationInputs(instance)
 		zoneSFForDerive := zoneSF
 		if zoneSFForDerive == nil {

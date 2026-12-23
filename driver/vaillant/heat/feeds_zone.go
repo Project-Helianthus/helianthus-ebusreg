@@ -112,10 +112,39 @@ func ZoneFeeds() []Feed {
 			Gap: "zone special function state stays native",
 		},
 		{
+			ID: "zone.hold_state", Subject: "zone", Group: 0x03, Register: 0x001B,
+			InstanceMin: min, InstanceMax: max, NativeName: "zone_special_function_state",
+			Conversion: "low_byte_symbol", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
+			Codes: map[string][]FeedCode{
+				"controller-700": holdStateCodes(),
+				"controller-720": holdStateCodes(),
+			},
+		},
+		{
+			ID: "zone.hold_duration", Subject: "zone", Group: 0x03, Register: 0x0026,
+			InstanceMin: min, InstanceMax: max, NativeName: "zone_quick_veto_time", NativeUnit: "h",
+			Element: "thermal.hold.duration", Conversion: "hours", Grade: "Hypothesis",
+			Families: []string{"controller-720"}, SourceRank: sourceRankPrimary,
+		},
+		{
+			ID: "zone.hold_setpoint", Subject: "zone", Group: 0x03, Register: 0x0008,
+			InstanceMin: min, InstanceMax: max, NativeName: "zone_room_temperature_setpoint_at_quick_veto", NativeUnit: "°C",
+			Element: "thermal.hold.setpoint", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
+		},
+		{
 			ID: "zone.valve_position", Subject: "terminal", Group: 0x03, Register: 0x0012,
 			InstanceMin: min, InstanceMax: max, NativeName: "zone_valve_position", NativeUnit: "1",
 			Element: "thermal.measurement.valve_position", Conversion: "valve", Grade: "Hypothesis",
 			Families: families, SourceRank: sourceRankPrimary,
 		},
+	}
+}
+
+// A hold is the quick veto. Other special functions have no hold state.
+func holdStateCodes() []FeedCode {
+	return []FeedCode{
+		{Value: 0, Label: "None", Token: "off", Element: "thermal.hold.state"},
+		{Value: 4, Label: "QuickVeto", Token: "on", Element: "thermal.hold.state"},
 	}
 }

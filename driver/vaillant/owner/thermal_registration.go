@@ -64,11 +64,13 @@ func (p *vaillantSemanticPoller) publishThermalGraph() (bool, error) {
 	statement := p.thermalStatement(draft)
 	statement.DHWReadings = p.thermalDHWReadings(draft.controller, statement)
 	p.attachDHWModeExecutor(ctx, session, draft.controller, statement.DHWReadings)
+	p.attachDHWSetpointExecutor(ctx, session, draft.controller, statement.DHWReadings)
 	if draft.controller != 0 {
 		statement.ControllerReadings = p.thermalControllerReadings(draft.controller, statement.ControllerSerial)
 	}
 	statement.ZoneBindings, statement.CircuitBindings = p.thermalBoundPositions(draft.controller, statement)
 	statement.ZoneSetpoints = p.thermalZoneSetpoints(ctx, session, draft.controller, statement)
+	statement.ZoneModes, statement.ZoneHolds = p.thermalZoneControls(ctx, session, draft.controller, statement)
 	statement.BoilerCeilings = p.thermalBoilerCeilings(session, draft, statement)
 	if err := publisher.Publish(ctx, session, statement); err != nil {
 		return false, err

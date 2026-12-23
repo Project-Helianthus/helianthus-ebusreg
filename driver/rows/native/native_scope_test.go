@@ -130,6 +130,11 @@ func assertNativeScopeBindings(t *testing.T, selectors []string) {
 		"0201000F/controller-720/6":  "thermal.overrun.one_day_at_home",
 		"0201000F/controller-720/9":  "thermal.overrun.one_time_dhw",
 		"0201000F/controller-720/10": "thermal.overrun.hvac_system_off",
+		// The hold state is the quick veto of the zone's special function state.
+		"0203001B/controller-700/0": "thermal.hold.state",
+		"0203001B/controller-700/4": "thermal.hold.state",
+		"0203001B/controller-720/0": "thermal.hold.state",
+		"0203001B/controller-720/4": "thermal.hold.state",
 	}
 	if !maps.Equal(codes, expected) {
 		t.Errorf("native-only selector bindings = %v, want existing bindings %v", codes, expected)

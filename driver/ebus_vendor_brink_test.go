@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,17 +276,18 @@ func TestVendorBrinkRecognitionCandidates(t *testing.T) {
 	// request a device did not answer is not.
 	now := time.Date(2040, time.March, 4, 12, 0, 0, 0, time.UTC)
 	outcome := map[byte]error{0x26: buserrors.ErrBusCollision, 0x3c: buserrors.ErrTimeout}
+	delivered := map[byte]protocol.RequestDelivery{0x26: protocol.RequestNotSent, 0x3c: protocol.RequestSent}
 	var asked []byte
 	work := owner.IdleWork{
 		Now: func() time.Time { return now }, FreshFor: time.Minute,
 		Hold: func(_ context.Context, use func()) bool { use(); return true },
-		Read: func(_ context.Context, request func(byte) (protocol.Frame, error)) (*protocol.Frame, error) {
+		ReadOnce: func(_ context.Context, request func(byte) (protocol.Frame, error)) (protocol.RequestDelivery, *protocol.Frame, error) {
 			frame, err := request(0x31)
 			if err != nil {
-				return nil, err
+				return protocol.RequestNotSent, nil, err
 			}
 			asked = append(asked, frame.Target)
-			return nil, outcome[frame.Target]
+			return delivered[frame.Target], nil, outcome[frame.Target]
 		},
 	}
 	for _, step := range []struct {
@@ -299,5 +301,110 @@ func TestVendorBrinkRecognitionCandidates(t *testing.T) {
 	}
 	if found := vendor.identified(); slices.ContainsFunc(found, func(d *vendorDevice) bool { return d.maker == "brink" }) {
 		t.Fatalf("a device that did not answer is a Brink unit")
+	}
+}
+
+// boundedWire is a real bus wire towards a device that never answers. The
+// arbitration outcome is set per case.
+type boundedWire struct {
+	arbitrate func() error
+	echo      []byte
+	written   atomic.Int32
+}
+
+func (w *boundedWire) StartArbitration(byte) error { return w.arbitrate() }
+func (w *boundedWire) Close() error                { return nil }
+func (w *boundedWire) Write(data []byte) (int, error) {
+	w.written.Add(int32(len(data)))
+	w.echo = append(w.echo, data...)
+	return len(data), nil
+}
+
+func (w *boundedWire) ReadByte() (byte, error) {
+	if len(w.echo) == 0 {
+		time.Sleep(time.Millisecond)
+		return protocol.SymbolSyn, nil
+	}
+	next := w.echo[0]
+	w.echo = w.echo[1:]
+	return next, nil
+}
+
+// The errors are those the bus returns for a request with a deadline: only a
+// command that was transmitted counts as a question the device was asked.
+func TestVendorBrinkRecognitionOnABoundedBus(t *testing.T) {
+	for name, test := range map[string]struct {
+		arbitrate func() error
+		sent      bool
+	}{
+		"arbitration is always lost": {arbitrate: func() error { return buserrors.ErrBusCollision }},
+		"the grant times out":        {arbitrate: func() error { return fmt.Errorf("grant: %w", buserrors.ErrTimeout) }},
+		"the grant outlasts the deadline": {arbitrate: func() error {
+			time.Sleep(100 * time.Millisecond)
+			return nil
+		}},
+		"the device stays silent": {arbitrate: func() error { return nil }, sent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wire := &boundedWire{arbitrate: test.arbitrate}
+			bus := protocol.NewBus(wire, protocol.DefaultBusConfig(), 4)
+			busCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			bus.Run(busCtx)
+			devices := registry.NewDeviceRegistry(nil)
+			devices.Register(registry.DeviceInfo{Address: syntheticBrinkTarget})
+			vendor := newVendorDevices(devices, &factoryDevices{}, nil)
+			now := time.Date(2040, time.March, 4, 12, 0, 0, 0, time.UTC)
+			asked := 0
+			work := owner.IdleWork{
+				Now: func() time.Time { return now }, FreshFor: time.Minute,
+				Hold: func(_ context.Context, use func()) bool { use(); return true },
+				ReadOnce: func(ctx context.Context, request func(byte) (protocol.Frame, error)) (protocol.RequestDelivery, *protocol.Frame, error) {
+					frame, err := request(0x31)
+					if err != nil {
+						return protocol.RequestNotSent, nil, err
+					}
+					asked++
+					bounded, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+					defer cancel()
+					return bus.SendOnce(bounded, frame)
+				},
+			}
+			vendor.recognise(context.Background(), work)
+			now = now.Add(time.Hour)
+			vendor.recognise(context.Background(), work)
+			want := 2
+			if test.sent {
+				want = 1
+			}
+			if asked != want {
+				t.Fatalf("the device was asked %d times, want %d (%d bytes written)", asked, want, wire.written.Load())
+			}
+		})
+	}
+}
+
+// A refused command is repeated once; the device was reached and is not asked
+// again.
+func TestVendorBrinkRecognitionRepeatsARefusedCommandOnce(t *testing.T) {
+	devices := registry.NewDeviceRegistry(nil)
+	devices.Register(registry.DeviceInfo{Address: syntheticBrinkTarget})
+	vendor := newVendorDevices(devices, &factoryDevices{}, nil)
+	sent := 0
+	work := owner.IdleWork{
+		Now: time.Now, FreshFor: time.Nanosecond,
+		Hold: func(_ context.Context, use func()) bool { use(); return true },
+		ReadOnce: func(_ context.Context, request func(byte) (protocol.Frame, error)) (protocol.RequestDelivery, *protocol.Frame, error) {
+			if _, err := request(0x31); err != nil {
+				return protocol.RequestNotSent, nil, err
+			}
+			sent++
+			return protocol.RequestSent, nil, buserrors.ErrNACK
+		},
+	}
+	vendor.recognise(context.Background(), work)
+	vendor.recognise(context.Background(), work)
+	if sent != 2 {
+		t.Fatalf("the command was sent %d times, want 2", sent)
 	}
 }

@@ -2,11 +2,13 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+	ebuserrors "github.com/Project-Helianthus/helianthus-ebusgo/errors"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
@@ -85,7 +87,8 @@ func (v *vendorDevices) unasked() []byte {
 }
 
 // recognise sends the recognition read once to each device of an unknown maker.
-// A request that did not reach the bus is due again after the refresh interval.
+// A request whose command the bus did not transmit in full is due again after
+// the refresh interval.
 // It reports false when the idle pass has to end.
 func (v *vendorDevices) recognise(ctx context.Context, work owner.IdleWork) bool {
 	read := native.BrinkRecognitionRead()
@@ -108,16 +111,22 @@ func (v *vendorDevices) recognise(ctx context.Context, work owner.IdleWork) bool
 }
 
 func (v *vendorDevices) ask(ctx context.Context, frame protocol.Frame, read native.VendorRead, work owner.IdleWork) {
-	own := false
-	reply, err := work.Read(ctx, func(source byte) (protocol.Frame, error) {
-		companion, ok := protocol.CompanionOfSource(source)
-		if own = frame.Target == source || ok && frame.Target == companion; own {
-			return protocol.Frame{}, context.Canceled
-		}
-		frame.Source, frame.FrameType = source, protocol.FrameTypeForTarget(frame.Target)
-		return frame, nil
-	})
-	if own || err != nil && owner.RequestUndelivered(err) {
+	send := func() (protocol.RequestDelivery, *protocol.Frame, error) {
+		return work.ReadOnce(ctx, func(source byte) (protocol.Frame, error) {
+			companion, ok := protocol.CompanionOfSource(source)
+			if frame.Target == source || ok && frame.Target == companion {
+				return protocol.Frame{}, context.Canceled
+			}
+			frame.Source, frame.FrameType = source, protocol.FrameTypeForTarget(frame.Target)
+			return frame, nil
+		})
+	}
+	delivery, reply, err := send()
+	// A command the target refused is repeated once, as on every other read.
+	if delivery == protocol.RequestSent && errors.Is(err, ebuserrors.ErrNACK) {
+		delivery, reply, err = send()
+	}
+	if delivery != protocol.RequestSent || err != nil && owner.RequestUndelivered(err) {
 		v.undelivered[frame.Target] = work.Now()
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 	"strings"
@@ -23,7 +24,12 @@ import (
 //   - boiler-class heat source (boiler address): the boiler check removed;
 //   - root discovered earlier: the controllerEverDiscovered guard removed;
 //   - regulator capability PRESENT: the capability guard removed;
-//   - routing address: the lowest heat-pump-class address not reported.
+//   - routing address: the lowest heat-pump-class address not reported;
+//   - serial number: a heat pump that can root the thermal graph still
+//     reported, or one without a serial number not reported.
+//
+// rooted is the graph root of the listed pumps. It is the observable of the
+// cases whose pump has a serial number.
 func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 	heatPumpSerial := controllerlessSerial(controllerlessCatalogPart(t, "Heat Pump"))
 	boilerSerial := controllerlessSerial(controllerlessCatalogPart(t, "Boiler"))
@@ -39,6 +45,7 @@ func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 		capability     productids.ControllerCapability
 		catalogErr     error
 		wantAddress    byte // 0: no reason
+		rooted         bool
 	}{
 		{name: "device-ID family EHP", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", "")}, wantAddress: 0x08},
 		{name: "device-ID family HMU", devices: []registry.DeviceInfo{vaillant(0x08, "HMU00", "")}, wantAddress: 0x08},
@@ -47,7 +54,9 @@ func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 		{name: "device-ID family VWZ", devices: []registry.DeviceInfo{vaillant(0x76, "VWZIO", "")}, wantAddress: 0x76},
 		{name: "lowest heat-pump-class address", devices: []registry.DeviceInfo{vaillant(0x76, "VWZIO", ""), vaillant(0x08, "HMU00", "")}, wantAddress: 0x08},
 		{name: "device-ID family without the catalog", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", "")}, catalogErr: errors.New("synthetic"), wantAddress: 0x08},
-		{name: "catalog role heat pump", devices: []registry.DeviceInfo{vaillant(0x08, "XYZ00", heatPumpSerial)}, wantAddress: 0x08},
+		{name: "catalog role heat pump", devices: []registry.DeviceInfo{vaillant(0x08, "XYZ00", heatPumpSerial)}, rooted: true},
+		{name: "device-ID family with a serial", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", heatPumpSerial)}, rooted: true},
+		{name: "one of two heat pumps has a serial", devices: []registry.DeviceInfo{vaillant(0x08, "HMU00", ""), vaillant(0x76, "VWZIO", heatPumpSerial)}, rooted: true},
 		{name: "catalog role heat pump, catalog unavailable", devices: []registry.DeviceInfo{vaillant(0x08, "XYZ00", heatPumpSerial)}, catalogErr: errors.New("synthetic")},
 		{name: "catalog role heat pump, other manufacturer", devices: []registry.DeviceInfo{{Address: 0x08, Manufacturer: "Other", DeviceID: "XYZ00", SerialNumber: heatPumpSerial}}},
 		{name: "catalog role boiler, unknown device ID", devices: []registry.DeviceInfo{vaillant(0x08, "XYZ00", boilerSerial)}},
@@ -58,7 +67,7 @@ func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 		{name: "boiler-class heat source", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", heatPumpSerial)}, boilerAddress: 0x1F},
 		{name: "root discovered earlier", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", heatPumpSerial)}, everDiscovered: true},
 		{name: "regulator capability present", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", heatPumpSerial)}, capability: productids.ControllerPresent},
-		{name: "regulator capability none", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", heatPumpSerial)}, capability: productids.ControllerNone, wantAddress: 0x08},
+		{name: "regulator capability none", devices: []registry.DeviceInfo{vaillant(0x08, "EHP00", "")}, capability: productids.ControllerNone, wantAddress: 0x08},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newHeatSourcePathPoller(t, tc.devices...)
@@ -78,6 +87,11 @@ func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 			if strings.Join(lines, "\n") != strings.Join(wantLines, "\n") {
 				t.Errorf("log lines = %q; want %q", lines, wantLines)
 			}
+			if tc.controller == 0 && tc.boilerAddress == 0 && !tc.everDiscovered && tc.capability != productids.ControllerPresent {
+				if got := heat.PumpRooted(heat.Statement{HeatPumps: p.heatPumps(p.catalog, p.catalogErr)}); got != tc.rooted {
+					t.Errorf("heat pump roots the graph = %t; want %t", got, tc.rooted)
+				}
+			}
 			if got := publishedProvider(p).StartupPhase(); got != semanticStartupPhaseBootInit {
 				t.Errorf("phase = %s; want BOOT_INIT (the reason is not a phase)", got)
 			}
@@ -94,8 +108,7 @@ func TestVaillantOwnerHeatSourcePathReasonCondition(t *testing.T) {
 // discovery is unchanged and still probes the heat-source address), and kept
 // clear afterwards because a root was discovered once.
 func TestVaillantOwnerHeatSourcePathReasonFollowsDiscoveryPasses(t *testing.T) {
-	p := newHeatSourcePathPoller(t, registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "EHP00",
-		SerialNumber: controllerlessSerial(controllerlessCatalogPart(t, "Heat Pump"))})
+	p := newHeatSourcePathPoller(t, registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "EHP00"})
 	rootAt := byte(0)
 	p.b524ProbeFn = func(_ context.Context, target, _, _, _ byte, _ uint16) bool { return rootAt != 0 && target == rootAt }
 
@@ -150,6 +163,22 @@ func TestVaillantOwnerHeatSourcePathReasonClearedByBoilerClassHeatSource(t *test
 	}
 	if want := []string{"semantic_startup_reason reason=no_supported_heat_source_path state=cleared controller=0x00 boiler=0x08"}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("log lines = %q; want %q", lines, want)
+	}
+}
+
+// The serial number of the heat pump arrives after the first evaluation: the
+// pump can then root the thermal graph and the reason is cleared.
+func TestVaillantOwnerHeatSourcePathReasonClearedByHeatPumpSerial(t *testing.T) {
+	p := newHeatSourcePathPoller(t, registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "EHP00"})
+	p.refreshRegulatorCapability(context.Background())
+	if got := publishedProvider(p).StartupReason(); got != semanticStartupReasonNoSupportedHeatSourcePath {
+		t.Fatalf("StartupReason() without a serial = %q; want the reason", got)
+	}
+	p.reg.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "EHP00",
+		SerialNumber: controllerlessSerial(controllerlessCatalogPart(t, "Heat Pump"))})
+	p.refreshRegulatorCapability(context.Background())
+	if got := publishedProvider(p).StartupReason(); got != "" {
+		t.Fatalf("StartupReason() with a serial = %q; want empty", got)
 	}
 }
 

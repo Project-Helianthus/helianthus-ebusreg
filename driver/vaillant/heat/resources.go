@@ -18,7 +18,10 @@ import (
 // the documented operation, group and instance of each record. A serial or an
 // operator label anchors the root. A bus address is not an identity.
 type Statement struct {
-	ControllerPresent  bool
+	ControllerPresent bool
+	// ControllerMissing reports a controller that the bus has, or had, and
+	// that does not answer now. No heat pump takes its place as the root.
+	ControllerMissing  bool
 	ControllerSerial   string
 	OperatorLabel      string
 	GeneratorPresent   bool
@@ -167,7 +170,7 @@ func chooseRoot(statement Statement) rootChoice {
 		return rootChoice{}
 	}
 	if !statement.GeneratorPresent {
-		return rootChoice{}
+		return chooseHeatPumpRoot(statement)
 	}
 	if slotOK(statement.GeneratorSerial) {
 		return rootChoice{role: "generator", kind: "resource.heat_generator", slot: statement.GeneratorSerial, evidence: "generator-serial " + statement.GeneratorSerial, ok: true}
@@ -178,7 +181,28 @@ func chooseRoot(statement Statement) rootChoice {
 	return rootChoice{}
 }
 
+// chooseHeatPumpRoot takes the heat pump with the lowest usable serial as the
+// heat generator of a bus with neither a controller nor a boiler.
+func chooseHeatPumpRoot(statement Statement) rootChoice {
+	var serial string
+	for _, pump := range statement.HeatPumps {
+		if slotOK(pump.Serial) && (serial == "" || pump.Serial < serial) {
+			serial = pump.Serial
+		}
+	}
+	if statement.ControllerMissing || serial == "" {
+		return rootChoice{}
+	}
+	return rootChoice{role: "generator", kind: "resource.heat_generator", slot: serial, evidence: "heat-pump-serial " + serial, ok: true}
+}
+
+// PumpRooted reports whether a heat pump is the root of the graph.
+func PumpRooted(statement Statement) bool {
+	return !statement.ControllerPresent && !statement.GeneratorPresent && chooseRoot(statement).ok
+}
+
 // DeviceResource selects the published resource for the controller or generator role.
+// A heat pump that is the root is neither: it is registered as a bus device.
 func DeviceResource(statement Statement, controller bool) (semreg.ResourceID, semreg.DefinitionID, bool) {
 	root := chooseRoot(statement)
 	if !root.ok || root.operator {
@@ -189,7 +213,7 @@ func DeviceResource(statement Statement, controller bool) (semreg.ResourceID, se
 		return id, root.kind, root.role == "controller"
 	}
 	if root.role == "generator" {
-		return id, root.kind, true
+		return id, root.kind, statement.GeneratorPresent
 	}
 	if !statement.GeneratorPresent || !slotOK(statement.GeneratorSerial) {
 		return "", "", false

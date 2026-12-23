@@ -37,15 +37,16 @@ func newThermalGraphPublisher() thermalGraphPublisher {
 }
 
 type thermalDraft struct {
-	controller    byte
-	boilerAddress byte
-	boilerPresent bool
-	hotWater      bool
-	zones         []heat.Zone
-	circuits      []heat.Circuit
-	cylinders     []heat.Cylinder
-	catalog       productids.Catalog
-	catalogErr    error
+	controller        byte
+	controllerMissing bool
+	boilerAddress     byte
+	boilerPresent     bool
+	hotWater          bool
+	zones             []heat.Zone
+	circuits          []heat.Circuit
+	cylinders         []heat.Cylinder
+	catalog           productids.Catalog
+	catalogErr        error
 }
 
 func (p *vaillantSemanticPoller) publishThermalGraph() (bool, error) {
@@ -78,6 +79,11 @@ func (p *vaillantSemanticPoller) publishThermalGraph() (bool, error) {
 	}
 	p.joinPublishedResources(ctx, publisher)
 	p.registerNativeDevices(draft, statement)
+	// A heat pump alone on the bus publishes no record of another plane: its
+	// graph is the live data that completes the startup.
+	if p.publishing() && heat.PumpRooted(statement) {
+		p.publication.publishHeatPumpRoot()
+	}
 	return true, nil
 }
 
@@ -142,12 +148,13 @@ func zoneResourceID(resources map[byte]semreg.ResourceID, id string) *string {
 
 func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {
 	draft := thermalDraft{
-		controller:    p.controller,
-		boilerAddress: p.boilerAddress,
-		boilerPresent: p.boiler != nil || p.boilerAddress != 0,
-		hotWater:      p.dhw != nil,
-		catalog:       p.catalog,
-		catalogErr:    p.catalogErr,
+		controller:        p.controller,
+		controllerMissing: p.controller == 0 && (p.controllerEverDiscovered || p.regulatorCapability == productids.ControllerPresent),
+		boilerAddress:     p.boilerAddress,
+		boilerPresent:     p.boiler != nil || p.boilerAddress != 0,
+		hotWater:          p.dhw != nil,
+		catalog:           p.catalog,
+		catalogErr:        p.catalogErr,
 	}
 	for _, zone := range p.zones {
 		if zone == nil || !zone.Present {
@@ -177,6 +184,7 @@ func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {
 func (p *vaillantSemanticPoller) thermalStatement(draft thermalDraft) heat.Statement {
 	statement := heat.Statement{
 		ControllerPresent: draft.controller != 0,
+		ControllerMissing: draft.controllerMissing,
 		GeneratorPresent:  draft.boilerPresent,
 		HotWater:          draft.hotWater,
 		Zones:             draft.zones,

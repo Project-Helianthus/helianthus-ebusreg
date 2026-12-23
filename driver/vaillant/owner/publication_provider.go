@@ -44,6 +44,7 @@ const (
 	semanticStreamBoiler
 	semanticStreamCircuits
 	semanticStreamRadioDevices
+	semanticStreamHeatPump
 )
 
 type phaseTransitionLog struct {
@@ -102,6 +103,7 @@ type retainedSemanticState struct {
 	boilerLiveSeen   bool
 	circuitLiveSeen  bool
 	radioLiveSeen    bool
+	heatPumpLiveSeen bool
 	phaseLogger      func(string, ...any)
 }
 

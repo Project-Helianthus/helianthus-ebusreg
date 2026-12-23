@@ -72,6 +72,12 @@ func (o *vaillantSemanticPublication) setNoSupportedHeatSourcePath(active bool) 
 	return semanticStartupReasonNoSupportedHeatSourcePath, o.state.SetNoSupportedHeatSourcePath(active)
 }
 
+// publishHeatPumpRoot records a live update of the heat pump that roots the
+// thermal graph.
+func (o *vaillantSemanticPublication) publishHeatPumpRoot() {
+	o.state.recordHeatPumpRootUpdate()
+}
+
 // publishedPlanes reports which planes the provider publishes.
 func (o *vaillantSemanticPublication) publishedPlanes() vaillantPublishedPlanes {
 	cylinders := o.state.Cylinders()

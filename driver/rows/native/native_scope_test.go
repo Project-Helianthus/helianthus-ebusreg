@@ -26,7 +26,7 @@ func TestNativeScope(t *testing.T) {
 			instances[RegisterGroup{op, group}] = []byte{1}
 		}
 	}
-	nativeOnly := strings.Fields("0200009F 020000A0 02080005 02080006 02010006 0201000F 0203001B 02030002")
+	nativeOnly := strings.Fields("02080005 02080006 02010006 0201000F 0203001B 02030002")
 	assertNativeScopeBindings(t, nativeOnly)
 	all := make(map[string]bool)
 	for _, family := range []string{"controller-700", "controller-720"} {

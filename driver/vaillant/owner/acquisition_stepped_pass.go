@@ -102,6 +102,8 @@ func (a *Acquisition) refreshStep(name string) (func(context.Context), error) {
 		return p.boilerStatusTierTask(boilerStatusTierMedium), nil
 	case "boiler_slow":
 		return p.boilerStatusTierTask(boilerStatusTierSlow), nil
+	case "current_error":
+		return p.refreshCurrentError, nil
 	case "radio_devices":
 		return p.refreshRadioDevices, nil
 	case "function_module":

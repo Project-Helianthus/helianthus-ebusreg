@@ -87,6 +87,10 @@ func (provider *retainedSemanticState) energyTotalsAt(reference time.Time) *outp
 	if !overlayEnergyCatalogue(provider, &copy) && snapshot == nil {
 		return nil
 	}
+	if snapshot == nil {
+		// Catalogue rows alone have no channel observations.
+		fillEnergyMetadata(&copy, nil, reference, "")
+	}
 	return &copy
 }
 

@@ -293,11 +293,8 @@ func (s *energyMergeStore) SnapshotWithContext(now time.Time, passiveState strin
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	// Until the store has accepted a point there is nothing to project: the
-	// 0/none placeholders describe slots of a projection that holds
-	// observations, not a bus without any energy source. revision counts
-	// accepted applies and never decreases, so pruning every point does not
-	// return to this case.
+	// A merge snapshot requires an accepted point. The revision never decreases,
+	// so pruning every point does not make the snapshot absent.
 	if s.revision == 0 {
 		return nil
 	}
@@ -345,9 +342,13 @@ func (s *energyMergeStore) SnapshotWithContext(now time.Time, passiveState strin
 	}
 
 	s.applyLifetimeOverlayLocked(totals, now, passiveState)
+	fillEnergyMetadata(totals, s.points, now, passiveState)
 
-	// Ensure all energy selector slots are observable with explicit freshness
-	// metadata, even when a value has never been seen.
+	return totals
+}
+
+// fillEnergyMetadata gives every unfilled energy slot explicit freshness metadata.
+func fillEnergyMetadata(totals *output.EnergyTotals, points map[energyMergeKey]energyDataPoint, now time.Time, passiveState string) {
 	for _, key := range energyMetadataSelectorCatalog(now) {
 		channel := mergeSelectChannel(totals, key.Channel)
 		if channel == nil {
@@ -357,7 +358,7 @@ func (s *energyMergeStore) SnapshotWithContext(now time.Time, passiveState strin
 		if series == nil {
 			continue
 		}
-		point, exists := s.points[key]
+		point, exists := points[key]
 		state := energyFreshnessForOptionalPoint(exists, point, now, passiveState)
 		meta := energyPointMetaFromOptionalPoint(exists, point, state, now)
 		slot, _ := energySlotFor(key, now)
@@ -382,8 +383,6 @@ func (s *energyMergeStore) SnapshotWithContext(now time.Time, passiveState strin
 			}
 		}
 	}
-
-	return totals
 }
 
 // applyLifetimeOverlayLocked projects register lifetime totals onto the public

@@ -19,9 +19,9 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-// The registers reach the committed graph of a real host by the reads the
-// driver uses: the state refresh reads 00/009D and 00/009E, the catalogue
-// refresh reads 00/009F and 00/00A0, and the idle sweep reads 03/0001.
+// The registers reach the committed graph of a real host through the state
+// reader for 00/009D and 00/009E, live B524 reads of catalogue registers
+// 00/009F and 00/00A0, and the idle sweep observer for 03/0001.
 //
 // Fields of a published value, and the production mutation each case catches:
 //   - register: a read path without a decoder for one sensor register, or a
@@ -88,7 +88,7 @@ func TestStoreSensorsAndCoolingModeReachTheHost(t *testing.T) {
 					poller.readB524Float32LE(ctx, localRegulator.opcode, localRegulator.group, regulatorInstance, register)
 				}
 				for _, register := range []uint16{0x009F, 0x00A0} {
-					readCatalogueRegister(poller, ctx, localRegulator.group, register)
+					poller.readB524ValueLive(ctx, localRegulator.opcode, localRegulator.group, regulatorInstance, register)
 				}
 				rows := native.RegisterSweep("controller", "controller-720", map[native.RegisterGroup][]byte{{Opcode: 2, Group: 3}: {zone}}, nil)
 				index := slices.IndexFunc(rows, func(row native.RegisterRead) bool {

@@ -43,7 +43,8 @@ func registerInstanceMethods(registry semdriver.NativeRegistry, built *instance,
 	methods := instanceMethods{
 		factory: &Factory{instances: map[semdriver.InstanceKey]*instance{built.key: built}}, key: built.key,
 	}
-	served := append(methods.writes(), standardMethods(built)...)
+	served := append(methods.writes(), instanceMethod{"invoke", methods.invokeContract(registry.Root())})
+	served = append(served, standardMethods(built)...)
 	stopping := built.stopSignal()
 	for _, method := range methods.b503() {
 		served = append(served, instanceMethod{method.local, untilStopping(acquired, stopping, method.invoke)})
@@ -79,7 +80,6 @@ func (m instanceMethods) writes() []instanceMethod {
 		{"set_dhw_time_program", m.dayTimeProgram(m.factory.SetDhwTimeProgram)},
 		{"set_circulation_time_program", m.dayTimeProgram(m.factory.SetCirculationTimeProgram)},
 		{"set_silent_time_program", m.dayTimeProgram(m.factory.SetSilentTimeProgram)},
-		{"invoke", m.invoke},
 	}
 }
 
@@ -372,7 +372,7 @@ type invokeError struct {
 	Category string `json:"category"`
 }
 
-func (m instanceMethods) invoke(ctx context.Context, data []byte) ([]byte, error) {
+func (m instanceMethods) invokeTyped(ctx context.Context, data []byte) ([]byte, error) {
 	var args struct {
 		Address integerArgument `json:"address"`
 		Plane   textArgument    `json:"plane"`

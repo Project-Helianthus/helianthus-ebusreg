@@ -70,7 +70,7 @@ func (z zoneControl) current(ctx context.Context, writable bool, registers ...ui
 }
 
 // thermalZoneControls returns the mode and quick veto owners of the zones whose
-// registers the controller reported as writable. It sends nothing.
+// registers the controller answered for. It sends nothing.
 func (p *vaillantSemanticPoller) thermalZoneControls(ctx context.Context, session semdriver.Session, target byte, statement heat.Statement) (modes, holds map[byte]semdriver.Executor) {
 	if p.bus == nil || len(statement.ZoneBindings) == 0 {
 		return nil, nil

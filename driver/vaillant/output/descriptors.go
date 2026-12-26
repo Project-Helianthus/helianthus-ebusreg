@@ -96,6 +96,11 @@ var viewTreeNodes = [...]viewTreeNode{
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_class_count"}, "watchSummaryClassCount"},
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_degraded"}, "watchSummaryDegraded"},
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory"}, "watchSummaryInventory"},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_controller"}, "LegacyPlaneRecord"},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_plane"}, "LegacyPlane"},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read"}, "LegacyRead"},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field"}, "LegacyField"},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_operation"}, "LegacyOperation"},
 }
 
 var viewAttributes = [...]viewField{
@@ -113,6 +118,7 @@ var viewAttributes = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "query.schedules"}, "query", "schedules", "ScheduleStatus", "", "ebus_v1_semantic_schedules_get", "data", ""},
 	{memberKey{Namespace: "ebusreg", Local: "query.adapter_hardware_info"}, "query", "adapter_hardware_info", "AdapterHardwareInfo", "", "ebus_v1_semantic_adapter_info_get", "data", ""},
 	{memberKey{Namespace: "ebusreg", Local: "query.vaillant_regulator_capability"}, "query", "vaillant_regulator_capability", "VaillantRegulatorCapability", "", "ebus_v1_runtime_status_get", "vaillant_regulator_capability", ""},
+	{memberKey{Namespace: "ebusreg", Local: "query.legacy_controller"}, "query", "legacy_controller", "LegacyPlaneRecord", "", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "zone_state.heating_demand_pct"}, "zone_state", "heating_demand_pct", "ZoneState", "HeatingDemandPct", "ebus_v1_semantic_zones_get", "heating_demand_pct", "percent"},
 	{memberKey{Namespace: "ebusreg", Local: "zone_state.hvac_action"}, "zone_state", "hvac_action", "ZoneState", "HvacAction", "ebus_v1_semantic_zones_get", "hvac_action", ""},
 	{memberKey{Namespace: "ebusreg", Local: "zone_state.zone_room_humidity"}, "zone_state", "zone_room_humidity", "ZoneState", "CurrentHumidityPct", "ebus_v1_semantic_zones_get", "zone_room_humidity", "percent"},
@@ -560,6 +566,26 @@ var viewAttributes = [...]viewField{
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.static_pinned_footprint"}, "watch_summary_inventory", "static_pinned_footprint", "watchSummaryInventory", "StaticPinnedFootprint", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.total_entries"}, "watch_summary_inventory", "total_entries", "watchSummaryInventory", "TotalEntries", "", "", ""},
 	{memberKey{Namespace: "ebusreg", Local: "watch_summary_inventory.write_confirm_pinned_active"}, "watch_summary_inventory", "write_confirm_pinned_active", "watchSummaryInventory", "WriteConfirmPinnedActive", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_controller.operations"}, "legacy_controller", "operations", "LegacyPlaneRecord", "Operations", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_controller.planes"}, "legacy_controller", "planes", "LegacyPlaneRecord", "Planes", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_plane.name"}, "legacy_plane", "name", "LegacyPlane", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_plane.reads"}, "legacy_plane", "reads", "LegacyPlane", "Reads", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read.fields"}, "legacy_read", "fields", "LegacyRead", "Fields", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read.method"}, "legacy_read", "method", "LegacyRead", "Method", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read.raw_hex"}, "legacy_read", "raw_hex", "LegacyRead", "RawHex", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read.sent"}, "legacy_read", "sent", "LegacyRead", "Sent", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_read.unresolved"}, "legacy_read", "unresolved", "LegacyRead", "Unresolved", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.circuit_roles"}, "legacy_field", "circuit_roles", "LegacyField", "CircuitRoles", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.grade"}, "legacy_field", "grade", "LegacyField", "Grade", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.name"}, "legacy_field", "name", "LegacyField", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.raw_hex"}, "legacy_field", "raw_hex", "LegacyField", "RawHex", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.unit"}, "legacy_field", "unit", "LegacyField", "Unit", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.valid"}, "legacy_field", "valid", "LegacyField", "Valid", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_field.value"}, "legacy_field", "value", "LegacyField", "Value", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_operation.name"}, "legacy_operation", "name", "LegacyOperation", "Name", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_operation.namespace"}, "legacy_operation", "namespace", "LegacyOperation", "Namespace", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_operation.plane"}, "legacy_operation", "plane", "LegacyOperation", "Plane", "", "", ""},
+	{memberKey{Namespace: "ebusreg", Local: "legacy_operation.unresolved"}, "legacy_operation", "unresolved", "LegacyOperation", "Unresolved", "", "", ""},
 }
 
 var viewMethods = [...]viewField{

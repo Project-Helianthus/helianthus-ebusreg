@@ -85,18 +85,23 @@ func (r FunctionModuleRecord) MCP() FunctionModuleRecord {
 
 // LegacyField is one decoded plane field kept beside its raw bytes.
 type LegacyField struct {
-	Name  string   `json:"name,omitempty"`
-	Raw   []byte   `json:"raw,omitempty"`
-	Value *float64 `json:"value,omitempty"`
-	Valid bool     `json:"valid,omitempty"`
-	Level string   `json:"level,omitempty"`
-	Unit  string   `json:"unit,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	Raw    []byte   `json:"raw,omitempty"`
+	RawHex string   `json:"raw_hex,omitempty"`
+	Value  *float64 `json:"value,omitempty"`
+	Valid  bool     `json:"valid,omitempty"`
+	Grade  string   `json:"grade,omitempty"`
+	Unit   string   `json:"unit,omitempty"`
+	// CircuitRoles lists, per circuit, the role the documentation gives the field. It is empty where
+	// the documentation names none.
+	CircuitRoles []string `json:"circuit_roles,omitempty"`
 }
 
 // LegacyRead is one plane method result.
 type LegacyRead struct {
 	Method     string        `json:"method,omitempty"`
 	Raw        []byte        `json:"raw,omitempty"`
+	RawHex     string        `json:"raw_hex,omitempty"`
 	Fields     []LegacyField `json:"fields,omitempty"`
 	Unresolved string        `json:"unresolved,omitempty"`
 	Sent       bool          `json:"sent,omitempty"`
@@ -116,13 +121,12 @@ type LegacyOperation struct {
 	Unresolved string `json:"unresolved,omitempty"`
 }
 
-// LegacyPlaneRecord is the native view of heating, hot water and a standalone solar station.
+// LegacyPlaneRecord is the native view of heating and hot water of a controller without extended registers.
 type LegacyPlaneRecord struct {
-	ExtendedRegister bool              `json:"extended_register,omitempty"`
-	Planes           []LegacyPlane     `json:"planes,omitempty"`
-	Operations       []LegacyOperation `json:"operations,omitempty"`
-	Catalogues       []string          `json:"catalogues,omitempty"`
-	Ambiguity        string            `json:"ambiguity,omitempty"`
+	Planes     []LegacyPlane     `json:"planes,omitempty"`
+	Operations []LegacyOperation `json:"operations,omitempty"`
+	Catalogues []string          `json:"catalogues,omitempty"`
+	Ambiguity  string            `json:"ambiguity,omitempty"`
 }
 
 // GraphQL returns the legacy-plane record served on the GraphQL surface.
@@ -148,19 +152,6 @@ func (s SystemStatus) FunctionModule() *FunctionModuleRecord {
 	return cloneFunctionModulePtr(s.functionModule)
 }
 
-// SetLegacyPlanes stores the shared legacy-plane record on the system record.
-func (s *SystemStatus) SetLegacyPlanes(record *LegacyPlaneRecord) {
-	if s == nil {
-		return
-	}
-	s.legacyPlanes = cloneLegacyPlanePtr(record)
-}
-
-// LegacyPlanes returns the shared legacy-plane record.
-func (s SystemStatus) LegacyPlanes() *LegacyPlaneRecord {
-	return cloneLegacyPlanePtr(s.legacyPlanes)
-}
-
 // SetFunctionModule stores the shared function-module record on the MCP system record.
 func (s *MCPSystemStatus) SetFunctionModule(record *FunctionModuleRecord) {
 	if s == nil {
@@ -172,19 +163,6 @@ func (s *MCPSystemStatus) SetFunctionModule(record *FunctionModuleRecord) {
 // FunctionModule returns the MCP shared function-module record.
 func (s MCPSystemStatus) FunctionModule() *FunctionModuleRecord {
 	return cloneFunctionModulePtr(s.functionModule)
-}
-
-// SetLegacyPlanes stores the shared legacy-plane record on the MCP system record.
-func (s *MCPSystemStatus) SetLegacyPlanes(record *LegacyPlaneRecord) {
-	if s == nil {
-		return
-	}
-	s.legacyPlanes = cloneLegacyPlanePtr(record)
-}
-
-// LegacyPlanes returns the MCP shared legacy-plane record.
-func (s MCPSystemStatus) LegacyPlanes() *LegacyPlaneRecord {
-	return cloneLegacyPlanePtr(s.legacyPlanes)
 }
 
 func cloneFunctionModulePtr(in *FunctionModuleRecord) *FunctionModuleRecord {
@@ -240,14 +218,6 @@ func cloneModuleOperations(in []ModuleOperation) []ModuleOperation {
 	return out
 }
 
-func cloneLegacyPlanePtr(in *LegacyPlaneRecord) *LegacyPlaneRecord {
-	if in == nil {
-		return nil
-	}
-	out := cloneLegacyPlaneRecord(*in)
-	return &out
-}
-
 func cloneLegacyPlaneRecord(in LegacyPlaneRecord) LegacyPlaneRecord {
 	out := in
 	if len(in.Planes) > 0 {
@@ -291,6 +261,7 @@ func cloneLegacyFields(in []LegacyField) []LegacyField {
 			value := *item.Value
 			out[i].Value = &value
 		}
+		out[i].CircuitRoles = append([]string(nil), item.CircuitRoles...)
 	}
 	return out
 }

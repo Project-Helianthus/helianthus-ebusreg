@@ -292,7 +292,6 @@ type SystemStatus struct {
 	Catalogue      *FamilyCatalogue
 	ResourceID     *string `json:"-"`
 	functionModule *FunctionModuleRecord
-	legacyPlanes   *LegacyPlaneRecord
 }
 
 // SystemState represents the observed state of the system.

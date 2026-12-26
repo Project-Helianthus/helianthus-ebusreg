@@ -2,10 +2,12 @@ package owner
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"sync"
+	"fmt"
+	"slices"
 
-	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusgo/types"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
@@ -13,82 +15,136 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/dhw"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/heating"
-	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/solar"
 )
 
 const (
-	legacyNamespace      = "ebusreg"
-	legacyLevelUnknown   = "Unknown"
-	legacyAmbiguity      = "unknown"
-	legacyUnresolvedBody = "unresolved"
-	legacyEnergyMethod   = "get_energy_stats"
-	legacyTargetMethod   = "set_target_temp"
+	legacyNamespace       = "ebusreg"
+	legacyGradeUnknown    = "Unknown"
+	legacyGradeHypothesis = "Hypothesis"
+	legacyAmbiguity       = "unknown"
+	legacyUnresolvedBody  = "unresolved"
+	legacyEnergyMethod    = "get_energy_stats"
+	legacyHeatingPlane    = "heating"
+	legacyHotWaterPlane   = "dhw"
+
+	legacyStatusOperation    = byte(0x0D)
+	legacyParameterOperation = byte(0x09)
+	// The parameter schema of the heating provider names the controller layout
+	// under the initiator address of a controller.
+	legacyControllerSchemaTarget = byte(0x10)
 )
 
-var errLegacyLayout = errors.New("legacy plane operation layout is unresolved")
+var errLegacyLayout = errors.New("legacy plane reply layout is unresolved")
 
+// legacyAdmission states what the controller answers, as seen in its replies.
 type legacyAdmission struct {
-	ExtendedRegister bool
-	AnswersHeating   bool
-	AnswersHotWater  bool
-	StandaloneSolar  bool
-	Target           byte
+	AnswersHeating  bool
+	AnswersHotWater bool
+}
+
+// legacyIdentity is the device the retained replies came from.
+type legacyIdentity struct {
+	target byte
+	busIdentity
 }
 
 type legacyBuilder interface {
 	Build(map[string]any) ([]byte, error)
 }
 
-func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, admission legacyAdmission, energyParams map[string]any) (record output.LegacyPlaneRecord, err error) {
-	record = output.LegacyPlaneRecord{
-		ExtendedRegister: admission.ExtendedRegister,
-		Catalogues:       legacyCataloguesLoaded(),
-		Ambiguity:        legacyAmbiguity,
-	}
+// legacyReply is the outcome of one request of a pass. Both providers name the
+// same requests, so each request is sent once.
+type legacyReply struct {
+	raw []byte
+	err error
+}
+
+// legacyCandidateField is one field of a documented candidate reply layout.
+// Its offset counts from the first data byte of the reply.
+type legacyCandidateField struct {
+	name          string
+	offset, width int
+	shift, bits   uint
+	signed        bool
+	multiplier    float64
+	divisor       float64
+	unit          string
+	// roleField names the field in the circuit role catalogue.
+	roleField string
+	hotWater  bool
+}
+
+// The five-byte reply of the status operation.
+var legacyDemandFields = []legacyCandidateField{
+	{name: "desired_flow_temp", offset: 0, width: 1, unit: "°C"},
+	{name: "dhw_request", offset: 1, width: 1, roleField: "dhw-request", hotWater: true},
+	{name: "circuit_temperature", offset: 2, width: 2, signed: true, divisor: 256, unit: "°C", roleField: "circuit-temperature"},
+	{name: "desired_temperature", offset: 4, width: 1, unit: "°C", roleField: "desired-temperature"},
+}
+
+// The eleven-byte reply of the parameter operation.
+var legacyConfigurationFields = []legacyCandidateField{
+	{name: "desired_day_temp", offset: 0, width: 1, unit: "°C"},
+	{name: "desired_night_temp", offset: 1, width: 1, unit: "°C"},
+	{name: "heating_curve", offset: 2, width: 2, divisor: 100},
+	{name: "heat_sink_type", offset: 4, width: 1, bits: 7},
+	{name: "circuit_config", offset: 4, width: 1, shift: 7, bits: 1},
+	{name: "outside_temp_cutoff", offset: 5, width: 1, unit: "°C"},
+	{name: "pump_disable_time", offset: 6, width: 1, unit: "min"},
+	{name: "min_flow_temp", offset: 7, width: 1, unit: "°C"},
+	{name: "max_flow_temp", offset: 8, width: 1, unit: "°C"},
+	{name: "preheating_time", offset: 9, width: 1, unit: "h"},
+	{name: "preheating_time_2", offset: 10, width: 1, multiplier: 5, unit: "min"},
+}
+
+// fillLegacyPlanes reads the plane methods of the heating and hot water
+// providers from an identified controller. A plane is present only when the
+// replies hold something for it. A failed read does not end the pass.
+func fillLegacyPlanes(ctx context.Context, poller *vaillantSemanticPoller, target byte, energyParams map[string]any) (output.LegacyPlaneRecord, error) {
+	record := output.LegacyPlaneRecord{Catalogues: legacyCataloguesLoaded(), Ambiguity: legacyAmbiguity}
 	if poller == nil || poller.reg == nil {
 		return record, nil
 	}
-	device, found := poller.reg.LookupEntrySnapshot(admission.Target)
+	device, found := poller.reg.LookupEntrySnapshot(target)
 	if !found || device.DeviceID == "" {
 		return record, nil
 	}
-	defer func() {
-		retainLegacyPlanes(poller, record)
-	}()
-	target := snapshotTargetAddressForRouting(device)
 	info := registry.DeviceInfo{Manufacturer: device.Manufacturer, HardwareVersion: device.HardwareVersion}
-	if !admission.ExtendedRegister && admission.AnswersHeating {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, heating.NewProvider().CreatePlanes(info), target, info.HardwareVersion, energyParams)
-		record.Planes = append(record.Planes, plane)
-		record.Operations = append(record.Operations, operations...)
-		if readErr != nil {
-			return record, readErr
-		}
+	replies := map[string]legacyReply{}
+	var errs []error
+	read := func(planes []registry.Plane) (output.LegacyPlane, []output.LegacyOperation) {
+		return readLegacyProvider(ctx, poller, planes, target, info.HardwareVersion, energyParams, replies, &errs)
 	}
-	if !admission.ExtendedRegister && admission.AnswersHotWater {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, dhw.NewProvider().CreatePlanes(info), target, info.HardwareVersion, energyParams)
-		record.Planes = append(record.Planes, plane)
-		record.Operations = append(record.Operations, operations...)
-		if readErr != nil {
-			return record, readErr
-		}
+	heatingPlane, heatingOperations := read(heating.NewProvider().CreatePlanes(info))
+	hotWaterPlane, hotWaterOperations := read(dhw.NewProvider().CreatePlanes(info))
+	admission := admitLegacyPlanes(heatingPlane, hotWaterPlane)
+	if admission.AnswersHeating {
+		record.Planes = append(record.Planes, heatingPlane)
+		record.Operations = append(record.Operations, heatingOperations...)
 	}
-	if admission.StandaloneSolar {
-		plane, operations, readErr := readLegacyProvider(ctx, poller, solar.NewProvider().CreatePlanes(info), target, info.HardwareVersion, nil)
-		record.Planes = append(record.Planes, plane)
-		record.Operations = append(record.Operations, operations...)
-		if readErr != nil {
-			return record, readErr
-		}
+	if admission.AnswersHotWater {
+		record.Planes = append(record.Planes, hotWaterPlane)
+		record.Operations = append(record.Operations, hotWaterOperations...)
 	}
-	return record, nil
+	return record, errors.Join(errs...)
 }
 
-func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, planes []registry.Plane, target byte, hardware string, energyParams map[string]any) (output.LegacyPlane, []output.LegacyOperation, error) {
+// admitLegacyPlanes takes the admission from the replies: any reply is kept
+// under heating, and hot water needs a reply that holds a hot water value.
+func admitLegacyPlanes(heatingPlane, hotWaterPlane output.LegacyPlane) legacyAdmission {
+	return legacyAdmission{
+		AnswersHeating: slices.ContainsFunc(heatingPlane.Reads, func(read output.LegacyRead) bool { return len(read.Raw) != 0 }),
+		AnswersHotWater: slices.ContainsFunc(hotWaterPlane.Reads, func(read output.LegacyRead) bool {
+			return len(read.Fields) != 0
+		}),
+	}
+}
+
+func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, planes []registry.Plane, target byte, hardware string, energyParams map[string]any, replies map[string]legacyReply, errs *[]error) (output.LegacyPlane, []output.LegacyOperation) {
 	plane := output.LegacyPlane{}
 	var operations []output.LegacyOperation
 	if len(planes) == 0 {
-		return plane, nil, nil
+		return plane, nil
 	}
 	plane.Name = planes[0].Name()
 	for _, method := range planes[0].Methods() {
@@ -101,109 +157,98 @@ func readLegacyProvider(ctx context.Context, poller *vaillantSemanticPoller, pla
 			})
 			continue
 		}
-		read, err := readLegacyMethod(ctx, poller, method, target, hardware, energyParams)
+		read, err := readLegacyMethod(ctx, poller, plane.Name, method, target, hardware, energyParams, replies)
 		plane.Reads = append(plane.Reads, read)
 		if err != nil {
-			return plane, operations, err
+			*errs = append(*errs, fmt.Errorf("%s %s: %w", plane.Name, method.Name(), err))
 		}
 	}
-	return plane, operations, nil
+	return plane, operations
 }
 
-func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, method registry.Method, target byte, hardware string, energyParams map[string]any) (output.LegacyRead, error) {
+// readLegacyMethod returns an error for a request that could not be built or
+// sent. A reply without a documented layout is unresolved and keeps its bytes.
+func readLegacyMethod(ctx context.Context, poller *vaillantSemanticPoller, plane string, method registry.Method, target byte, hardware string, energyParams map[string]any, replies map[string]legacyReply) (output.LegacyRead, error) {
 	read := output.LegacyRead{Method: method.Name()}
 	builder, ok := method.Template().(legacyBuilder)
+	var params map[string]any
+	if method.Name() == legacyEnergyMethod {
+		params = energyParams
+		ok = ok && len(energyParams) != 0
+	}
 	if !ok {
 		read.Unresolved = legacyUnresolvedBody
 		return read, nil
-	}
-	params := map[string]any(nil)
-	if method.Name() == legacyEnergyMethod {
-		if len(energyParams) == 0 {
-			read.Unresolved = legacyUnresolvedBody
-			return read, nil
-		}
-		params = energyParams
 	}
 	payload, err := builder.Build(params)
 	if err != nil {
 		read.Unresolved = legacyUnresolvedBody
 		return read, err
 	}
-	if poller == nil {
-		return read, errors.New("legacy plane poller unavailable")
+	request := fmt.Sprintf("%02x:%x", method.Template().Secondary(), payload)
+	reply, sent := replies[request]
+	if !sent {
+		reply.raw, reply.err = poller.sendLegacyRead(ctx, target, method.Template(), payload)
+		replies[request] = reply
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	source, _ := poller.sourceAndCompanion()
-	response, err := poller.sendSemanticFrame(ctx, protocol.Frame{
-		FrameType: protocol.FrameTypeInitiatorTarget,
-		Source:    source,
-		Target:    target,
-		Primary:   method.Template().Primary(),
-		Secondary: method.Template().Secondary(),
-		Data:      payload,
-	})
-	if err != nil {
-		return read, err
+	if reply.err != nil {
+		read.Unresolved = legacyUnresolvedBody
+		return read, reply.err
 	}
 	read.Sent = true
-	if response != nil {
-		read.Raw = append([]byte(nil), response.Data...)
-	}
-	fields, decErr := decodeLegacyFields(method, target, hardware, read.Raw)
-	read.Fields = fields
-	if decErr != nil {
-		read.Unresolved = legacyUnresolvedBody
-		return read, decErr
-	}
-	return read, nil
-}
-
-func decodeLegacyPlane(planeName, methodName string, target byte, hardware string, raw []byte) (output.LegacyRead, error) {
-	method, ok := legacyMethod(planeName, methodName, hardware)
-	if !ok {
-		return output.LegacyRead{}, errLegacyLayout
-	}
-	read := output.LegacyRead{Method: methodName, Raw: append([]byte(nil), raw...)}
-	fields, err := decodeLegacyFields(method, target, hardware, raw)
-	read.Fields = fields
+	read.Raw = append([]byte(nil), reply.raw...)
+	read.RawHex = hex.EncodeToString(read.Raw)
+	read.Fields, err = decodeLegacyFields(plane, method, hardware, read.Raw)
 	if err != nil {
 		read.Unresolved = legacyUnresolvedBody
-		return read, err
 	}
 	return read, nil
 }
 
-func legacyMethod(planeName, methodName, hardware string) (registry.Method, bool) {
-	info := registry.DeviceInfo{Manufacturer: "Vaillant", HardwareVersion: hardware}
-	var planes []registry.Plane
-	switch planeName {
-	case "heating":
-		planes = heating.NewProvider().CreatePlanes(info)
-	case "dhw":
-		planes = dhw.NewProvider().CreatePlanes(info)
-	case "solar":
-		planes = solar.NewProvider().CreatePlanes(info)
+// decodeLegacyFields decodes a reply by the documented layout of its operation
+// and length. The documentation names no hot water layout for the short
+// replies, so the names of the hot water provider are graded unknown.
+func decodeLegacyFields(plane string, method registry.Method, hardware string, raw []byte) ([]output.LegacyField, error) {
+	if method.Name() == legacyEnergyMethod {
+		return decodeLegacySchema(method, hardware, raw, legacyGradeUnknown)
+	}
+	payload, err := legacyOperationOf(method)
+	if err != nil {
+		return nil, err
+	}
+	grade := legacyGradeHypothesis
+	if plane == legacyHotWaterPlane {
+		grade = legacyGradeUnknown
+	}
+	switch {
+	case payload == legacyStatusOperation && len(raw) == 1, payload == legacyParameterOperation && len(raw) == 5:
+		return decodeLegacySchema(method, hardware, raw, grade)
+	case payload == legacyStatusOperation && len(raw) == 5:
+		return decodeLegacyCandidates(plane, legacyDemandFields, raw)
+	case payload == legacyParameterOperation && len(raw) == 11:
+		return decodeLegacyCandidates(plane, legacyConfigurationFields, raw)
 	default:
-		return nil, false
+		return nil, errLegacyLayout
 	}
-	if len(planes) == 0 {
-		return nil, false
-	}
-	for _, method := range planes[0].Methods() {
-		if method.Name() == methodName {
-			return method, true
-		}
-	}
-	return nil, false
 }
 
-func decodeLegacyFields(method registry.Method, target byte, hardware string, raw []byte) ([]output.LegacyField, error) {
-	selected := method.ResponseSchema().Select(target, hardware)
+func legacyOperationOf(method registry.Method) (byte, error) {
+	builder, ok := method.Template().(legacyBuilder)
+	if !ok {
+		return 0, errLegacyLayout
+	}
+	payload, err := builder.Build(nil)
+	if err != nil || len(payload) != 1 {
+		return 0, errLegacyLayout
+	}
+	return payload[0], nil
+}
+
+// decodeLegacySchema decodes the reply with the controller layout of the provider schema.
+func decodeLegacySchema(method registry.Method, hardware string, raw []byte, grade string) ([]output.LegacyField, error) {
+	selected := method.ResponseSchema().Select(legacyControllerSchemaTarget, hardware)
 	if len(selected.Fields) == 0 {
-		return nil, nil
+		return nil, errLegacyLayout
 	}
 	values, err := selected.Decode(raw)
 	if err != nil {
@@ -216,9 +261,10 @@ func decodeLegacyFields(method registry.Method, target byte, hardware string, ra
 		if field.Type != nil {
 			size = field.Type.Size()
 		}
-		item := output.LegacyField{Name: field.Name, Level: legacyLevelUnknown}
+		item := output.LegacyField{Name: field.Name, Grade: grade}
 		if size > 0 && offset+size <= len(raw) {
 			item.Raw = append([]byte(nil), raw[offset:offset+size]...)
+			item.RawHex = hex.EncodeToString(item.Raw)
 		}
 		offset += size
 		if value, ok := values[field.Name]; ok {
@@ -230,6 +276,78 @@ func decodeLegacyFields(method registry.Method, target byte, hardware string, ra
 		fields = append(fields, item)
 	}
 	return fields, nil
+}
+
+// decodeLegacyCandidates decodes a candidate layout. The hot water plane holds
+// the hot water fields and the heating plane the others.
+func decodeLegacyCandidates(plane string, layout []legacyCandidateField, raw []byte) ([]output.LegacyField, error) {
+	var fields []output.LegacyField
+	for _, candidate := range layout {
+		if candidate.hotWater != (plane == legacyHotWaterPlane) {
+			continue
+		}
+		octets := raw[candidate.offset : candidate.offset+candidate.width]
+		number := int(octets[0])
+		if candidate.width == 2 {
+			number |= int(octets[1]) << 8
+			if candidate.signed {
+				number = int(int16(uint16(number)))
+			}
+		}
+		if candidate.bits != 0 {
+			number = number >> candidate.shift & (1<<candidate.bits - 1)
+		}
+		value := float64(number)
+		if candidate.multiplier != 0 {
+			value *= candidate.multiplier
+		}
+		if candidate.divisor != 0 {
+			value /= candidate.divisor
+		}
+		roles, err := legacyCircuitRoles(candidate.roleField)
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, output.LegacyField{
+			Name: candidate.name, Raw: append([]byte(nil), octets...), RawHex: hex.EncodeToString(octets),
+			Value: &value, Valid: true, Grade: legacyGradeHypothesis, Unit: candidate.unit, CircuitRoles: roles,
+		})
+	}
+	if len(fields) == 0 {
+		return nil, errLegacyLayout
+	}
+	return fields, nil
+}
+
+// legacyCircuitRoles lists, per circuit, the role the circuit role catalogue
+// gives a field of the status reply.
+func legacyCircuitRoles(field string) ([]string, error) {
+	if field == "" {
+		return nil, nil
+	}
+	raw, err := catalogvaillant.B504CircuitRoleEntries()
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Key       catalogvaillant.B504CircuitRoleKey `json:"key"`
+		Role      string                             `json:"role"`
+		AppliesTo []string                           `json:"applies_to"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	var roles []string
+	for _, row := range rows {
+		operation := row.Key.B504CircuitRoleOperation
+		if operation == nil || *operation != legacyStatusOperation || row.Key.B504CircuitRoleField != field {
+			continue
+		}
+		for _, circuit := range row.AppliesTo {
+			roles = append(roles, circuit+": "+row.Role)
+		}
+	}
+	return roles, nil
 }
 
 func legacyNumber(value types.Value) (float64, bool) {
@@ -245,17 +363,6 @@ func legacyNumber(value types.Value) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func callLegacyOperation(ctx context.Context, poller *vaillantSemanticPoller, planeName, methodName string, target byte, hardware string, raw []byte) error {
-	method, ok := legacyMethod(planeName, methodName, hardware)
-	if !ok || method.ReadOnly() || poller == nil || ctx == nil {
-		return errLegacyLayout
-	}
-	if _, built := method.Template().(legacyBuilder); built && len(raw) == 0 && len(method.ResponseSchema().Select(target, hardware).Fields) > 0 {
-		return errLegacyLayout
-	}
-	return errLegacyLayout
 }
 
 func legacyCataloguesLoaded() []string {
@@ -306,7 +413,7 @@ func lookupLegacySequence(key catalogvaillant.B501LegacySequenceKey) (bool, erro
 	return found, err
 }
 
-func annotateLegacyFields(fields []output.LegacyField, name, level, unit string, found bool) []output.LegacyField {
+func annotateLegacyFields(fields []output.LegacyField, name, grade, unit string, found bool) []output.LegacyField {
 	if !found || name == "" {
 		return fields
 	}
@@ -319,7 +426,7 @@ func annotateLegacyFields(fields []output.LegacyField, name, level, unit string,
 			out[i].Value = &value
 		}
 		if out[i].Name == name {
-			out[i].Level = level
+			out[i].Grade = grade
 			if unit != "" {
 				out[i].Unit = unit
 			}
@@ -328,31 +435,66 @@ func annotateLegacyFields(fields []output.LegacyField, name, level, unit string,
 	return out
 }
 
-func retainLegacyPlanes(p *vaillantSemanticPoller, record output.LegacyPlaneRecord) {
-	if p == nil {
-		return
-	}
-	legacyMu.Lock()
-	defer legacyMu.Unlock()
-	cloned := record.GraphQL()
-	legacyHeld[p] = &cloned
-}
-
-func retainedLegacyPlanes(p *vaillantSemanticPoller) *output.LegacyPlaneRecord {
-	if p == nil {
+// LegacyController returns the status and parameters of a controller without
+// extended registers, or nil when there are none.
+func (provider *retainedSemanticState) LegacyController() *output.LegacyPlaneRecord {
+	if provider == nil {
 		return nil
 	}
-	legacyMu.Lock()
-	defer legacyMu.Unlock()
-	record := legacyHeld[p]
-	if record == nil {
+	provider.mu.RLock()
+	defer provider.mu.RUnlock()
+	if provider.legacyController == nil {
 		return nil
 	}
-	cloned := record.GraphQL()
-	return &cloned
+	record := provider.legacyController.GraphQL()
+	return &record
 }
 
-var (
-	legacyMu   sync.Mutex
-	legacyHeld = map[*vaillantSemanticPoller]*output.LegacyPlaneRecord{}
-)
+// retainLegacyController stores the replies of a pass. A read without a reply
+// keeps the last reply of the same device; another device starts empty.
+func (provider *retainedSemanticState) retainLegacyController(identity legacyIdentity, record output.LegacyPlaneRecord) {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	record = record.GraphQL()
+	if provider.legacyController != nil && provider.legacyIdentity == identity {
+		record = mergeLegacyRecords(*provider.legacyController, record)
+	}
+	provider.legacyIdentity = identity
+	provider.legacyController = nil
+	if len(record.Planes) != 0 {
+		provider.legacyController = &record
+	}
+}
+
+func (provider *retainedSemanticState) dropLegacyController() {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	provider.legacyController, provider.legacyIdentity = nil, legacyIdentity{}
+}
+
+func mergeLegacyRecords(previous, current output.LegacyPlaneRecord) output.LegacyPlaneRecord {
+	previous = previous.GraphQL()
+	for _, kept := range previous.Planes {
+		index := slices.IndexFunc(current.Planes, func(plane output.LegacyPlane) bool { return plane.Name == kept.Name })
+		if index < 0 {
+			current.Planes = append(current.Planes, kept)
+			for _, operation := range previous.Operations {
+				if operation.Plane == kept.Name {
+					current.Operations = append(current.Operations, operation)
+				}
+			}
+			continue
+		}
+		for i, read := range current.Planes[index].Reads {
+			if len(read.Raw) != 0 {
+				continue
+			}
+			for _, last := range kept.Reads {
+				if last.Method == read.Method && len(last.Raw) != 0 {
+					current.Planes[index].Reads[i] = last
+				}
+			}
+		}
+	}
+	return current
+}

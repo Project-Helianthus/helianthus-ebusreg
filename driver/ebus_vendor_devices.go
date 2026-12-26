@@ -50,27 +50,34 @@ type vendorDevice struct {
 	attempted    map[vendorMessageKey]time.Time // used by the idle pass only
 }
 
-// vendorDevices holds the devices of the makers with their own protocol rows
-// and the latest observation of each of their messages.
+// vendorDevices holds the devices of the makers with their own protocol rows,
+// the recognised Brink units and the latest observation of each of their
+// messages.
 type vendorDevices struct {
 	registry *registry.DeviceRegistry
 	native   semdriver.NativeRegistry
 	nodes    *factoryDevices
 	flow     *vendorFlow
+	send     native.VendorSend
 
 	mu      sync.Mutex
 	devices map[vendorDeviceKey]*vendorDevice
-	done    chan struct{}
+	// brink holds the targets of the recognised Brink units, asked those of the
+	// devices the recognition read reached.
+	brink, asked map[byte]bool
+	undelivered  map[byte]time.Time // used by the idle pass only
+	done         chan struct{}
 }
 
 func newVendorDevices(source *registry.DeviceRegistry, nodes *factoryDevices, flow *vendorFlow) *vendorDevices {
 	return &vendorDevices{registry: source, native: nodes.registry, nodes: nodes, flow: flow,
-		devices: make(map[vendorDeviceKey]*vendorDevice)}
+		devices: make(map[vendorDeviceKey]*vendorDevice), brink: make(map[byte]bool),
+		asked: make(map[byte]bool), undelivered: make(map[byte]time.Time)}
 }
 
-// identified returns the devices the registry currently identifies, in bus
-// order, and registers the node of a device seen for the first time. A device
-// of an unknown maker has none.
+// identified returns the devices the registry currently identifies and the
+// recognised Brink units, in bus order, and registers the node of a device seen
+// for the first time. Any other device of an unknown maker has none.
 func (v *vendorDevices) identified() []*vendorDevice {
 	if v == nil || v.registry == nil {
 		return nil
@@ -83,15 +90,14 @@ func (v *vendorDevices) identified() []*vendorDevice {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	var found []*vendorDevice
+	add := func(key vendorDeviceKey, profile native.VendorProfile, target byte, bus map[byte]bool) {
+		if device := v.device(key, profile, target); device != nil {
+			device.bus = bus
+			found = append(found, device)
+		}
+	}
 	for _, entry := range entries {
-		address, ok := entry.AddressByRole(registry.SlotRoleSlave)
-		if !ok {
-			address = entry.PrimaryDisplayAddress()
-		}
-		target := address
-		if companion, ok := protocol.CompanionOfSource(address); ok && protocol.IsInitiatorCapableAddress(address) {
-			target = companion
-		}
+		address, target := targetOf(entry)
 		profile, ok := native.EbusVendorProfile(registry.DeviceInfo{
 			Address: target, Manufacturer: entry.Manufacturer, DeviceID: entry.DeviceID,
 			SoftwareVersion: entry.SoftwareVersion, HardwareVersion: entry.HardwareVersion,
@@ -99,23 +105,33 @@ func (v *vendorDevices) identified() []*vendorDevice {
 		if !ok || !vendorDeviceMakers[profile.Name] || target == 0 {
 			continue
 		}
-		key := vendorDeviceKey{profile.Name, address}
-		device := v.devices[key]
-		if device == nil {
-			device = &vendorDevice{vendorDeviceKey: key, profile: profile, target: target,
-				observations: make(map[vendorMessageKey]native.VendorObservation),
-				attempted:    make(map[vendorMessageKey]time.Time)}
-			if err := v.register(device); err != nil {
-				log.Printf("vendor_device_register_failed maker=%s address=0x%02x err=%v", key.maker, key.address, err)
-				continue
-			}
-			v.devices[key] = device
-		}
-		device.bus = deviceBusAddresses(entry, address, target)
-		found = append(found, device)
+		add(vendorDeviceKey{profile.Name, address}, profile, target, deviceBusAddresses(entry, address, target))
 	}
-	slices.SortFunc(found, func(a, b *vendorDevice) int { return cmp.Compare(a.address, b.address) })
+	for target := range v.brink {
+		profile := native.BrinkProfile(registry.DeviceInfo{Address: target})
+		add(vendorDeviceKey{profile.Name, target}, profile, target, deviceBusAddresses(registry.DeviceEntrySnapshot{}, target))
+	}
+	slices.SortFunc(found, func(a, b *vendorDevice) int {
+		return cmp.Or(cmp.Compare(a.address, b.address), cmp.Compare(a.maker, b.maker))
+	})
 	return found
+}
+
+// device returns the device of the key and registers it when it is new. The
+// caller holds mu.
+func (v *vendorDevices) device(key vendorDeviceKey, profile native.VendorProfile, target byte) *vendorDevice {
+	if device := v.devices[key]; device != nil {
+		return device
+	}
+	device := &vendorDevice{vendorDeviceKey: key, profile: profile, target: target,
+		observations: make(map[vendorMessageKey]native.VendorObservation),
+		attempted:    make(map[vendorMessageKey]time.Time)}
+	if err := v.register(device); err != nil {
+		log.Printf("vendor_device_register_failed maker=%s address=0x%02x err=%v", key.maker, key.address, err)
+		return nil
+	}
+	v.devices[key] = device
+	return device
 }
 
 // deviceBusAddresses adds to the addresses of a device the paired initiator or
@@ -148,6 +164,9 @@ func (v *vendorDevices) register(device *vendorDevice) error {
 		return err
 	}
 	device.node = node
+	if err := native.DeclareVendorWrites(v.native, node, semdriver.ScopeID(Kind), device.profile, v.send); err != nil {
+		return err
+	}
 	return native.DeclareVendorObservations(v.native, node, semdriver.ScopeID(Kind), device.profile,
 		func() []native.VendorObservation { return v.observations(device) })
 }
@@ -223,6 +242,7 @@ func (v *vendorDevices) passive(event engine.PassiveClassifiedEvent) {
 	}
 	request := event.Request
 	command := native.VendorCommand{Primary: request.Primary, Secondary: request.Secondary}
+	v.observeBrink(event)
 	for _, device := range v.identified() {
 		v.mu.Lock()
 		sent, addressed := device.bus[request.Source], device.bus[request.Target]
@@ -266,8 +286,9 @@ func (v *vendorDevices) consume(ctx context.Context, subscription *engine.Passiv
 	}()
 }
 
-// idle sends the documented reads that are due to the identified devices, one
-// at a time, and publishes what a heat generator reported.
+// idle publishes what a heat generator reported, asks the devices of an unknown
+// maker whether they are Brink units and sends the documented reads that are due
+// to the identified devices, one at a time.
 func (v *vendorDevices) idle(ctx context.Context, work owner.IdleWork) {
 	devices := v.identified()
 	for _, device := range devices {
@@ -275,7 +296,10 @@ func (v *vendorDevices) idle(ctx context.Context, work owner.IdleWork) {
 			return
 		}
 	}
-	for _, device := range devices {
+	if !v.recognise(ctx, work) {
+		return
+	}
+	for _, device := range v.identified() {
 		for _, read := range device.profile.DocumentedReads() {
 			if !v.read(ctx, device, read, work) {
 				return

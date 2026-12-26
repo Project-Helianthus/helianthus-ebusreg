@@ -24,8 +24,13 @@ PASSING = 'import "testing"\n\nfunc TestShared(t *testing.T) {}\n'
 FILES = {
     "go.mod": "module " + MODULE + "\n\ngo 1.22\n",
     "driver/a_test.go": "package driver\n\n" + PASSING,
-    "driver/replay/a_test.go": "package replay\n\n" + PASSING,
-    "driver/vaillant/owner/a_test.go": "package owner\n\n" + PASSING,
+    "driver/replay/a_test.go": "package replay\n\n" + PASSING
+    + "func TestVaillantPublicationGolden(t *testing.T) {}\n",
+    "driver/vaillant/owner/a_test.go": "package owner\n\n" + PASSING
+    + "func TestVaillantPublicationGolden(t *testing.T) {}\n"
+    + "func TestPrefixTestVaillantPublicationGolden(t *testing.T) {}\n"
+    + "func TestVaillantPublicationGoldenSuffix(t *testing.T) {}\n"
+    + "func BenchmarkOwner(b *testing.B) {}\n",
     "registry/a_test.go": "package registry\n\n" + PASSING,
     # A dependency whose product code starts goroutines.
     "spawns/a.go": """package spawns
@@ -211,13 +216,28 @@ class PartsTests(unittest.TestCase):
                     self.assertEqual(races[0], name in CONCURRENT, name)
 
     def test_the_named_parts_and_the_remainder(self):
-        for part, package in (("replay", "driver/replay"), ("owner", "driver/vaillant/owner")):
+        for part, package in parts.NAMED_PARTS.items():
             self.assertEqual(parts.part_packages(MODULE, self.analysis, part), [MODULE + "/" + package])
         rest = set(parts.part_packages(MODULE, self.analysis, "rest"))
         self.assertEqual(rest, set(self.analysis) - {MODULE + "/driver/replay", MODULE + "/driver/vaillant/owner"})
         for package in parts.RACE_PACKAGES:
             self.assertTrue(self.invocations(self.plan, package, True), package)
             self.assertFalse(self.invocations(self.plan, package, False), package)
+
+    def test_owner_parts_select_exact_names_and_keep_race_coverage(self):
+        owner = "driver/vaillant/owner"
+        for package, name, part in (
+            (owner, "TestVaillantPublicationGolden", "owner-intensive"),
+            (owner, "TestPrefixTestVaillantPublicationGolden", "owner"),
+            (owner, "TestVaillantPublicationGoldenSuffix", "owner"),
+            (owner, "TestShared", "owner"),
+            (owner, "BenchmarkOwner", "owner"),
+            ("driver/replay", "TestVaillantPublicationGolden", "replay"),
+        ):
+            with self.subTest(package=package, name=name):
+                selected = [(key, item["race"]) for key, items in self.plan.items()
+                            for item in items if parts.selects(item, MODULE + "/" + package, name)]
+                self.assertEqual(selected, [(part, True)])
 
     def test_a_package_left_out_fails(self):
         for package in sorted(self.packages):

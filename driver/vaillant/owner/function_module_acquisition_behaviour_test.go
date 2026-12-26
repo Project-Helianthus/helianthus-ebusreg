@@ -174,6 +174,7 @@ func TestVaillantOwnerRefreshRadioDevicesIncompleteCurrentFunctionModuleIdentity
 			solar:                              &vaillantSolarSnapshot{CollectorTemperatureC: &collector},
 			solarCylinders:                     map[byte]*vaillantCylinderSnapshot{0: {Instance: 0, TemperatureC: &temperature}},
 			nowFn:                              func() time.Time { return now },
+			pauseFn:                            func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil },
 		}
 	}
 	newProvider := func() *retainedSemanticState {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ type writtenProgramController struct {
 	mu          sync.Mutex
 	maxSlots    byte
 	status      byte // of a configuration read
+	configReply []byte
 	writeStatus byte
 	slots       map[[4]byte][]byte // zone, program, weekday, slot
 	counts      map[[2]byte]*[7]byte
@@ -42,6 +44,9 @@ func (c *writtenProgramController) respond(frame []byte) []byte {
 	switch data[0] {
 	case b555OpcodeConfigRead:
 		reply = []byte{c.status, c.maxSlots, 10, 10, 1, 1, 0xff, 0xff, 0}
+		if c.configReply != nil {
+			reply = c.configReply
+		}
 	case b555OpcodeSlotsRead:
 		reply = make([]byte, 9)
 		if counts := c.counts[program]; counts != nil {
@@ -308,7 +313,7 @@ func TestTimeProgramWriteRefusesBeforeAWriteFrame(t *testing.T) {
 }
 
 func TestTimeProgramWriteRefusesASlotTheProgramCannotTake(t *testing.T) {
-	warm, hot := programSlot(1, 0, 2, 0, 20), programSlot(1, 0, 2, 0, 31)
+	warm := programSlot(1, 0, 2, 0, 20)
 	plain := programSlot(1, 0, 2, 0)
 	for _, tc := range []struct {
 		name, frames, want string
@@ -316,7 +321,6 @@ func TestTimeProgramWriteRefusesASlotTheProgramCannotTake(t *testing.T) {
 		slot               vaillantTimeProgramSlot
 	}{
 		{"cooling without a temperature", "a30001", "slot 0: temperature_c is required for cooling", zoneProgramWrite("cooling", 0), plain},
-		{"cooling above the limit", "a30001", "slot 0: temperature_c 31.0 out of range [5, 30]", zoneProgramWrite("cooling", 0), hot},
 		{"circulation with a temperature", "a3ff03", "slot 0: the circulation program has no temperature_c", circulationProgramWrite, warm},
 		{"silent with a temperature", "a3ff04", "slot 0: the silent program has no temperature_c", silentProgramWrite, warm},
 		{"no kind", "", "kind must be heating or cooling", zoneProgramWrite("", 0), warm},
@@ -334,5 +338,108 @@ func TestTimeProgramWriteRefusesASlotTheProgramCannotTake(t *testing.T) {
 				t.Errorf("sent %q, want %q", got, tc.frames)
 			}
 		})
+	}
+}
+
+func TestTimeProgramWriteUsesOnlyReportedCoolingBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		minimum, maximum    byte
+		temperature         float64
+		wantError, wantWire string
+	}{
+		{"no upper bound", 5, 0xff, 31, "", "a30001 a60001000001010002003601 a30001 a40001 a500010000"},
+		{"no lower bound", 0xff, 30, 4, "", "a30001 a60001000001010002002800 a30001 a40001 a500010000"},
+		{"both bounds", 5, 30, 31, "slot 0: temperature_c 31.0 out of range [5, 30]", "a30001"},
+		{"only upper bound", 0xff, 30, 31, "slot 0: temperature_c 31.0 exceeds maximum 30", "a30001"},
+		{"only lower bound", 5, 0xff, 4, "slot 0: temperature_c 4.0 below minimum 5", "a30001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := newWrittenProgramController()
+			controller.configReply = []byte{0, 3, 10, 10, 1, 1, tc.minimum, tc.maximum, 0}
+			ctx, poller := controller.poller(t)
+			result, err := poller.SetZoneTimeProgram(ctx, "cooling", 0, 0, []vaillantTimeProgramSlot{programSlot(1, 0, 2, 0, tc.temperature)})
+			if err != nil || result == nil || result.Success != (tc.wantError == "") || result.Error != tc.wantError {
+				t.Fatalf("write = %+v, %v, want %q", result, err, tc.wantError)
+			}
+			if got := controller.requests(); got != tc.wantWire {
+				t.Errorf("sent %q, want %q", got, tc.wantWire)
+			}
+		})
+	}
+}
+
+func TestTimeProgramWriteDistinguishesUnavailableFromTruncatedSuccess(t *testing.T) {
+	const unavailable = "circulation time program is not available"
+	for _, tc := range []struct {
+		name       string
+		readback   byte
+		reply      byte
+		wantError  string
+		wantWrites int
+	}{
+		{"initial A3 unavailable", 0, 3, unavailable, 0},
+		{"initial A3 truncated success", 0, 0, "unable to read B555 config for circulation", 0},
+		{"readback A3 unavailable", 0xa3, 3, unavailable, 1},
+		{"readback A3 truncated success", 0xa3, 0, timeProgramUnverified, 1},
+		{"readback A4 unavailable", 0xa4, 3, unavailable, 1},
+		{"readback A4 truncated success", 0xa4, 0, timeProgramUnverified, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := newWrittenProgramController()
+			if tc.readback == 0 {
+				controller.configReply = []byte{tc.reply}
+			} else {
+				controller.alter = func(request, reply []byte) []byte {
+					if request[0] == tc.readback {
+						return []byte{tc.reply}
+					}
+					return reply
+				}
+			}
+			ctx, poller := controller.poller(t)
+			result, err := poller.SetCirculationTimeProgram(ctx, 0, []vaillantTimeProgramSlot{programSlot(1, 0, 2, 0)})
+			if err != nil || result == nil || result.Success || result.Error != tc.wantError || len(result.SlotResults) != tc.wantWrites {
+				t.Fatalf("write = %+v, %v, want %q with %d slot results", result, err, tc.wantError, tc.wantWrites)
+			}
+			if tc.wantWrites == 0 && controller.requests() != "a3ff03" {
+				t.Errorf("sent %q, want just the configuration read", controller.requests())
+			}
+			for _, slot := range result.SlotResults {
+				if !slot.Accepted {
+					t.Errorf("readback changed the slot result: %+v", slot)
+				}
+			}
+		})
+	}
+}
+
+func TestTimeProgramWriteKeepsTheLastCompleteWeekday(t *testing.T) {
+	controller := newWrittenProgramController()
+	controller.alter = func(request, reply []byte) []byte {
+		if request[0] == b555OpcodeTimerRead && request[4] == 1 {
+			return nil
+		}
+		return reply
+	}
+	ctx, poller := controller.poller(t)
+	state := newRetainedSemanticState()
+	poller.publication = newVaillantSemanticPublication(state, nil, nil)
+	poller.publication.publishSchedulePrograms([]vaillantScheduleProgram{{
+		Zone: 255, HC: "circulation", SlotsUsed: []int{2, 0, 0, 0, 0, 0, 0},
+		Days: []vaillantScheduleDay{{Weekday: "Monday", Slots: []vaillantScheduleTimerSlot{
+			{StartHour: 5, EndHour: 7},
+			{StartHour: 19, EndHour: 21},
+		}}},
+	}})
+	want := state.Schedules()
+	slots := []vaillantTimeProgramSlot{programSlot(6, 0, 8, 0), programSlot(20, 0, 22, 0)}
+	result, err := poller.SetCirculationTimeProgram(ctx, 0, slots)
+	if err != nil || result == nil || result.Success || result.Error != timeProgramUnverified {
+		t.Fatalf("write = %+v, %v, want unverified readback", result, err)
+	}
+	got := state.Schedules()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("retained weekday = %+v, want %+v", got.Programs[0].Days[0], want.Programs[0].Days[0])
 	}
 }

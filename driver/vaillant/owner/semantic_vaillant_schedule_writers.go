@@ -28,25 +28,25 @@ func (p *vaillantSemanticPoller) SetSilentTimeProgram(ctx context.Context, weekd
 }
 
 // refreshScheduleForProgram rereads one weekday of a program after a write,
-// hands it to the publication owner and returns it. read is false unless the
-// controller stated the number of periods of the day and each one was read.
-func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, zone, hc, weekday byte) (timerSlots []vaillantScheduleTimerSlot, read bool) {
+// publishes it only after reading all periods counted by the controller, and
+// reports when the controller explicitly says the program is unavailable.
+func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, zone, hc, weekday byte) (timerSlots []vaillantScheduleTimerSlot, read, unavailable bool) {
 	if p == nil || p.bus == nil {
-		return nil, false
+		return nil, false, false
 	}
 
 	p.mu.Lock()
 	controller := p.controller
 	p.mu.Unlock()
 	if controller == 0 {
-		return nil, false
+		return nil, false, false
 	}
 
 	target, witness := p.thermalProgramWitness()
 	key := thermalProgramKey{zone, hc}
-	cfg := p.readB555Config(ctx, zone, hc)
+	cfg, unavailable := p.readB555ConfigStatus(ctx, zone, hc)
 	if cfg == nil {
-		return nil, false
+		return nil, false, unavailable
 	}
 	p.retainThermalProgramConfig(target, witness, key, cfg)
 
@@ -55,7 +55,10 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		maxSlots = 3
 	}
 
-	slotsPerDay, _ := p.readB555Slots(ctx, zone, hc)
+	slotsPerDay, unavailable := p.readB555SlotsStatus(ctx, zone, hc)
+	if unavailable {
+		return nil, false, true
+	}
 
 	slotCount := maxSlots
 	if slotsPerDay != nil && int(weekday) < len(slotsPerDay) && slotsPerDay[weekday] < slotCount {
@@ -69,12 +72,12 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		}
 		timerSlots = append(timerSlots, *slot)
 	}
-	read = int(weekday) < len(slotsPerDay) && len(timerSlots) == slotsPerDay[weekday]
-	if slotsPerDay != nil {
-		p.retainThermalProgramDay(target, witness, key, int(weekday), slotCount, timerSlots)
+	if int(weekday) >= len(slotsPerDay) || len(timerSlots) != slotsPerDay[weekday] {
+		return nil, false, false
 	}
+	p.retainThermalProgramDay(target, witness, key, int(weekday), slotCount, timerSlots)
 	if !p.publishing() {
-		return timerSlots, read
+		return timerSlots, true, false
 	}
 
 	hcName := b555HCNames[hc]
@@ -91,7 +94,7 @@ func (p *vaillantSemanticPoller) refreshScheduleForProgram(ctx context.Context, 
 		Slots:   timerSlots,
 	}, slotsPerDay)
 	p.refreshThermalGraph()
-	return timerSlots, read
+	return timerSlots, true, false
 }
 
 // readB555Config reads a B555 A3 config response for a zone+HC.
@@ -104,12 +107,15 @@ func (p *vaillantSemanticPoller) readB555Config(ctx context.Context, zone, hc by
 // offer the program. A failed or unusable read reports neither.
 func (p *vaillantSemanticPoller) readB555ConfigStatus(ctx context.Context, zone, hc byte) (*vaillantScheduleConfig, bool) {
 	data, ok := p.readB555Frame(ctx, []byte{b555OpcodeConfigRead, zone, hc})
-	if !ok || len(data) < 9 {
+	if !ok || len(data) == 0 {
 		return nil, false
 	}
 	status := data[0]
 	if status != 0x00 {
 		return nil, status == b555StatusUnavailable
+	}
+	if len(data) < 9 {
+		return nil, false
 	}
 	cfg := &vaillantScheduleConfig{
 		MaxSlots:       int(data[1]),
@@ -133,9 +139,18 @@ func (p *vaillantSemanticPoller) readB555ConfigStatus(ctx context.Context, zone,
 
 // readB555Slots reads B555 A4 slots-per-day response for a zone+HC.
 func (p *vaillantSemanticPoller) readB555Slots(ctx context.Context, zone, hc byte) ([]int, bool) {
+	slots, _ := p.readB555SlotsStatus(ctx, zone, hc)
+	return slots, slots != nil
+}
+
+// readB555SlotsStatus also reports an explicit program-unavailable reply.
+func (p *vaillantSemanticPoller) readB555SlotsStatus(ctx context.Context, zone, hc byte) ([]int, bool) {
 	data, ok := p.readB555Frame(ctx, []byte{b555OpcodeSlotsRead, zone, hc})
-	if !ok {
+	if !ok || len(data) == 0 {
 		return nil, false
+	}
+	if data[0] == b555StatusUnavailable {
+		return nil, true
 	}
 	observation := thermal.EvaluateB555(thermal.B555Selector{Operation: b555OpcodeSlotsRead, Direction: "reply"}, data)
 	if observation.Reason != "" {
@@ -146,7 +161,7 @@ func (p *vaillantSemanticPoller) readB555Slots(ctx context.Context, zone, hc byt
 	for i, day := range days {
 		slots[i] = int(observation.Fields[day])
 	}
-	return slots, true
+	return slots, false
 }
 
 // readB555Timer reads a single timer slot from B555 A5.

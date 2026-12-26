@@ -142,10 +142,11 @@ func refusedTimeProgram(reason string) (*vaillantTimeProgramWriteResult, error) 
 // zone. The temperature of both is written in tenths of a degree Celsius; that
 // scale is confirmed for heating, and for cooling it is the one the reads use.
 func (p *vaillantSemanticPoller) setZoneTimeProgram(ctx context.Context, kind string, zone, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
-	program := vaillantTimeProgramTarget{temperature: true, required: true, minTempC: 5, maxTempC: 30}
+	program := vaillantTimeProgramTarget{temperature: true, required: true}
 	switch kind {
 	case b555HCNames[b555HCHeating]:
 		program.hc = b555HCHeating
+		program.minTempC, program.maxTempC = 5, 30
 	case b555HCNames[b555HCCooling]:
 		program.hc = b555HCCooling
 	default:
@@ -229,8 +230,10 @@ func (p *vaillantSemanticPoller) writeTimeProgram(ctx context.Context, program v
 		}
 	}
 
-	day, read := p.refreshScheduleForProgram(scheduleReadbackContext(ctx), program.zone, program.hc, byte(weekday))
+	day, read, unavailable := p.refreshScheduleForProgram(scheduleReadbackContext(ctx), program.zone, program.hc, byte(weekday))
 	switch {
+	case unavailable:
+		result.Success, result.Error = false, notAvailable
 	case !result.Success:
 	case !read:
 		result.Success, result.Error = false, timeProgramUnverified
@@ -243,12 +246,14 @@ func (p *vaillantSemanticPoller) writeTimeProgram(ctx context.Context, program v
 
 // refusal names the first slot the program cannot take, or nothing.
 func (program vaillantTimeProgramTarget) refusal(cfg *vaillantScheduleConfig, slots []vaillantTimeProgramSlot) string {
-	minTemp, maxTemp := program.minTempC, program.maxTempC
-	if cfg.MinTempC != nil {
-		minTemp = *cfg.MinTempC
-	}
-	if cfg.MaxTempC != nil {
-		maxTemp = *cfg.MaxTempC
+	minTemp, maxTemp := cfg.MinTempC, cfg.MaxTempC
+	if program.hc != b555HCCooling {
+		if minTemp == nil {
+			minTemp = &program.minTempC
+		}
+		if maxTemp == nil {
+			maxTemp = &program.maxTempC
+		}
 	}
 	for i, slot := range slots {
 		switch {
@@ -266,8 +271,18 @@ func (program vaillantTimeProgramTarget) refusal(cfg *vaillantScheduleConfig, sl
 			}
 		case !program.temperature:
 			return fmt.Sprintf("slot %d: the %s program has no temperature_c", i, program.name)
-		case *slot.TemperatureC < minTemp || *slot.TemperatureC > maxTemp:
-			return fmt.Sprintf("slot %d: temperature_c %.1f out of range [%.0f, %.0f]", i, *slot.TemperatureC, minTemp, maxTemp)
+		default:
+			temperature := *slot.TemperatureC
+			below := minTemp != nil && temperature < *minTemp
+			above := maxTemp != nil && temperature > *maxTemp
+			switch {
+			case (below || above) && minTemp != nil && maxTemp != nil:
+				return fmt.Sprintf("slot %d: temperature_c %.1f out of range [%.0f, %.0f]", i, temperature, *minTemp, *maxTemp)
+			case below:
+				return fmt.Sprintf("slot %d: temperature_c %.1f below minimum %.0f", i, temperature, *minTemp)
+			case above:
+				return fmt.Sprintf("slot %d: temperature_c %.1f exceeds maximum %.0f", i, temperature, *maxTemp)
+			}
 		}
 	}
 	return ""

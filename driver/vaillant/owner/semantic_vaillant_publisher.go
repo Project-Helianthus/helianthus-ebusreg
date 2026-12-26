@@ -47,6 +47,9 @@ type vaillantSemanticPublisher interface {
 	// bus without a supported heat source path and returns the reason and
 	// whether the published state changed.
 	setNoSupportedHeatSourcePath(active bool) (reason string, changed bool)
+	// publishHeatPumpRoot counts a published graph that a heat pump roots as
+	// live data of the startup.
+	publishHeatPumpRoot()
 	// publishedPlanes reports which planes are published.
 	publishedPlanes() vaillantPublishedPlanes
 	// publishedZoneCount returns the number of published zones.

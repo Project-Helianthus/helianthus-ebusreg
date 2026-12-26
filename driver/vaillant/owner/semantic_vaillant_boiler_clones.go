@@ -4,6 +4,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 )
@@ -204,8 +205,9 @@ func (p *vaillantSemanticPoller) findHeatPumpClassAddress() byte {
 // refreshHeatSourcePathReason sets the startup reason
 // no_supported_heat_source_path while the poller has no supported heat-source
 // data path: no B524 root, no boiler-class heat source, and a heat-pump-class
-// identity in the inventory. It clears the reason as soon as a root or a
-// boiler-class heat source exists. A process that has discovered a root once,
+// identity in the inventory of which none has a serial number that can root the
+// thermal graph. It clears the reason as soon as a root, a boiler-class heat
+// source or such a serial number exists. A process that has discovered a root once,
 // or an inventory the catalog classifies as holding a controller, keeps the
 // reason clear: there the missing root is a failing read, not a bus without a
 // supported path. It reads the registry only and sends nothing.
@@ -220,6 +222,9 @@ func (p *vaillantSemanticPoller) refreshHeatSourcePathReason() {
 	heatPump := byte(0)
 	if controller == 0 && boilerAddress == 0 && !everDiscovered && regCap != productids.ControllerPresent {
 		heatPump = p.findHeatPumpClassAddress()
+	}
+	if heatPump != 0 && heat.PumpRooted(heat.Statement{HeatPumps: p.heatPumps(p.catalog, p.catalogErr)}) {
+		heatPump = 0
 	}
 	reason, changed := p.publication.setNoSupportedHeatSourcePath(heatPump != 0)
 	if !changed {

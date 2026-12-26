@@ -27,6 +27,8 @@ func (provider *retainedSemanticState) recordEpochUpdateLocked(source semanticDa
 			provider.circuitLiveSeen = true
 		case semanticStreamRadioDevices:
 			provider.radioLiveSeen = true
+		case semanticStreamHeatPump:
+			provider.heatPumpLiveSeen = true
 		}
 		provider.liveEpoch++
 		semanticLiveEpoch.Set(int64(provider.liveEpoch))
@@ -34,21 +36,22 @@ func (provider *retainedSemanticState) recordEpochUpdateLocked(source semanticDa
 		if provider.liveEpoch == 1 {
 			return provider.transitionPhaseLocked(semanticStartupPhaseLiveWarmup, reason)
 		}
-		if provider.liveReadyCriteriaLocked() {
+		if provider.liveReadyCriteriaLocked(stream) {
 			return provider.transitionPhaseLocked(semanticStartupPhaseLiveReady, reason)
 		}
 	}
 	return nil
 }
 
-func (provider *retainedSemanticState) liveReadyCriteriaLocked() bool {
+func (provider *retainedSemanticState) liveReadyCriteriaLocked(stream semanticStreamKind) bool {
 	if provider.zonePublished && !provider.zoneLiveSeen {
 		return false
 	}
 	if provider.dhwPublished && !provider.dhwLiveSeen {
 		return false
 	}
-	if provider.boilerPublished && !provider.boilerLiveSeen {
+	// A pump-rooted update comes from a bus without a boiler.
+	if provider.boilerPublished && !provider.boilerLiveSeen && stream != semanticStreamHeatPump {
 		return false
 	}
 	if provider.circuitPublished && !provider.circuitLiveSeen {
@@ -57,7 +60,17 @@ func (provider *retainedSemanticState) liveReadyCriteriaLocked() bool {
 	if provider.radioPublished && !provider.radioLiveSeen {
 		return false
 	}
-	return provider.zoneLiveSeen || provider.dhwLiveSeen || provider.boilerLiveSeen || provider.circuitLiveSeen || provider.radioLiveSeen
+	return provider.zoneLiveSeen || provider.dhwLiveSeen || provider.boilerLiveSeen || provider.circuitLiveSeen || provider.radioLiveSeen ||
+		provider.heatPumpLiveSeen
+}
+
+// recordHeatPumpRootUpdate advances the live epoch and the startup phase for a
+// published graph that a heat pump roots.
+func (provider *retainedSemanticState) recordHeatPumpRootUpdate() {
+	provider.mu.Lock()
+	transition := provider.recordEpochUpdateLocked(semanticDataSourceLive, semanticStreamHeatPump, "heat_pump_live_update")
+	provider.mu.Unlock()
+	provider.logPhaseTransition(transition)
 }
 
 func (provider *retainedSemanticState) transitionPhaseLocked(next semanticStartupPhase, reason string) *phaseTransitionLog {

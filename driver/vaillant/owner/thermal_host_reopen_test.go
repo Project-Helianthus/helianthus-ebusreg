@@ -46,6 +46,77 @@ func TestThermalGraphReturnsAfterHostRestart(t *testing.T) {
 	t.Logf("8 resources, 8 relations and 5 current source links restored at each restart. Native resource revisions were 1, 2, 3 across epochs and stable on same-epoch republication.")
 }
 
+func TestHeatPumpSerialEnrichmentWithdrawsPreviousTree(t *testing.T) {
+	ctx := context.Background()
+	poller := newLoneHeatPumpPoller("VWL00", &refrigerantBus{}, &pumpRecorder{})
+	factory := &zoneTestFactory{
+		poller: poller, started: make(chan semdriver.Session, 1),
+		acquire: func(context.Context) {},
+	}
+	session, _ := startThermalTestHost(t, ctx, life.Installation{
+		Key: "pump.synthetic", Bridge: "pump.bridge", StateDir: t.TempDir(),
+		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
+	}, factory)
+	before := captureThermalGraph(t, ctx, session)
+	poller.reg.Register(registry.DeviceInfo{Address: 0x09, Manufacturer: "Vaillant", DeviceID: "VWL00", SerialNumber: "earlier-pump"})
+	if published, err := poller.publishThermalGraph(); err != nil || !published {
+		t.Fatalf("publish enriched pump graph: published=%t error=%v", published, err)
+	}
+	after := captureThermalGraph(t, ctx, session)
+
+	assertReplacedPumpResources(t, before, after)
+	oldEdges := make(map[[2]semreg.ResourceID]bool)
+	for _, edge := range before.Relations {
+		oldEdges[[2]semreg.ResourceID{edge.From, edge.To}] = true
+	}
+	for _, edge := range after.Relations {
+		key := [2]semreg.ResourceID{edge.From, edge.To}
+		if oldEdges[key] {
+			t.Errorf("previous relation %v remains %s", key, edge.State)
+		}
+	}
+	if len(after.Relations) != 3 {
+		t.Errorf("new tree has %d relations, want 3", len(after.Relations))
+	}
+	if published, err := poller.publishThermalGraph(); err != nil || !published {
+		t.Fatalf("repeat enriched pump graph: published=%t error=%v", published, err)
+	}
+	repeated := captureThermalGraph(t, ctx, session)
+	if !reflect.DeepEqual(after.Resources, repeated.Resources) || !reflect.DeepEqual(after.Relations, repeated.Relations) {
+		t.Fatal("repeating the enriched inventory changed the graph")
+	}
+}
+
+func assertReplacedPumpResources(t *testing.T, before, after semreg.Snapshot) {
+	t.Helper()
+	oldResources := make(map[semreg.ResourceID]bool)
+	for _, resource := range before.Resources {
+		oldResources[resource.ResourceID] = true
+	}
+	current := make(map[semreg.DefinitionID]int)
+	for _, resource := range after.Resources {
+		if oldResources[resource.ResourceID] {
+			if resource.State != semreg.ResourceWithdrawn {
+				t.Errorf("previous resource %s remains %s", resource.ResourceID, resource.State)
+			}
+			delete(oldResources, resource.ResourceID)
+		}
+		if resource.State == semreg.ResourceCurrent {
+			current[resource.Kind]++
+			if resource.Kind == "resource.heat_generator" && (resource.Anchor.Slot == nil || *resource.Anchor.Slot != "earlier-pump") {
+				t.Errorf("new generator has the wrong anchor: %+v", resource.Anchor)
+			}
+		}
+	}
+	want := map[semreg.DefinitionID]int{
+		"resource.heat_generator": 1, "resource.thermal_system": 1,
+		"resource.refrigerant_circuit": 2, "resource.compressor": 2,
+	}
+	if len(oldResources) != 0 || !reflect.DeepEqual(current, want) {
+		t.Errorf("missing withdrawals %v, current resources %v, want %v", oldResources, current, want)
+	}
+}
+
 func openThermalGraph(t *testing.T, ctx context.Context, installation life.Installation, reverse bool, now time.Time) (semdriver.Session, *zoneTestFactory, *runtime.Runtime) {
 	t.Helper()
 	poller := &vaillantSemanticPoller{

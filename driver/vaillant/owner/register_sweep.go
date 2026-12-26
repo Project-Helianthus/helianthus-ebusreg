@@ -400,6 +400,24 @@ func refrigerantRegisterReads(class nativepoints.DeviceClass) []native.RegisterR
 	return reads
 }
 
+// refreshDueRefrigerant reads once per refrigerant cycle.
+func (p *vaillantSemanticPoller) refreshDueRefrigerant(ctx context.Context) {
+	p.mu.Lock()
+	polled := p.refrigerantThermal.polled
+	p.mu.Unlock()
+	if polled.IsZero() || p.now().Sub(polled) >= thermal.RefrigerantCycle {
+		p.refreshRefrigerant(ctx)
+	}
+}
+
+// refrigerantRestart signals that refrigerant reads are being sent. It takes no
+// poller lock: every task submission builds the schedule.
+func (p *vaillantSemanticPoller) refrigerantRestart() chan struct{} {
+	state := &p.refrigerantThermal
+	state.restartOnce.Do(func() { state.restart = make(chan struct{}, 1) })
+	return state.restart
+}
+
 // refreshRefrigerant reads the refrigerant registers of every identified heat
 // pump and interface unit, and publishes what they reply.
 func (p *vaillantSemanticPoller) refreshRefrigerant(ctx context.Context) {
@@ -415,6 +433,15 @@ func (p *vaillantSemanticPoller) refreshRefrigerant(ctx context.Context) {
 		return true
 	})
 	slices.SortFunc(devices, func(a, b sweepDevice) int { return int(a.target) - int(b.target) })
+	if len(devices) != 0 {
+		p.mu.Lock()
+		p.refrigerantThermal.polled = p.now()
+		p.mu.Unlock()
+		select {
+		case p.refrigerantRestart() <- struct{}{}:
+		default:
+		}
+	}
 	for _, device := range devices {
 		for _, read := range refrigerantRegisterReads(device.class) {
 			if ctx.Err() != nil {

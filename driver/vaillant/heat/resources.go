@@ -160,7 +160,26 @@ type rootChoice struct {
 	ok       bool
 }
 
+// chooseRoot selects the controller, or the generator when no controller is
+// present. With neither on the bus, the first heat pump with a serial number is
+// the root, so that its values need no other device.
 func chooseRoot(statement Statement) rootChoice {
+	if statement.ControllerPresent || statement.GeneratorPresent {
+		return chooseControlRoot(statement)
+	}
+	serial := ""
+	for _, pump := range statement.HeatPumps {
+		if slotOK(pump.Serial) && (serial == "" || pump.Serial < serial) {
+			serial = pump.Serial
+		}
+	}
+	if serial == "" {
+		return rootChoice{}
+	}
+	return rootChoice{role: "heat-pump", kind: "resource.equipment", slot: serial, evidence: "heat-pump-serial " + serial, ok: true}
+}
+
+func chooseControlRoot(statement Statement) rootChoice {
 	if statement.ControllerPresent {
 		if slotOK(statement.ControllerSerial) {
 			return rootChoice{role: "controller", kind: "resource.equipment", slot: statement.ControllerSerial, evidence: "controller-serial " + statement.ControllerSerial, ok: true}

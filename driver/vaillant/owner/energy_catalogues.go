@@ -1,14 +1,11 @@
 package owner
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"slices"
 	"time"
 
-	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
@@ -17,8 +14,8 @@ import (
 )
 
 type energyCatalogueHold struct {
-	totals output.EnergyTotals
-	ready  bool
+	totals  output.EnergyTotals
+	current func() bool
 }
 
 var (
@@ -69,6 +66,12 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 			reference = acquisition.Reference()
 		}
 	}
+	controller := p.energyController()
+	current := func() bool { return p.energyController() == controller }
+	ref := p.now()
+	if reference != nil {
+		ref = reference.Instant()
+	}
 	ledger := p.energyLedger()
 	directions := make([]output.EnergyDirection, 0, len(b524EnergyQueries))
 	windowCrossed := false
@@ -90,7 +93,7 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 			directions = append(directions, direction)
 			continue
 		}
-		reply, ok := energyRegisterReply(p, ctx, query, reference)
+		reply, ok := p.energyRegisterReply(ctx, controller, query, ref)
 		if !ok {
 			directions = append(directions, direction)
 			continue
@@ -116,11 +119,7 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		kwh := float64(value)
 		direction.ValueKWh = &kwh
 		if ledger != nil {
-			if query.period == "all" {
-				ledger.applyLifetimeEnergy(query.channel, query.usage, kwh)
-			} else if reference != nil {
-				ledger.applyWindowEnergy(query.channel, query.usage, query.period, query.yearKind, reference.Instant(), kwh)
-			}
+			applyEnergyReply(ledger, query, ref, kwh, reply.retainedAt())
 		}
 		directions = append(directions, direction)
 	}
@@ -142,72 +141,23 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 	for i := range catalogue {
 		catalogue[i].Freshness = "Unknown"
 	}
-	acquired := native.AcquiredEnergyDirections(slices.Concat(retainedEnergyDirections(p), statistics))
-	totals.SetCatalogueDirections(slices.Concat(catalogue, acquired))
+	var observed []output.EnergyDirection
+	if current() {
+		observed = slices.Concat(retainedEnergyDirections(p), statistics)
+	}
+	totals.SetCatalogueDirections(slices.Concat(catalogue, native.AcquiredEnergyDirections(observed)))
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
-	if !p.catalogueState().storeEnergy(totals) {
+	if !p.catalogueState().storeEnergy(totals, current) {
 		return output.EnergyTotals{}, errCatalogueStateReleased
 	}
 	if ledger != nil {
 		ledger.publishEnergyTotals()
 	}
+	if !current() {
+		clearEnergyObservations(&totals)
+	}
 	return totals, nil
-}
-
-type energyReply struct {
-	raw       []byte
-	at        time.Time
-	freshness engine.WatchFreshnessProfile
-}
-
-// energyRegisterReply returns the reply of an energy register. The register
-// sweep and the energy refresh read the same registers, so a current retained
-// reply is used and nothing is sent.
-func energyRegisterReply(p *vaillantSemanticPoller, ctx context.Context, query b524EnergyQuery, reference semdriver.CalendarReference) (energyReply, bool) {
-	p.mu.Lock()
-	target := p.controller
-	p.mu.Unlock()
-	key := sweepKey{target, native.RegisterSelector{
-		Primary: vaillantExtRegisterPrimary, Secondary: vaillantExtRegisterSecondary,
-		Opcode: vaillantB524OpcodeLocal, Group: localRegulator.group, Instance: regulatorInstance, Register: query.addr,
-	}}
-	freshness, maxAge := p.sweepFreshness(sweepWatch(key), key.Opcode)
-	if sample, ok := p.currentSweepSample(key); ok && p.now().Sub(sample.at) < maxAge &&
-		(query.period != "month" || sameEnergyMonth(sample.at, reference)) {
-		return energyReply{bytes.Clone(sample.raw), sample.at, sample.freshness}, true
-	}
-	value, ok := p.readEnergyRegister(ctx, query)
-	if !ok {
-		return energyReply{}, false
-	}
-	raw := binary.LittleEndian.AppendUint32(nil, value)
-	// The read may be served from the cache: a retained reply with these bytes
-	// has the time at which they were received.
-	if sample, ok := p.currentSweepSample(key); ok && bytes.Equal(sample.raw, raw) {
-		return energyReply{raw, sample.at, sample.freshness}, true
-	}
-	return energyReply{raw, p.now(), freshness}, true
-}
-
-// sameEnergyMonth reports whether a monthly value received at this instant
-// belongs to the reference month. Without a reference no monthly value is
-// accepted, so the reply is only shown.
-func sameEnergyMonth(at time.Time, reference semdriver.CalendarReference) bool {
-	if reference == nil {
-		return true
-	}
-	now := reference.Instant()
-	at = at.In(now.Location())
-	return at.Year() == now.Year() && at.Month() == now.Month()
-}
-
-func energyRegisterValue(raw []byte) (uint32, bool) {
-	if len(raw) != 4 {
-		return 0, false
-	}
-	value := binary.LittleEndian.Uint32(raw)
-	return value, value != 0xFFFFFFFF
 }
 
 func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirection {
@@ -223,13 +173,16 @@ func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirectio
 		return nil
 	}
 	family := controllerCodebookFamily(device)
+	slot, slotFound := p.reg.LookupSlotSnapshot(target)
 	for _, read := range native.EnergySweepReads(family) {
 		key := read.Selector
 		sample, ok := p.currentSweepSample(sweepKey{target, key})
-		if p.shadow != nil {
-			watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
-			retained := p.shadow.Lookup(watch, -1)
-			if retained.Eligible && (!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
+		// Shadow entries are keyed by address. Only project a reply observed
+		// after the slot's latest identification.
+		if p.shadow != nil && slotFound && !slot.LastObservedAt.IsZero() {
+			retained := p.shadow.Lookup(sweepWatch(sweepKey{target, key}), -1)
+			if retained.Eligible && retained.Entry.ObservedAt.After(slot.LastObservedAt) &&
+				(!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
 				entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
 				directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
 				continue

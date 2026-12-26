@@ -2,6 +2,7 @@ package owner
 
 import (
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
@@ -80,7 +81,7 @@ func (s *instanceCatalogues) recordFillError(err error) {
 	s.mu.Unlock()
 }
 
-func (s *instanceCatalogues) storeEnergy(totals output.EnergyTotals) bool {
+func (s *instanceCatalogues) storeEnergy(totals output.EnergyTotals, current func() bool) bool {
 	if s == nil {
 		return false
 	}
@@ -89,7 +90,7 @@ func (s *instanceCatalogues) storeEnergy(totals output.EnergyTotals) bool {
 	if s.released {
 		return false
 	}
-	s.energy = energyCatalogueHold{totals: totals, ready: true}
+	s.energy = energyCatalogueHold{totals: totals, current: current}
 	return true
 }
 
@@ -98,13 +99,36 @@ func (s *instanceCatalogues) overlayEnergy(totals *output.EnergyTotals) bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.released || !s.energy.ready {
+	energy := s.energy
+	s.mu.Unlock()
+	if energy.current == nil {
 		return false
 	}
-	totals.SetRegisterDirections(s.energy.totals.RegisterDirections)
-	totals.SetCatalogueDirections(s.energy.totals.CatalogueDirections)
-	totals.SetResidualFields(s.energy.totals.ResidualFields)
-	totals.SetCandidateFields(s.energy.totals.CandidateFields)
+	totals.SetRegisterDirections(energy.totals.RegisterDirections)
+	totals.SetCatalogueDirections(energy.totals.CatalogueDirections)
+	totals.SetResidualFields(energy.totals.ResidualFields)
+	totals.SetCandidateFields(energy.totals.CandidateFields)
+	if !energy.current() {
+		clearEnergyObservations(totals)
+	}
 	return true
+}
+
+// Keep the catalogue definitions visible after controller continuity is lost.
+func clearEnergyObservations(totals *output.EnergyTotals) {
+	registers := slices.Clone(totals.RegisterDirections)
+	for i := range registers {
+		direction := &registers[i]
+		direction.Raw, direction.ValueKWh, direction.ObservedAt, direction.Freshness = nil, nil, "", "Unknown"
+	}
+	totals.SetRegisterDirections(registers)
+	catalogue := slices.Clone(totals.CatalogueDirections)
+	for i := range catalogue {
+		direction := &catalogue[i]
+		if direction.ObservedAt != "" {
+			direction.Raw, direction.ValueKWh, direction.ObservedAt, direction.Freshness = nil, nil, "", "Unknown"
+			direction.Label, direction.ScopeYear, direction.ScopeMonth = "", 0, 0
+		}
+	}
+	totals.SetCatalogueDirections(catalogue)
 }

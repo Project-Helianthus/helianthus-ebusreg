@@ -86,7 +86,7 @@ func TestVaillantOwnerSemanticPollScheduleControlledTicks(t *testing.T) {
 			defer cancel()
 			go func() {
 				defer close(done)
-				s.runLoop(ctx, interval, "tick", semanticTaskPriorityMedium, func(context.Context) { called <- struct{}{} })
+				s.runLoop(ctx, interval, "tick", semanticTaskPriorityMedium, func(context.Context) { called <- struct{}{} }, nil)
 			}()
 			if interval <= 0 {
 				scheduleWait(t, done)
@@ -381,7 +381,7 @@ func TestVaillantOwnerSemanticPollScheduleBinding(t *testing.T) {
 			t.Fatalf("task %s callback changed", got.key)
 		}
 	}
-	for i, fn := range []func(context.Context){p.refreshDiscovery, p.refreshSchedules, p.refreshRefrigerant} {
+	for i, fn := range []func(context.Context){p.refreshDiscovery, p.refreshSchedules, p.refreshDueRefrigerant} {
 		if reflect.ValueOf(s.initial[i].refresh).Pointer() != reflect.ValueOf(fn).Pointer() {
 			t.Fatal("initial callback changed")
 		}

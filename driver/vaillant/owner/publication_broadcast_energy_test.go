@@ -103,7 +103,7 @@ func TestRouterEnergyBroadcastsReachRetainedStateAndHostSink(t *testing.T) {
 	send(broadcastEnergyFrame(14000), true)
 	point("newer broadcast", 14, output.EnergyProvenanceBroadcast, output.EnergyFreshnessStateWarmingUp, false)
 
-	if !publication.applyWindowEnergy("gas", "climate", "day", "", clock(), 15) {
+	if !publication.applyWindowEnergy("gas", "climate", "day", "", clock(), 15, time.Time{}) {
 		t.Fatal("qualified register value was rejected")
 	}
 	publication.publishEnergyTotals()

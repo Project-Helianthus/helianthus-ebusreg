@@ -352,12 +352,12 @@ func TestVaillantOwnerAcquireEnergyBoundaryCrossingDiscardsLaterReplies(t *testi
 	ledger := newVaillantSemanticPublication(provider, nil, nil)
 
 	calls := 0
-	acquireEnergy(ledger, func(q b524EnergyQuery, _ time.Time) (uint32, bool) {
+	acquireEnergy(ledger, func(q b524EnergyQuery, _ time.Time) (uint32, time.Time, bool) {
 		calls++
 		if calls == 6 { // second monthly reply arrives after midnight
 			clock = time.Date(2027, time.January, 1, 0, 0, 1, 0, time.UTC)
 		}
-		return uint32(100 * calls), true
+		return uint32(100 * calls), time.Time{}, true
 	})
 	if calls != 6 {
 		t.Fatalf("reads after boundary = %d total; want acquisition to stop at 6", calls)
@@ -681,7 +681,7 @@ func TestVaillantOwnerVaillantSemanticPollerFallbackKeptWhenPeriodicDiscoveryDis
 			}}
 			stopped, cancel := context.WithCancel(context.Background())
 			cancel()
-			schedule.runLoop(stopped, discovery.interval, discovery.key, discovery.priority, discovery.refresh)
+			schedule.runLoop(stopped, discovery.interval, discovery.key, discovery.priority, discovery.refresh, nil)
 
 			before := markers()
 			ctx := context.Background()

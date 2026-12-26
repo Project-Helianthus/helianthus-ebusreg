@@ -48,10 +48,10 @@ func TestRegisterCallbacksShareRetainedIngestionTime(t *testing.T) {
 	ledger := newVaillantSemanticPublication(state, nil, nil)
 
 	accepted := []bool{
-		ledger.applyLifetimeEnergy("gas", "heating", 102),
-		ledger.applyLifetimeEnergy("solar", "hot_water", 73.25),
-		ledger.applyWindowEnergy("electricity", "hot_water", "month", "current", monthlyRef, 102),
-		ledger.applyWindowEnergy("gas", "cooling", "year", "previous", yearlyRef, 214.5),
+		ledger.applyLifetimeEnergy("gas", "heating", 102, time.Time{}),
+		ledger.applyLifetimeEnergy("solar", "hot_water", 73.25, time.Time{}),
+		ledger.applyWindowEnergy("electricity", "hot_water", "month", "current", monthlyRef, 102, time.Time{}),
+		ledger.applyWindowEnergy("gas", "cooling", "year", "previous", yearlyRef, 214.5, time.Time{}),
 	}
 	for i, ok := range accepted {
 		if !ok {

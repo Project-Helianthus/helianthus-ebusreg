@@ -186,12 +186,12 @@ func (l *recordingEnergyLedger) energyReferenceTime() time.Time {
 	return current
 }
 
-func (l *recordingEnergyLedger) applyLifetimeEnergy(channel, usage string, kwh float64) bool {
+func (l *recordingEnergyLedger) applyLifetimeEnergy(channel, usage string, kwh float64, _ time.Time) bool {
 	l.calls = append(l.calls, energyLedgerCall{lifetime: true, channel: channel, usage: usage, kwh: kwh})
 	return !l.reject[len(l.calls)-1]
 }
 
-func (l *recordingEnergyLedger) applyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) bool {
+func (l *recordingEnergyLedger) applyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64, _ time.Time) bool {
 	l.calls = append(l.calls, energyLedgerCall{channel: channel, usage: usage, period: period, label: label, ref: ref, kwh: kwh})
 	return !l.reject[len(l.calls)-1]
 }
@@ -219,12 +219,12 @@ func TestAcquireEnergyAppliesNativeValuesToTheLedger(t *testing.T) {
 
 	ledger := &recordingEnergyLedger{now: start, reject: map[int]bool{2: true}}
 	reads := 0
-	acquireEnergy(ledger, func(q b524EnergyQuery, ref time.Time) (uint32, bool) {
+	acquireEnergy(ledger, func(q b524EnergyQuery, ref time.Time) (uint32, time.Time, bool) {
 		if ref != start {
 			t.Fatalf("read %d reference = %v; want captured %v", reads, ref, start)
 		}
 		reads++
-		return uint32(1000 + reads), reads-1 != failedQuery
+		return uint32(1000 + reads), time.Time{}, reads-1 != failedQuery
 	})
 	if reads != len(b524EnergyQueries) {
 		t.Fatalf("reads = %d; want %d", reads, len(b524EnergyQueries))
@@ -259,7 +259,7 @@ func TestAcquireEnergyAppliesNativeValuesToTheLedger(t *testing.T) {
 	for i := range b524EnergyQueries {
 		rejecting.reject[i] = true
 	}
-	acquireEnergy(rejecting, func(b524EnergyQuery, time.Time) (uint32, bool) { return 1, true })
+	acquireEnergy(rejecting, func(b524EnergyQuery, time.Time) (uint32, time.Time, bool) { return 1, time.Time{}, true })
 	if rejecting.published != 0 {
 		t.Fatalf("totals published %d times without an accepted value", rejecting.published)
 	}
@@ -280,11 +280,11 @@ func TestVaillantPublicationEnergyLedgerKeysProviderValues(t *testing.T) {
 	if got := ledger.energyReferenceTime(); got != clock {
 		t.Fatalf("reference time = %v; want provider clock %v", got, clock)
 	}
-	if !ledger.applyLifetimeEnergy("gas", "hot_water", 321) {
+	if !ledger.applyLifetimeEnergy("gas", "hot_water", 321, time.Time{}) {
 		t.Fatal("lifetime value rejected")
 	}
 	ref := time.Date(2030, time.May, 20, 9, 0, 0, 0, time.UTC)
-	if !ledger.applyWindowEnergy("electricity", "climate", "month", "current", ref, 45) {
+	if !ledger.applyWindowEnergy("electricity", "climate", "month", "current", ref, 45, time.Time{}) {
 		t.Fatal("window value rejected")
 	}
 	totals := provider.EnergyTotals()

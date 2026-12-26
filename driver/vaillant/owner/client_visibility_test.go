@@ -314,19 +314,131 @@ func TestVaillantEnergyTotalsListEveryDirectionWithoutAReply(t *testing.T) {
 
 // The reply of an earlier controller is not the energy value of its replacement.
 func TestVaillantEnergyDirectionsDropTheReplyOfAnEarlierIdentity(t *testing.T) {
-	p, _, system := newRecordedSystem("controller-720")
-	p.sweepRegisters(context.Background())
-	p.reg.Register(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "controller-720", SerialNumber: "synthetic-replacement"})
-	system.frames = nil
-	p.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) { return nil, context.Canceled }
-	p.scheduler = engine.NewSemanticReadScheduler()
-	totals, err := readEnergyCatalogues(p, context.Background(), nil)
-	if err != nil {
+	ctx := context.Background()
+	p, provider, _ := newRecordedSystem("controller-720")
+	p.sweepRegisters(ctx)
+	if _, ok := p.readB524Value(ctx, vaillantB524OpcodeLocal, localRegulator.group, regulatorInstance, energyFuelSumHc); !ok {
+		t.Fatal("could not warm lifetime read cache")
+	}
+	if _, err := readEnergyCatalogues(p, ctx, nil); err != nil {
 		t.Fatal(err)
 	}
+	if totals := provider.EnergyTotals(); totals == nil || totals.RegisterDirections[0].ValueKWh == nil {
+		t.Fatal("controller had no published energy reply before replacement")
+	}
+
+	p.reg.Register(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: "controller-720", SerialNumber: "synthetic-replacement"})
+	p.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) { return nil, context.Canceled }
+	t.Run("query before refresh", func(t *testing.T) {
+		assertNoEarlierEnergyReply(t, provider.EnergyTotals())
+	})
+	t.Run("refresh with warm cache", func(t *testing.T) {
+		totals, err := readEnergyCatalogues(p, ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertNoEarlierEnergyReply(t, &totals)
+	})
+}
+
+func assertNoEarlierEnergyReply(t *testing.T, totals *output.EnergyTotals) {
+	t.Helper()
+	if totals == nil || len(totals.RegisterDirections) != len(b524EnergyQueries) {
+		t.Fatal("energy directions disappeared")
+	}
 	for _, direction := range slices.Concat(totals.RegisterDirections, totals.CatalogueDirections) {
-		if direction.ValueKWh != nil || len(direction.Raw) != 0 {
+		if direction.ValueKWh != nil || len(direction.Raw) != 0 || direction.ObservedAt != "" || direction.Freshness != "Unknown" {
 			t.Fatalf("direction has the earlier reply: %+v", direction)
 		}
+	}
+}
+
+func TestVaillantCatalogueReusePreservesMonthlyObservation(t *testing.T) {
+	p, provider, _ := newRecordedSystem("controller-720")
+	refreshAt := energyTestReference{}.Instant()
+	observedAt := refreshAt.Add(-time.Second)
+	now := observedAt
+	p.nowFn = func() time.Time { return now }
+	sink := registerProjectionHostSink{&recordingHostSink{}, newEnergyMergeStore(), refreshAt}
+	provider.hostSink = &hostSinkDelivery{sink: sink}
+	provider.SetEnergyClock(func() time.Time { return now })
+
+	p.sweepRegisters(context.Background())
+	now = refreshAt
+	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
+	ctx := ContextWithInstallationSession(context.Background(), session)
+	p.refreshPublishedCatalogues(ctx)
+	p.refreshPublishedCatalogues(ctx)
+	if err := p.catalogueFillError(); err != nil {
+		t.Fatal(err)
+	}
+
+	totals := provider.EnergyTotals()
+	direction := totals.RegisterDirections[4]
+	if direction.ValueKWh == nil || *direction.ValueKWh != 7 || direction.ObservedAt != observedAt.UTC().Format(time.RFC3339Nano) || direction.Freshness == "Unknown" {
+		t.Fatalf("monthly direction = %+v, want the swept observation at %v", direction, observedAt)
+	}
+	for _, projection := range []*output.EnergyTotals{totals, sink.companion.SnapshotWithContext(refreshAt, "")} {
+		meta := projection.Gas.Climate.MonthlyMeta[1]
+		if projection.Gas.Climate.Monthly[1] != 7 || meta.LastObservedUTC != observedAt.UTC().Format(time.RFC3339) || meta.AgeSeconds != 1 {
+			t.Fatalf("monthly total metadata = %+v, want the swept observation at %v", meta, observedAt)
+		}
+	}
+	calls, _ := sink.snapshot()
+	matches := 0
+	for _, call := range calls {
+		if call.name == "ApplyWindowEnergyAt" && call.value.([]any)[0] == "gas" && call.value.([]any)[1] == "climate" && call.value.([]any)[3] == "current" {
+			matches++
+			if at := call.value.([]any)[6].(time.Time); !at.Equal(observedAt) {
+				t.Fatalf("timestamped host observation = %v, want %v", at, observedAt)
+			}
+		}
+	}
+	if matches == 0 {
+		t.Fatal("timestamped host received no monthly observation")
+	}
+}
+
+func TestVaillantRecurringEnergyReusesMonthlySweepReplies(t *testing.T) {
+	observedAt := time.Date(2024, time.March, 31, 23, 59, 59, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		delay     time.Duration
+		wantReads int
+	}{
+		{"same month", 0, 0},
+		{"next month", time.Second, 8},
+		{"expired", -time.Hour, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, provider, system := newRecordedSystem("controller-720")
+			now := observedAt
+			if tc.delay < 0 {
+				now = observedAt.Add(tc.delay)
+			}
+			p.nowFn = func() time.Time { return now }
+			provider.SetEnergyClock(func() time.Time { return now })
+			p.sweepRegisters(context.Background())
+			now = observedAt.Add(max(tc.delay, 0))
+			system.frames = nil
+			for _, task := range p.pollSchedule().recurring {
+				if task.key == semanticTaskRefreshEnergy {
+					task.refresh(context.Background())
+				}
+			}
+			reads := 0
+			for _, frame := range system.frames {
+				if frame.Primary == 0xb5 && frame.Secondary == 0x24 && frame.Data[4] >= 0x4e && frame.Data[4] <= 0x55 {
+					reads++
+				}
+			}
+			if reads != tc.wantReads {
+				t.Fatalf("monthly bus reads = %d, want %d", reads, tc.wantReads)
+			}
+			totals := provider.EnergyTotals()
+			if totals == nil || len(totals.Gas.Climate.Monthly) != 2 || totals.Gas.Climate.Monthly[1] != 7 {
+				t.Fatalf("recurring energy task did not publish the monthly observation: %+v", totals)
+			}
+		})
 	}
 }

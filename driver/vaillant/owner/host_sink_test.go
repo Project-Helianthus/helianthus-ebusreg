@@ -187,13 +187,13 @@ func (s *recordingHostSink) ApplyBroadcast(event router.BroadcastEvent) {
 
 func (s *recordingHostSink) ApplyLifetimeEnergy(channel, usage string, kwh float64) {
 	s.record("ApplyLifetimeEnergy", []any{channel, usage, kwh}, func(p *vaillantSemanticPublication) {
-		p.applyLifetimeEnergy(channel, usage, kwh)
+		p.applyLifetimeEnergy(channel, usage, kwh, time.Time{})
 	})
 }
 
 func (s *recordingHostSink) ApplyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) {
 	s.record("ApplyWindowEnergy", []any{channel, usage, period, label, ref, kwh}, func(p *vaillantSemanticPublication) {
-		p.applyWindowEnergy(channel, usage, period, label, ref, kwh)
+		p.applyWindowEnergy(channel, usage, period, label, ref, kwh, time.Time{})
 	})
 }
 
@@ -248,10 +248,10 @@ func TestHostSinkReplaysSteppedRetainedViews(t *testing.T) {
 	ledger := publicationOwner(acquired.poller)
 	ref := site.clock.Now()
 	before, _ := sink.snapshot()
-	ledger.applyLifetimeEnergy("gas", "climate", 31.25)
-	ledger.applyLifetimeEnergy("electricity", "hot_water", 42.5)
-	ledger.applyWindowEnergy("gas", "climate", "month", "current", ref, 43.75)
-	ledger.applyWindowEnergy("electricity", "hot_water", "year", "previous", ref.AddDate(0, 0, -1), 54.25)
+	ledger.applyLifetimeEnergy("gas", "climate", 31.25, time.Time{})
+	ledger.applyLifetimeEnergy("electricity", "hot_water", 42.5, time.Time{})
+	ledger.applyWindowEnergy("gas", "climate", "month", "current", ref, 43.75, time.Time{})
+	ledger.applyWindowEnergy("electricity", "hot_water", "year", "previous", ref.AddDate(0, 0, -1), 54.25, time.Time{})
 	after, _ := sink.snapshot()
 	want := []hostSinkRecord{
 		{"ApplyLifetimeEnergy", []any{"gas", "climate", 31.25}},

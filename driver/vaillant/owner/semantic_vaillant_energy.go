@@ -1,10 +1,16 @@
 package owner
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"log"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
+
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
 
 // --- Energy registers: GG=0x00/OP=0x02 (shared with system/regulator) ---
@@ -62,10 +68,10 @@ type vaillantEnergyLedger interface {
 	energyReferenceTime() time.Time
 	// applyLifetimeEnergy applies an undated lifetime total and reports
 	// whether the ledger accepted it.
-	applyLifetimeEnergy(channel, usage string, kwh float64) bool
+	applyLifetimeEnergy(channel, usage string, kwh float64, observedAt time.Time) bool
 	// applyWindowEnergy applies the value of a relative window dated against
 	// ref and reports whether the ledger accepted it.
-	applyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) bool
+	applyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64, observedAt time.Time) bool
 	// publishEnergyTotals publishes the ledger's totals after an accepted
 	// acquisition.
 	publishEnergyTotals()
@@ -77,16 +83,19 @@ func (p *vaillantSemanticPoller) refreshEnergy(ctx context.Context) {
 		return
 	}
 
-	p.mu.Lock()
-	controller := p.controller
-	p.mu.Unlock()
-	if controller == 0 {
+	controller := p.energyController()
+	if controller.target == 0 {
 		p.refreshFunctionModuleSemantic(ctx)
 		return
 	}
 
-	acquireEnergy(ledger, func(q b524EnergyQuery, _ time.Time) (uint32, bool) {
-		return p.readEnergyRegister(ctx, q)
+	acquireEnergy(ledger, func(q b524EnergyQuery, ref time.Time) (uint32, time.Time, bool) {
+		reply, ok := p.energyRegisterReply(ctx, controller, q, ref)
+		if !ok {
+			return 0, time.Time{}, false
+		}
+		value, ok := energyRegisterValue(reply.raw)
+		return value, reply.retainedAt(), ok
 	})
 }
 
@@ -96,11 +105,11 @@ func (p *vaillantSemanticPoller) refreshEnergy(ctx context.Context) {
 // the acquisition, the reply read after the crossing is discarded (its
 // relative window would be mislabelled) and the acquisition stops; the next
 // poll re-acquires.
-func acquireEnergy(ledger vaillantEnergyLedger, read func(b524EnergyQuery, time.Time) (uint32, bool)) {
+func acquireEnergy(ledger vaillantEnergyLedger, read func(b524EnergyQuery, time.Time) (uint32, time.Time, bool)) {
 	ref := ledger.energyReferenceTime()
 	accepted, failed := 0, 0
 	for _, q := range b524EnergyQueries {
-		val, ok := read(q, ref)
+		val, at, ok := read(q, ref)
 		if !ok {
 			failed++
 			continue
@@ -110,15 +119,7 @@ func acquireEnergy(ledger vaillantEnergyLedger, read func(b524EnergyQuery, time.
 			failed++
 			break
 		}
-		kwh := float64(val)
-
-		var applied bool
-		if q.period == "all" {
-			applied = ledger.applyLifetimeEnergy(q.channel, q.usage, kwh)
-		} else {
-			applied = ledger.applyWindowEnergy(q.channel, q.usage, q.period, q.yearKind, ref, kwh)
-		}
-		if applied {
+		if applyEnergyReply(ledger, q, ref, float64(val), at) {
 			accepted++
 		}
 	}
@@ -130,23 +131,93 @@ func acquireEnergy(ledger vaillantEnergyLedger, read func(b524EnergyQuery, time.
 	}
 }
 
-// readEnergyRegister reads one B524 energy register. Relative-window (monthly:
-// this-month / last-month) replies are never served from the scheduler or
-// shadow cache: their window label depends on when the value was acquired, so
-// they always read fresh from the bus (maxAge 0). Lifetime totals are undated
-// and keep the normal TTL.
+func applyEnergyReply(energy vaillantEnergyLedger, query b524EnergyQuery, ref time.Time, kwh float64, observedAt time.Time) bool {
+	if query.period == "all" {
+		return energy.applyLifetimeEnergy(query.channel, query.usage, kwh, observedAt)
+	}
+	return energy.applyWindowEnergy(query.channel, query.usage, query.period, query.yearKind, ref, kwh, observedAt)
+}
+
+// Monthly selectors and reads with a registry require a bus reply when no
+// retained observation is usable. Address-only caches carry neither a period
+// nor identity continuity.
 func (p *vaillantSemanticPoller) readEnergyRegister(ctx context.Context, q b524EnergyQuery) (uint32, bool) {
 	maxAgeOverride := time.Duration(-1)
-	if q.period == "month" {
+	if q.period == "month" || p.reg != nil {
 		maxAgeOverride = 0
 	}
-	raw, ok := p.readB524ValueWithMaxAge(ctx, vaillantB524OpcodeLocal, localRegulator.group, regulatorInstance, q.addr, maxAgeOverride)
-	if !ok || !p.b524ReplyWidthMatches(b524ReaderKindUint32, vaillantB524OpcodeLocal, localRegulator.group, q.addr, len(raw), 4) {
+	raw, fetched, ok := p.readB524ValueWithFetch(ctx, vaillantB524OpcodeLocal, localRegulator.group, regulatorInstance, q.addr, maxAgeOverride)
+	if !ok || (maxAgeOverride == 0 && !fetched) || !p.b524ReplyWidthMatches(b524ReaderKindUint32, vaillantB524OpcodeLocal, localRegulator.group, q.addr, len(raw), 4) {
 		return 0, false
 	}
-	v := binary.LittleEndian.Uint32(raw[:4])
-	if v == 0xFFFFFFFF {
+	return energyRegisterValue(raw[:4])
+}
+
+type energyReply struct {
+	raw       []byte
+	at        time.Time
+	freshness engine.WatchFreshnessProfile
+	reused    bool
+}
+
+// A new reply is timestamped by the publication clock when it is applied.
+func (reply energyReply) retainedAt() time.Time {
+	if reply.reused {
+		return reply.at
+	}
+	return time.Time{}
+}
+
+type energyControllerBinding struct {
+	target     byte
+	continuity registry.QualifiedIdentityContinuity
+}
+
+func (p *vaillantSemanticPoller) energyController() energyControllerBinding {
+	p.mu.Lock()
+	binding := energyControllerBinding{target: p.controller}
+	p.mu.Unlock()
+	p.reg.WithCurrentQualifiedIdentityContinuity(binding.target, func(_ registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+		binding.continuity = continuity
+	})
+	return binding
+}
+
+// Both scheduled energy readers use the same identity-bound observations.
+func (p *vaillantSemanticPoller) energyRegisterReply(ctx context.Context, controller energyControllerBinding, query b524EnergyQuery, ref time.Time) (energyReply, bool) {
+	key := sweepKey{controller.target, native.RegisterSelector{
+		Primary: vaillantExtRegisterPrimary, Secondary: vaillantExtRegisterSecondary,
+		Opcode: vaillantB524OpcodeLocal, Group: localRegulator.group, Instance: regulatorInstance, Register: query.addr,
+	}}
+	if p.energyController() != controller {
+		return energyReply{}, false
+	}
+	freshness, maxAge := p.sweepFreshness(sweepWatch(key), key.Opcode)
+	if sample, ok := p.currentSweepSample(key); ok && sample.continuity == controller.continuity {
+		age := p.now().Sub(sample.at)
+		if age >= 0 && age < maxAge && !sample.at.After(ref) && (query.period != "month" || sameEnergyMonth(sample.at, ref)) {
+			return energyReply{raw: bytes.Clone(sample.raw), at: sample.at, freshness: sample.freshness, reused: true}, true
+		}
+	}
+	value, ok := p.readEnergyRegister(ctx, query)
+	if !ok || p.energyController() != controller {
+		return energyReply{}, false
+	}
+	return energyReply{raw: binary.LittleEndian.AppendUint32(nil, value), at: p.now(), freshness: freshness}, true
+}
+
+func sameEnergyMonth(at, ref time.Time) bool {
+	if ref.IsZero() {
+		return true
+	}
+	at = at.In(ref.Location())
+	return at.Year() == ref.Year() && at.Month() == ref.Month()
+}
+
+func energyRegisterValue(raw []byte) (uint32, bool) {
+	if len(raw) != 4 {
 		return 0, false
 	}
-	return v, true
+	value := binary.LittleEndian.Uint32(raw)
+	return value, value != 0xFFFFFFFF
 }

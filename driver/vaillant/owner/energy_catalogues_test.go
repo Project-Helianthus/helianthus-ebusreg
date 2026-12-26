@@ -688,6 +688,26 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 			t.Fatalf("retained environmental yield = %+v", environment)
 		}
 	}
+	poller.reg.Register(registry.DeviceInfo{
+		Address: poller.controller, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-replacement",
+	})
+	assertUnreadYield := func(t *testing.T, totals *output.EnergyTotals) {
+		t.Helper()
+		for _, name := range []string{"solar_yield_total", "environmental_yield_total"} {
+			item := catalogueDirectionNamed(totals.CatalogueDirections, name)
+			if item.Freshness != "Unknown" || item.ValueKWh != nil || len(item.Raw) != 0 || item.ObservedAt != "" {
+				t.Errorf("replacement's %s = %+v, want the catalogue direction without the earlier reply", name, item)
+			}
+		}
+	}
+	t.Run("query before refresh", func(t *testing.T) {
+		assertUnreadYield(t, provider.EnergyTotals())
+	})
+	replacement, err := readEnergyCatalogues(poller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUnreadYield(t, &replacement)
 }
 
 func catalogueDirectionNamed(directions []output.EnergyDirection, name string) output.EnergyDirection {

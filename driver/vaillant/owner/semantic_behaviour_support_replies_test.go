@@ -170,6 +170,7 @@ func cfgKeysBoilerFloat(read func(output.BoilerConfig) *float64) func(*retainedS
 func cfgKeysSystemCases() []cfgKeysCase {
 	return []cfgKeysCase{
 		{key: "dhw_outdoor_bivalence_temperature_limit", value: "7.5", writes: []cfgKeysWrite{cfgKeysB524(0x0001, 0x00, 0x00, 0xF0, 0x40)}, readback: true},
+		{key: "frost_protection_delay_time", value: "12", writes: []cfgKeysWrite{cfgKeysB524(0x0003, 0x0C, 0x00)}, readback: true},
 		{key: "room_humidity_limit_maximum", value: "55", writes: []cfgKeysWrite{cfgKeysB524(0x000E, 0x37, 0x00)}, readback: true},
 		{key: "adaptive_heating_curve_enabled", value: "true", writes: []cfgKeysWrite{cfgKeysB524(0x0014, 0x01)}, readback: true},
 		{key: "heating_outdoor_bivalence_temperature_limit", value: "-3.5", writes: []cfgKeysWrite{cfgKeysB524(0x0023, 0x00, 0x00, 0x60, 0xC0)}, readback: true},

@@ -84,7 +84,7 @@ func systemWriteEffects(t *testing.T, readback []byte, wantValue int, bound bool
 		selector := input.B524Selector{Opcode: 2, Register: 0x76, Operation: input.OperationRead}
 		p.observeControllerWriteAccess(protocol.Frame{Source: p.source, Target: target}, selector, witness, []byte{2, 0, 0x76, 0, 60, 0})
 		writer := boundControllerConfig{poller: p, target: target, authority: witness.IdentityAuthority}
-		err := writer.SetControllerConfig(ctx, "set_system_config", nil, field, "55")
+		_, err := writer.SetControllerConfig(ctx, "set_system_config", nil, field, "55")
 		result.Success = err == nil
 		if err != nil {
 			result.Error = err.Error()

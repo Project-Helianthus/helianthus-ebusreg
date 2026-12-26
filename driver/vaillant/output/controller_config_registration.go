@@ -2,6 +2,7 @@ package output
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 
@@ -11,9 +12,20 @@ import (
 )
 
 // ControllerConfigSource sends one native configuration request through the
-// observed controller. Indexed surfaces name the native position.
+// observed controller. Indexed surfaces name the native position. The returned
+// bytes are the value the controller reported back.
 type ControllerConfigSource interface {
-	SetControllerConfig(context.Context, string, *byte, string, string) error
+	SetControllerConfig(context.Context, string, *byte, string, string) ([]byte, error)
+}
+
+// namedControllerSettings are the named operations of settings that have no row
+// in the write inventory. Their result is the two-byte value read back.
+var namedControllerSettings = [...]struct {
+	operation, surface, field string
+	indexed                   bool
+}{
+	{"ebusreg.operation.frost_protection_delay_time", "set_system_config", "frost_protection_delay_time", false},
+	{"ebusreg.operation.circuit_frost_protection_mode", "set_circuit_config", "circuit_frost_protection_mode", true},
 }
 
 // DeclareControllerConfigMethods exposes the legacy configuration surfaces on
@@ -48,6 +60,24 @@ func declareIndexedControllerConfig(registry semdriver.NativeRegistry, node semd
 		}
 		registered[row.Operation] = true
 	}
+	for _, setting := range namedControllerSettings {
+		spec := semdriver.MethodSpec{Local: semdriver.MemberID(setting.operation), Schema: "ebusreg.controller_config_write", Scope: scope}
+		if err := registry.Method(node, spec, func(ctx context.Context, data []byte) ([]byte, error) {
+			readback, err := writeConfig(ctx, data, setting.surface, setting.field, setting.indexed, writer)
+			if err != nil {
+				return nil, err
+			}
+			if len(readback) != 2 {
+				return nil, errors.New("controller configuration readback is not a two-byte value")
+			}
+			return json.Marshal(struct {
+				Success bool   `json:"success"`
+				Value   uint16 `json:"value"`
+			}{true, binary.LittleEndian.Uint16(readback)})
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -57,6 +87,13 @@ func invokeControllerConfig(ctx context.Context, data []byte, surface string, wr
 }
 
 func invokeConfigWrite(ctx context.Context, data []byte, surface, field string, indexed bool, writer ControllerConfigSource) ([]byte, error) {
+	if _, err := writeConfig(ctx, data, surface, field, indexed, writer); err != nil {
+		return nil, err
+	}
+	return []byte(`{"success":true}`), nil
+}
+
+func writeConfig(ctx context.Context, data []byte, surface, field string, indexed bool, writer ControllerConfigSource) ([]byte, error) {
 	var args struct {
 		Index *byte   `json:"index"`
 		Field string  `json:"field"`
@@ -72,8 +109,5 @@ func invokeConfigWrite(ctx context.Context, data []byte, surface, field string, 
 		args.Value == nil || indexed != (args.Index != nil) {
 		return nil, errors.New("incomplete controller configuration arguments")
 	}
-	if err := writer.SetControllerConfig(ctx, surface, args.Index, field, *args.Value); err != nil {
-		return nil, err
-	}
-	return []byte(`{"success":true}`), nil
+	return writer.SetControllerConfig(ctx, surface, args.Index, field, *args.Value)
 }

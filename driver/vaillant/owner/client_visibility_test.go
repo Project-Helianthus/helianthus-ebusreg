@@ -1,6 +1,7 @@
 package owner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
@@ -264,13 +266,49 @@ func TestVaillantCatalogueRefreshReadsNoRegisterThatTheSweepRead(t *testing.T) {
 func TestVaillantEnergyTotalsListEveryDirectionWithoutAReply(t *testing.T) {
 	p, provider, _ := newRecordedSystem("controller-720")
 	p.sendFrameFn = func(context.Context, protocol.Frame) (*protocol.Frame, error) { return nil, context.Canceled }
-	totals, err := readEnergyCatalogues(p, context.Background(), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := newPublicationHub()
+	publicationOwner(p).events = hub
+	updates := subscribeUpdate(t, ctx, PublicationUpdate{Name: "energy_update", Subscribe: hub.SubscribeEnergy})
+	viewRegistry := &joinRegistry{readers: make(map[semdriver.MemberID]semdriver.NativeReader)}
+	if err := output.RegisterQueryView(viewRegistry, "synthetic", provider); err != nil {
+		t.Fatal(err)
+	}
+	read := viewRegistry.readers["query.energy_totals"]
+	before, err := read(ctx)
+	if err != nil || string(before) != "null" {
+		t.Fatalf("energy view before catalogue refresh = %s, error %v", before, err)
+	}
+	totals, err := readEnergyCatalogues(p, ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := output.EncodeQueryValue(provider.EnergyTotals())
+	encoded, err := read(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case update := <-updates:
+		event, err := output.EncodeQueryValue(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(event, encoded) {
+			t.Fatal("energy_update differs from query.energy_totals")
+		}
+	default:
+		t.Fatal("catalogue refresh did not publish energy_update")
+	}
+	type pointMeta struct {
+		FreshnessState string  `json:"freshness_state"`
+		Provenance     string  `json:"provenance"`
+		LastObserved   *string `json:"last_observed_utc"`
+	}
+	type series struct {
+		Today   pointMeta   `json:"today_meta"`
+		Monthly []pointMeta `json:"monthly_meta"`
+		Yearly  []pointMeta `json:"yearly_meta"`
 	}
 	type direction struct {
 		Name, Period, Source, Usage, Freshness string
@@ -279,11 +317,22 @@ func TestVaillantEnergyTotalsListEveryDirectionWithoutAReply(t *testing.T) {
 		Raw                                    []byte
 	}
 	var view struct {
-		Register  []direction `json:"register_directions"`
-		Catalogue []direction `json:"catalogue_directions"`
+		Register             []direction `json:"register_directions"`
+		Catalogue            []direction `json:"catalogue_directions"`
+		Gas, Electric, Solar map[string]series
 	}
 	if err := json.Unmarshal(encoded, &view); err != nil {
 		t.Fatal(err)
+	}
+	wantMeta := pointMeta{FreshnessState: "never_seen", Provenance: "none"}
+	for name, channel := range map[string]map[string]series{"gas": view.Gas, "electric": view.Electric, "solar": view.Solar} {
+		for _, usage := range []string{"climate", "dhw"} {
+			got := channel[usage]
+			if got.Today != wantMeta || !slices.Equal(got.Monthly, []pointMeta{wantMeta, wantMeta}) ||
+				!slices.Equal(got.Yearly, []pointMeta{wantMeta, wantMeta}) {
+				t.Errorf("%s.%s metadata = %+v, want never_seen/none without observation times", name, usage, got)
+			}
+		}
 	}
 	if len(view.Register) != len(totals.RegisterDirections) || len(view.Catalogue) != len(totals.CatalogueDirections) || len(view.Register) != len(b524EnergyQueries) {
 		t.Fatalf("view has %d and %d directions, the reader %d and %d", len(view.Register), len(view.Catalogue), len(totals.RegisterDirections), len(totals.CatalogueDirections))

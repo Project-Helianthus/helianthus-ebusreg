@@ -20,6 +20,16 @@ type controllerConfigWrite struct {
 
 const zoneSetbackTemperature = uint16(0x0009)
 
+// The frost-protection mode is documented for heating circuits only.
+const (
+	circuitFrostProtectionMode = uint16(0x000E)
+	heatingCircuitType         = uint16(1)
+)
+
+func activeHeatingCircuit(circuit *vaillantCircuitSnapshot) bool {
+	return circuit != nil && circuit.Active && circuit.CircuitTypeRaw != nil && *circuit.CircuitTypeRaw == heatingCircuitType
+}
+
 var controllerZoneFields = map[string]systemconfig.ConfigFieldSpec{
 	"heating_zone_room_setback_temperature_setpoint": {RegisterGroup: 3, RegisterAddr: zoneSetbackTemperature, ValueType: systemconfig.ValueFloat32},
 	"heating_zone_room_manual_temperature_setpoint":  {RegisterGroup: 3, RegisterAddr: zoneTargetTemp, ValueType: systemconfig.ValueFloat32, Min: 5, Max: 30},
@@ -40,6 +50,7 @@ var controllerCircuitFields = map[string]systemconfig.ConfigFieldSpec{
 	"heating_circuit_outdoor_temperature_limit_maximum": {RegisterGroup: 2, RegisterAddr: circuitSummerLimit, ValueType: systemconfig.ValueFloat32, Min: 15, Max: 30},
 	"circuit_room_temperature_influence_mode":           {RegisterGroup: 2, RegisterAddr: circuitRoomTempControl, ValueType: systemconfig.ValueEnumUint16, Enum: map[string]uint16{"off": 0, "modulating": 1, "thermostat": 2}},
 	"circuit_cooling_enabled":                           {RegisterGroup: 2, RegisterAddr: circuitCoolingEnabled, ValueType: systemconfig.ValueBoolUint8},
+	"circuit_frost_protection_mode":                     {RegisterGroup: 2, RegisterAddr: circuitFrostProtectionMode, ValueType: systemconfig.ValueUint16, Min: 0, Max: 1},
 }
 
 var controllerSystemFields = systemconfig.FieldSpecs()

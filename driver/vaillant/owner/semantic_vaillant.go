@@ -73,6 +73,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 		clear(p.thermalBindingWitnesses)
 	}
 	p.source, p.companion = source, companion
+	p.boilerFault = boilerFaultSample{}
 	p.mu.Unlock()
 }
 
@@ -186,6 +187,8 @@ type vaillantSemanticPoller struct {
 	boilerFlowCached                      bool
 	boilerFlowObservedAt                  time.Time
 	currentErrorFault                     string
+	boilerFault                           boilerFaultSample
+	boilerFaultClock                      time.Time
 	system                                *vaillantSystemSnapshot
 	circuits                              map[byte]*vaillantCircuitSnapshot
 	lastCircuitFullScanAt                 time.Time

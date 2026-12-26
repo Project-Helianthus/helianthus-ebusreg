@@ -31,6 +31,7 @@ type Publisher struct {
 	qualifiedSettings map[semreg.NativeBindingID]semreg.Uint64
 	zoneSources       map[zoneSettingRef]bool
 	boiler            boilerSettingState
+	generatorFault    publishedGeneratorFault
 	mu                sync.Mutex
 	next              uint64
 	operator          map[semreg.NativeBindingID]semreg.ResourceID
@@ -53,27 +54,34 @@ func operatorLinkRejected(err error) bool {
 // left off the batch so the operator link stays. A statement with no root
 // identity publishes nothing.
 func (p *Publisher) Publish(ctx context.Context, session semdriver.Session, statement Statement) error {
+	return p.publishStatement(ctx, session, statement, false)
+}
+
+func (p *Publisher) publishStatement(ctx context.Context, session semdriver.Session, statement Statement, faultOnly bool) error {
 	if p == nil {
 		return errors.New("heat: nil publisher")
 	}
 	p.publishMu.Lock()
 	defer p.publishMu.Unlock()
-	replaced, err := p.publish(ctx, session, statement)
+	replaced, err := p.publish(ctx, session, statement, faultOnly)
 	if err == nil || !operatorLinkRejected(err) || !replaced {
 		return err
 	}
-	_, err = p.publish(ctx, session, statement)
+	_, err = p.publish(ctx, session, statement, faultOnly)
 	return err
 }
 
-func (p *Publisher) publish(ctx context.Context, session semdriver.Session, statement Statement) (bool, error) {
+func (p *Publisher) publish(ctx context.Context, session semdriver.Session, statement Statement, faultOnly bool) (bool, error) {
 	if ctx == nil {
 		return false, errors.New("heat: nil context")
 	}
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 {
+	if faultOnly && statement.GeneratorFault == nil && p.generatorFault.id == "" {
+		return false, nil
+	}
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 && p.generatorFault.id == "" {
 		p.notePublishedResources(PublishedResources{})
 		return false, nil
 	}
@@ -98,6 +106,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var settings map[zoneSettingKey]managedSetting
 	var capabilities map[zoneSettingRef]semreg.CapabilityInstance
 	var published PublishedResources
+	var generatorFault publishedGeneratorFault
 	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedSettings))
 	maps.Copy(qualified, p.qualifiedSettings)
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
@@ -108,6 +117,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		epoch := batch.SourceEpochID
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
+			p.generatorFault.withdraw(batch)
+			if faultOnly {
+				return
+			}
 			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, dhwSources{}, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
 			programFacts = p.stageProgramFacts(batch, index, nil, nil, nil)
@@ -116,35 +129,31 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			sortSettingChanges(batch)
 			return
 		}
-		if batch.Sequence == "1" {
-			batch.SourceUpserts = []semreg.SourceDescriptor{thermalSource(batch, evidenceRef(index.rootEvidence))}
-		}
 		binding := rootBinding(index.root)
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
 		index, buildErr = p.stageThermalGraph(ctx, session, statement, stamp, batch)
 		if buildErr != nil {
 			return
 		}
-		batch.BindingUpserts = []semreg.NativeBinding{thermalRootBinding(batch, binding, evidenceRef(index.rootEvidence))}
-		root := index.root
-		links := []semreg.IdentityLink{{
-			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
-			Basis: []semreg.EvidenceRef{evidenceRef(index.rootEvidence)}, Revision: "1", Resource: &root,
-		}}
+		links := stageThermalRoot(batch, index, binding)
 		observed := statementDHWSources(statement)
-		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings, observed)
-		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
-		appendProgramBindings(batch, &links, index, statement.Programs)
+		var dhwBinding semreg.NativeBindingID
+		if !faultOnly {
+			dhwBinding = appendDHWBinding(batch, &links, index, statement.DHWReadings, observed)
+			appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+			appendProgramBindings(batch, &links, index, statement.Programs)
+		}
 		qualifyPositionLinks(statement, links[1:])
-		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
-		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
-			return batch.BindingUpserts[i].BindingID < batch.BindingUpserts[j].BindingID
-		})
-		sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
+		generatorBinding, generator := appendGeneratorBinding(batch, &links, statement)
+		sortThermalBindings(batch.BindingUpserts, links)
 		pending = append([]semreg.IdentityLink(nil), tx.OperatorLinks(batch.BindingUpserts)...)
 		committedLinks := p.committedOperatorLinks()
-		settings = p.zoneSettings(batch, session.Native(), index, statement, links, pending, committedLinks, qualified)
-		dhwProducer := qualifyDHWSettings(session.Native(), dhwBinding, index.hotWater, statement.DHWReadings, links, pending, committedLinks, qualified)
+		var dhwProducer semdriver.NodeRef
+		if !faultOnly {
+			settings = p.zoneSettings(batch, session.Native(), index, statement, links, pending, committedLinks, qualified)
+			dhwProducer = qualifyDHWSettings(session.Native(), dhwBinding, index.hotWater, statement.DHWReadings, links, pending, committedLinks, qualified)
+		}
+		boilerBinding := generatorBinding
 		if boilerBinding != "" && !qualifySettingBinding(links, pending, committedLinks, boilerBinding, generator, qualified) {
 			boilerBinding = ""
 		}
@@ -152,6 +161,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
 		published = publishedResources(statement, index, batch.ResourceUpserts, carried, committedLinks)
+		generatorFault = p.stageGeneratorFault(batch, statement.GeneratorFault, published.Boiler, generator, generatorBinding, carried, committedLinks)
+		if faultOnly {
+			return
+		}
 		var readings []DHWReading
 		var sources dhwSources
 		if dhwBinding != "" && effectiveResource(dhwBinding, carried, committedLinks) == index.hotWater {
@@ -180,14 +193,10 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if err := tx.Stage(batch); err != nil {
 		return false, err
 	}
-	if err := p.declareZoneSettings(session, tx, batch.FactUpserts, settings); err != nil {
-		return false, err
-	}
-	if err := p.declareDHWSettings(session, tx, batch.FactUpserts, &dhwWrites); err != nil {
-		return false, err
-	}
-	if err := boiler.declare(p.boiler, session, tx, batch.FactUpserts); err != nil {
-		return false, err
+	if !faultOnly {
+		if err := p.declareThermalSettings(session, tx, batch.FactUpserts, settings, &dhwWrites, boiler); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		if operatorLinkRejected(err) {
@@ -198,15 +207,45 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.held.remember(batch.ResourceUpserts)
 	p.noteOperatorLinks(pending)
 	p.notePublishedResources(published)
-	p.dhw = dhw
-	p.commitDHWSettings(dhwWrites)
-	p.controllerFacts = controllerFacts
-	p.programFacts = programFacts
-	p.commitZoneSettings(settings, capabilities)
+	p.generatorFault = generatorFault
+	if !faultOnly {
+		p.dhw = dhw
+		p.commitDHWSettings(dhwWrites)
+		p.controllerFacts = controllerFacts
+		p.programFacts = programFacts
+		p.commitZoneSettings(settings, capabilities)
+		boiler.commit(&p.boiler)
+	}
 	p.qualifiedSettings = qualified
-	boiler.commit(&p.boiler)
 	committed = true
 	return false, nil
+}
+
+func sortThermalBindings(bindings []semreg.NativeBinding, links []semreg.IdentityLink) {
+	sort.Slice(bindings, func(i, j int) bool { return bindings[i].BindingID < bindings[j].BindingID })
+	sort.Slice(links, func(i, j int) bool { return links[i].BindingID < links[j].BindingID })
+}
+
+func stageThermalRoot(batch *semreg.PublicationBatch, index graphIndex, binding semreg.NativeBindingID) []semreg.IdentityLink {
+	evidence := evidenceRef(index.rootEvidence)
+	if batch.Sequence == "1" {
+		batch.SourceUpserts = []semreg.SourceDescriptor{thermalSource(batch, evidence)}
+	}
+	batch.BindingUpserts = []semreg.NativeBinding{thermalRootBinding(batch, binding, evidence)}
+	return []semreg.IdentityLink{{
+		AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
+		Basis: []semreg.EvidenceRef{evidence}, Revision: "1", Resource: &index.root,
+	}}
+}
+
+func (p *Publisher) declareThermalSettings(session semdriver.Session, tx semdriver.PublicationTransaction, facts []semreg.FactCandidate, settings map[zoneSettingKey]managedSetting, dhw *dhwSettings, boiler boilerSettingBatch) error {
+	if err := p.declareZoneSettings(session, tx, facts, settings); err != nil {
+		return err
+	}
+	if err := p.declareDHWSettings(session, tx, facts, dhw); err != nil {
+		return err
+	}
+	return boiler.declare(p.boiler, session, tx, facts)
 }
 
 // thermalSource describes the source of a batch, which its first batch declares.

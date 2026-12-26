@@ -25,7 +25,7 @@ func TestHeatGeneratorFaultSharesTheBoilerBindingAndWithdrawsIndependently(t *te
 		t.Fatal("fixture has no sibling facts")
 	}
 	at := time.Unix(500, 0)
-	statement.GeneratorFault = &HeatGeneratorFault{Symbol: "present", Reply: []byte{25, 0},
+	statement.GeneratorFault = &GeneratorFault{Symbol: "present", Reply: []byte{25, 0},
 		ClockStart: at, ReceivedAt: at, EvaluatedAt: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute}
 	publish := func() semreg.PublicationBatch {
 		t.Helper()
@@ -113,7 +113,7 @@ func TestHeatGeneratorFaultRespectsTheBoilerRootOperatorLink(t *testing.T) {
 				t.Fatalf("initial boiler resource = %q, want %q", p.PublishedResources().Boiler, test.destination)
 			}
 			at := time.Unix(500, 0)
-			statement.GeneratorFault = &HeatGeneratorFault{Symbol: "present", Reply: []byte{25, 0}, ClockStart: at,
+			statement.GeneratorFault = &GeneratorFault{Symbol: "present", Reply: []byte{25, 0}, ClockStart: at,
 				ReceivedAt: at, EvaluatedAt: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute}
 			var withdrawals []semreg.CandidateID
 			if test.state == semreg.LinkWithdrawn {
@@ -146,7 +146,7 @@ func TestHeatGeneratorFaultRetriesARefusedWithdrawal(t *testing.T) {
 	s := &recordingSession{}
 	statement := Statement{GeneratorPresent: true, GeneratorSerial: "synthetic-boiler"}
 	at := time.Unix(500, 0)
-	statement.GeneratorFault = &HeatGeneratorFault{Symbol: "present", ClockStart: at, ReceivedAt: at,
+	statement.GeneratorFault = &GeneratorFault{Symbol: "present", ClockStart: at, ReceivedAt: at,
 		EvaluatedAt: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute}
 	if err := p.PublishHeatGeneratorFault(ctx, s, statement); err != nil {
 		t.Fatal(err)

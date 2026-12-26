@@ -187,14 +187,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if buildErr != nil {
 		return false, buildErr
 	}
-	if batch.BatchDigest == "" {
-		digest, err := batch.ComputedDigest()
-		if err != nil {
-			return false, err
-		}
-		batch.BatchDigest = digest
-	}
-	if err := tx.Stage(batch); err != nil {
+	if err := stageThermalBatch(tx, batch); err != nil {
 		return false, err
 	}
 	if !faultOnly {
@@ -223,6 +216,17 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.qualifiedSettings = qualified
 	committed = true
 	return false, nil
+}
+
+func stageThermalBatch(tx semdriver.PublicationTransaction, batch semreg.PublicationBatch) error {
+	if batch.BatchDigest == "" {
+		digest, err := batch.ComputedDigest()
+		if err != nil {
+			return err
+		}
+		batch.BatchDigest = digest
+	}
+	return tx.Stage(batch)
 }
 
 func sortThermalBindings(bindings []semreg.NativeBinding, links []semreg.IdentityLink) {

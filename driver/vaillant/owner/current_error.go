@@ -80,7 +80,7 @@ func (p *vaillantSemanticPoller) boilerFaultIdentity(target byte) (registry.Qual
 	return witness, binding
 }
 
-func (p *vaillantSemanticPoller) thermalBoilerFault(target byte, serial string) *heat.HeatGeneratorFault {
+func (p *vaillantSemanticPoller) thermalBoilerFault(target byte, serial string) *heat.GeneratorFault {
 	witness, binding := p.boilerFaultIdentity(target)
 	p.mu.Lock()
 	sample, start := p.boilerFault, p.boilerFaultClock
@@ -94,7 +94,7 @@ func (p *vaillantSemanticPoller) thermalBoilerFault(target byte, serial string) 
 	if !current {
 		return nil
 	}
-	return &heat.HeatGeneratorFault{
+	return &heat.GeneratorFault{
 		Symbol: sample.symbol, Reply: sample.reply, ReceivedAt: sample.at, EvaluatedAt: p.now(),
 		ClockStart: start, FreshFor: p.boilerSlowInterval, RetainFor: DefaultSemanticDHWStaleTTL,
 	}

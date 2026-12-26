@@ -8,8 +8,8 @@ import (
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
-// HeatGeneratorFault carries an addressed boiler observation and its freshness policy.
-type HeatGeneratorFault struct {
+// GeneratorFault carries an addressed boiler observation and its freshness policy.
+type GeneratorFault struct {
 	Symbol                              string
 	Reply                               []byte
 	ReceivedAt, EvaluatedAt, ClockStart time.Time
@@ -33,7 +33,7 @@ func (f publishedGeneratorFault) withdraw(batch *semreg.PublicationBatch) {
 	}
 }
 
-func (p *Publisher) stageGeneratorFault(batch *semreg.PublicationBatch, fault *HeatGeneratorFault, published, generator semreg.ResourceID, binding semreg.NativeBindingID, links []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) publishedGeneratorFault {
+func (p *Publisher) stageGeneratorFault(batch *semreg.PublicationBatch, fault *GeneratorFault, published, generator semreg.ResourceID, binding semreg.NativeBindingID, links []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) publishedGeneratorFault {
 	previous := p.generatorFault
 	if fault == nil || !fault.retained() || generator == "" || published != generator ||
 		effectiveResource(binding, links, committed) != generator {
@@ -69,7 +69,7 @@ func (p *Publisher) stageGeneratorFault(batch *semreg.PublicationBatch, fault *H
 	return publishedGeneratorFault{candidate.CandidateID, stamp, freshness}
 }
 
-func (f HeatGeneratorFault) retained() bool {
+func (f GeneratorFault) retained() bool {
 	age := f.EvaluatedAt.Sub(f.ReceivedAt)
 	return (f.Symbol == "present" || f.Symbol == "clear") &&
 		!f.ReceivedAt.Before(f.ClockStart) && f.FreshFor > 0 && f.FreshFor < f.RetainFor &&

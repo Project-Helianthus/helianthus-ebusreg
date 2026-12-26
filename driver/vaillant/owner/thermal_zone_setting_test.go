@@ -27,8 +27,12 @@ import (
 
 const zoneTestSource, zoneTestTarget, selectedZone = 0x31, 0x15, 2
 
+// The cases of one session differ only in what the controller does and in what
+// happens to the write witness and the setup context. The neighbour reply
+// verifies nothing and withdraws the route, so it is the last case of its
+// session.
 func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
-	for _, tc := range []struct {
+	type zoneCase struct {
 		name        string
 		wrongZone   bool
 		unchanged   bool
@@ -36,132 +40,145 @@ func TestThermalZoneSettingSessionConfirmsSelectedReadback(t *testing.T) {
 		expired     bool
 		clearBit    bool
 		want        operation.Outcome
-	}{
-		{name: "same zone", want: operation.OutcomeApplied},
-		{name: "setup expires after readback commit", expireSetup: true, want: operation.OutcomeApplied},
-		{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
-		{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
-		{name: "expired witness renewed", expired: true, want: operation.OutcomeApplied},
-		{name: "expired witness, attribute bit clear", expired: true, clearBit: true, want: operation.OutcomeApplied},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			testThermalZoneSession(t, tc.wrongZone, tc.unchanged, tc.expireSetup, tc.expired, tc.clearBit, tc.want)
-		})
 	}
-}
-
-func testThermalZoneSession(t *testing.T, wrongZone, unchanged, expireSetup, expired, clearBit bool, want operation.Outcome) {
-	t.Helper()
-	fixtureCtx, cancelFixture := context.WithCancel(context.Background())
-	t.Cleanup(cancelFixture)
-	wire := &zoneWire{value: math.Float32bits(20), wrongZone: wrongZone, unchanged: unchanged}
-	bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
-	bus.Run(fixtureCtx)
-	identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
-	publisher := &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
-	var clock writeWitnessClock
-	poller := &vaillantSemanticPoller{
-		reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
-		nowFn: clock.Now,
-		bus:   bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
-		thermalGraph: publisher, zones: map[byte]*vaillantZoneSnapshot{
-			selectedZone: {Instance: selectedZone, Present: true}, selectedZone + 1: {Instance: selectedZone + 1, Present: true},
+	for _, shared := range [][]zoneCase{
+		{
+			{name: "unchanged same-zone readback", unchanged: true, want: operation.OutcomeConflict},
+			{name: "expired witness renewed", expired: true, want: operation.OutcomeApplied},
+			{name: "same zone", want: operation.OutcomeApplied},
+			{name: "setup expires after readback commit", expireSetup: true, want: operation.OutcomeApplied},
+			{name: "neighbour reply", wrongZone: true, want: operation.OutcomeIndeterminate},
 		},
-	}
-	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1)}
-	host, err := runtime.OpenHost(fixtureCtx, life.Installation{
-		Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
-		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
-	}, runtime.HostOptions{}, factory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
-	if err := host.Start(fixtureCtx); err != nil {
-		t.Fatal(err)
-	}
-	if err := host.WaitInitial(fixtureCtx); err != nil {
-		t.Fatal(err)
-	}
-	setupCtx, cancelSetup := context.WithCancel(fixtureCtx)
-	defer cancelSetup()
-	var session semdriver.Session
-	select {
-	case session = <-factory.started:
-	default:
-		status, _ := host.Snapshot(life.Ref{Driver: "ebusreg", Instance: "synthetic"})
-		t.Fatalf("thermal acquisition did not publish through the session: %+v, frames %x", status, wire.sentFrames())
-	}
-	cut, err := session.SemanticInput().Capture(setupCtx, semdriver.Filter{})
-	if err != nil || len(cut.SettingRoutes) != 1 || len(cut.Snapshots) == 0 {
-		t.Fatalf("capture routes=%+v snapshots=%d error=%v", cut.SettingRoutes, len(cut.Snapshots), err)
-	}
-	route := cut.SettingRoutes[0]
-	var snap semreg.Snapshot
-	for _, candidate := range cut.Snapshots {
-		if len(candidate.Capabilities) != 0 {
-			snap = candidate
+		{
+			{name: "expired witness, attribute bit clear", expired: true, clearBit: true, want: operation.OutcomeApplied},
+		},
+	} {
+		fixtureCtx, cancelFixture := context.WithCancel(context.Background())
+		t.Cleanup(cancelFixture)
+		wire := &zoneWire{value: math.Float32bits(20)}
+		bus := protocol.NewBus(wire, protocol.BusConfig{}, 8)
+		bus.Run(fixtureCtx)
+		identity := registry.DeviceInfo{Address: zoneTestTarget, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-controller"}
+		publisher := &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
+		var clock writeWitnessClock
+		poller := &vaillantSemanticPoller{
+			reg: newTestRegistry(identity), controller: zoneTestTarget, source: zoneTestSource,
+			nowFn: clock.Now,
+			bus:   bus, scheduler: engine.NewSemanticReadScheduler(), requestTimeout: time.Second, dhwStaleTTL: 15 * time.Minute,
+			thermalGraph: publisher, zones: map[byte]*vaillantZoneSnapshot{
+				selectedZone: {Instance: selectedZone, Present: true}, selectedZone + 1: {Instance: selectedZone + 1, Present: true},
+			},
+		}
+		factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1)}
+		host, err := runtime.OpenHost(fixtureCtx, life.Installation{
+			Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
+			Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
+		}, runtime.HostOptions{}, factory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { releaseTestHost(host) })
+		if err := host.Start(fixtureCtx); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.WaitInitial(fixtureCtx); err != nil {
+			t.Fatal(err)
+		}
+		var session semdriver.Session
+		select {
+		case session = <-factory.started:
+		default:
+			status, _ := host.Snapshot(life.Ref{Driver: "ebusreg", Instance: "synthetic"})
+			t.Fatalf("thermal acquisition did not publish through the session: %+v, frames %x", status, wire.sentFrames())
+		}
+		resetPublishedValue := false
+		for _, tc := range shared {
+			t.Run(tc.name, func(t *testing.T) {
+				wire.mu.Lock()
+				wire.value, wire.writes = math.Float32bits(20), nil
+				wire.wrongZone, wire.unchanged, wire.clearBit = tc.wrongZone, tc.unchanged, tc.clearBit
+				wire.mu.Unlock()
+				publisher.afterCommit = nil
+				if resetPublishedValue {
+					// Restore the initial reading in the host as well as on the wire.
+					if _, ok := poller.readB524ValueLive(fixtureCtx, localZones.opcode, localZones.group, selectedZone, zoneTargetTemp); !ok {
+						t.Fatal("could not restore the initial zone temperature")
+					}
+					if published, err := poller.publishThermalGraph(); err != nil || !published {
+						t.Fatalf("restore initial zone temperature: published=%t error=%v", published, err)
+					}
+				}
+				setupCtx, cancelSetup := context.WithCancel(fixtureCtx)
+				defer cancelSetup()
+				cut, err := session.SemanticInput().Capture(setupCtx, semdriver.Filter{})
+				if err != nil || len(cut.SettingRoutes) != 1 || len(cut.Snapshots) == 0 {
+					t.Fatalf("capture routes=%+v snapshots=%d error=%v", cut.SettingRoutes, len(cut.Snapshots), err)
+				}
+				route := cut.SettingRoutes[0]
+				var snap semreg.Snapshot
+				for _, candidate := range cut.Snapshots {
+					if len(candidate.Capabilities) != 0 {
+						snap = candidate
+					}
+				}
+				if len(snap.Capabilities) != 1 || snap.Capabilities[0].InstanceID != route.Route.CapabilityInstance ||
+					route.Limits == nil || route.Limits.Step == nil || route.Route.BindingID == "" {
+					t.Fatalf("zone route and capability do not match: %+v %+v", route, snap.Capabilities)
+				}
+				quantity := semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "29465", Exponent10: -2}}
+				request := semdriver.OperationRequest{
+					AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: route.Route.CapabilityInstance,
+					Operation: route.Operation, Timeout: 5 * time.Second,
+					ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
+					ExpectedCapabilityInstanceRevision: snap.Capabilities[0].Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
+					ExpectedSourceEpochID: route.Route.SourceEpochID, Preconditions: []operation.Precondition{},
+					Arguments: []semreg.TypedField{{ID: route.For.Key.FactID, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &quantity}}},
+				}
+				stale := request
+				stale.ExpectedDriverGeneration = "999"
+				refused, err := session.ScopedOperations().Invoke(setupCtx, stale)
+				if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
+					t.Fatalf("stale dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
+				}
+				nativeOnly := request
+				nativeOnly.Operation.ID = "ebusreg.operation.zone_holiday_setpoint"
+				refused, err = session.ScopedOperations().Invoke(setupCtx, nativeOnly)
+				if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
+					t.Fatalf("native-only operation dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
+				}
+				if tc.expireSetup {
+					// Schedule setup expiry after the real commit, before receipt capture.
+					publisher.afterCommit = cancelSetup
+				}
+				if tc.expired {
+					clock.observeExpiredWitness(poller, zoneTestTarget,
+						input.B524Selector{Opcode: 2, Group: 3, Instance: selectedZone, Register: 0x22, Operation: input.OperationRead},
+						binary.LittleEndian.AppendUint32([]byte{2, 3, 0x22, 0}, math.Float32bits(20)))
+				}
+				before := len(wire.sentFrames())
+				// The request supplies its own timeout. Setup can be canceled during the
+				// committed readback while the operation continues on the fixture context.
+				result, err := session.ScopedOperations().Invoke(fixtureCtx, request)
+				if tc.expireSetup && setupCtx.Err() != context.Canceled {
+					t.Fatal("readback did not reach the committed publication")
+				}
+				if err != nil || result.KernelOutcome != tc.want {
+					t.Fatalf("zone dispatch = %+v, %v. exchanges %x", result, err, wire.sentFrames())
+				}
+				if tc.want == operation.OutcomeApplied {
+					if result.ReadbackRelation != operation.ReadbackConfirms {
+						t.Fatalf("applied zone did not confirm its committed effect: %+v", result)
+					}
+					after, err := session.SemanticInput().Capture(fixtureCtx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
+					if err != nil || len(after.SettingRoutes) != 1 || after.SettingRoutes[0].Route != route.Route {
+						t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
+					}
+				}
+				checkZoneSettingFrames(t, wire.sentFrames()[before:], tc.expired)
+				resetPublishedValue = tc.want == operation.OutcomeApplied
+			})
 		}
 	}
-	if len(snap.Capabilities) != 1 || snap.Capabilities[0].InstanceID != route.Route.CapabilityInstance ||
-		route.Limits == nil || route.Limits.Step == nil || route.Route.BindingID == "" {
-		t.Fatalf("zone route and capability do not match: %+v %+v", route, snap.Capabilities)
-	}
-	quantity := semreg.Quantity{Unit: "unit.kelvin", Number: semreg.Decimal{Coefficient: "29465", Exponent10: -2}}
-	request := semdriver.OperationRequest{
-		AssetID: snap.AssetID, BindingID: route.Route.BindingID, CapabilityInstanceID: route.Route.CapabilityInstance,
-		Operation: route.Operation, Timeout: 5 * time.Second,
-		ExpectedSemanticRevision: snap.Revisions.Semantic, ExpectedCapabilityRevision: snap.Revisions.Capabilities,
-		ExpectedCapabilityInstanceRevision: snap.Capabilities[0].Revision, ExpectedDriverGeneration: route.Route.DriverGeneration,
-		ExpectedSourceEpochID: route.Route.SourceEpochID, Preconditions: []operation.Precondition{},
-		Arguments: []semreg.TypedField{{ID: route.For.Key.FactID, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &quantity}}},
-	}
-	stale := request
-	stale.ExpectedDriverGeneration = "999"
-	refused, err := session.ScopedOperations().Invoke(setupCtx, stale)
-	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
-		t.Fatalf("stale dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
-	}
-	nativeOnly := request
-	nativeOnly.Operation.ID = "ebusreg.operation.zone_holiday_setpoint"
-	refused, err = session.ScopedOperations().Invoke(setupCtx, nativeOnly)
-	if err != nil || refused.Delivery != operation.DeliveryNotSent || len(wire.sentWrites()) != 0 {
-		t.Fatalf("native-only operation dispatch = %+v, %v, writes %x", refused, err, wire.sentWrites())
-	}
-	if expireSetup {
-		// Schedule setup expiry after the real commit, before receipt capture.
-		publisher.afterCommit = cancelSetup
-	}
-	if expired {
-		clock.observeExpiredWitness(poller, zoneTestTarget,
-			input.B524Selector{Opcode: 2, Group: 3, Instance: selectedZone, Register: 0x22, Operation: input.OperationRead},
-			binary.LittleEndian.AppendUint32([]byte{2, 3, 0x22, 0}, math.Float32bits(20)))
-	}
-	if clearBit {
-		wire.mu.Lock()
-		wire.clearBit = true
-		wire.mu.Unlock()
-	}
-	before := len(wire.sentFrames())
-	// The request supplies its own timeout. Setup can be canceled during the
-	// committed readback while the operation continues on the fixture context.
-	result, err := session.ScopedOperations().Invoke(fixtureCtx, request)
-	if expireSetup && setupCtx.Err() != context.Canceled {
-		t.Fatal("readback did not reach the committed publication")
-	}
-	if err != nil || result.KernelOutcome != want {
-		t.Fatalf("zone dispatch = %+v, %v. exchanges %x", result, err, wire.sentFrames())
-	}
-	if want == operation.OutcomeApplied {
-		if result.ReadbackRelation != operation.ReadbackConfirms {
-			t.Fatalf("applied zone did not confirm its committed effect: %+v", result)
-		}
-		after, err := session.SemanticInput().Capture(fixtureCtx, semdriver.Filter{Assets: []semreg.AssetID{request.AssetID}})
-		if err != nil || len(after.SettingRoutes) != 1 || after.SettingRoutes[0].Route != route.Route {
-			t.Fatalf("readback changed or duplicated the live setting route: %+v, %v", after.SettingRoutes, err)
-		}
-	}
-	checkZoneSettingFrames(t, wire.sentFrames()[before:], expired)
 }
 
 func checkZoneSettingFrames(t *testing.T, got [][]byte, expired bool) {

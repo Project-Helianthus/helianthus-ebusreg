@@ -167,14 +167,6 @@ func sweepZoneStates(ctx context.Context, p *vaillantSemanticPoller, family stri
 	}
 }
 
-// startSettingSession acquires the zone and hot-water registers and returns the
-// session of the driver host that holds the published setting routes.
-func startSettingSession(t *testing.T, ctx context.Context, wire *zoneWire, family string, zones ...byte) semdriver.Session {
-	t.Helper()
-	session, _ := startSettingOwner(t, ctx, wire, family, zones...)
-	return session
-}
-
 // startSettingOwner also returns the poller behind the session.
 func startSettingOwner(t *testing.T, ctx context.Context, wire *zoneWire, family string, zones ...byte) (semdriver.Session, *vaillantSemanticPoller) {
 	t.Helper()
@@ -184,8 +176,7 @@ func startSettingOwner(t *testing.T, ctx context.Context, wire *zoneWire, family
 // startSettingPoller starts the session of a prepared poller.
 func startSettingPoller(t *testing.T, ctx context.Context, wire *zoneWire, poller *vaillantSemanticPoller, family string, zones ...byte) (semdriver.Session, *vaillantSemanticPoller) {
 	t.Helper()
-	poller.thermalGraph = &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
-	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1), acquire: func(ctx context.Context) {
+	return startSettingFixture(t, ctx, wire, poller, func(ctx context.Context) {
 		poller.readDhwUint16(ctx, dhwOperationMode)
 		poller.readDhwFloat(ctx, dhwTargetTemp)
 		for _, zone := range zones {
@@ -193,8 +184,16 @@ func startSettingPoller(t *testing.T, ctx context.Context, wire *zoneWire, polle
 				poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, zone, register)
 			}
 		}
-		sweepZoneStates(ctx, poller, family, zones)
-	}}
+		if len(zones) != 0 {
+			sweepZoneStates(ctx, poller, family, zones)
+		}
+	})
+}
+
+func startSettingFixture(t *testing.T, ctx context.Context, wire *zoneWire, poller *vaillantSemanticPoller, acquire func(context.Context)) (semdriver.Session, *vaillantSemanticPoller) {
+	t.Helper()
+	poller.thermalGraph = &diagnosticThermalPublisher{t: t, base: &heat.Publisher{}}
+	factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1), acquire: acquire}
 	host, err := runtime.OpenHost(ctx, life.Installation{
 		Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),
 		Instances: []life.InstanceConfig{{Driver: "ebusreg", Instance: "synthetic", Enabled: true}},
@@ -202,7 +201,7 @@ func startSettingPoller(t *testing.T, ctx context.Context, wire *zoneWire, polle
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	t.Cleanup(func() { releaseTestHost(host) })
 	if err := host.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +218,38 @@ func startSettingPoller(t *testing.T, ctx context.Context, wire *zoneWire, polle
 	}
 }
 
+// releaseTestHost ends a fixture host after its test has read every outcome.
+// The context is already canceled: the host stops its driver without first
+// publishing the withdrawal of facts that are discarded with it. The tests that
+// restart a host close it with a live context and check the result.
+func releaseTestHost(host *runtime.Runtime) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = host.Close(ctx)
+}
+
+func startZoneModeSession(t *testing.T, ctx context.Context, wire *zoneWire, family string, zones ...byte) semdriver.Session {
+	t.Helper()
+	poller := settingPoller(ctx, wire, family, zones...)
+	poller.dhw = nil
+	session, _ := startSettingFixture(t, ctx, wire, poller, func(ctx context.Context) {
+		for _, zone := range zones {
+			// The target read also qualifies the native zone binding.
+			poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, zone, zoneTargetTemp)
+			poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, zone, zoneHeatingOpMode)
+		}
+	})
+	return session
+}
+
+func startDhwTargetSession(t *testing.T, ctx context.Context, wire *zoneWire, family string) (semdriver.Session, *vaillantSemanticPoller) {
+	t.Helper()
+	poller := settingPoller(ctx, wire, family)
+	return startSettingFixture(t, ctx, wire, poller, func(ctx context.Context) {
+		poller.readDhwFloat(ctx, dhwTargetTemp)
+	})
+}
+
 // settingRequest builds a request for the zone's route of operation. A negative
 // zone selects the only route, which is the hot-water one.
 func settingRequest(t *testing.T, ctx context.Context, session semdriver.Session, id semreg.DefinitionID, zone int, args ...semreg.TypedField) (semdriver.OperationRequest, semdriver.SettingRoute) {
@@ -227,6 +258,11 @@ func settingRequest(t *testing.T, ctx context.Context, session semdriver.Session
 	if err != nil {
 		t.Fatal(err)
 	}
+	return settingRequestFromCut(t, cut, id, zone, args...)
+}
+
+func settingRequestFromCut(t *testing.T, cut semdriver.SemanticCut, id semreg.DefinitionID, zone int, args ...semreg.TypedField) (semdriver.OperationRequest, semdriver.SettingRoute) {
+	t.Helper()
 	var routes []semdriver.SettingRoute
 	for _, route := range cut.SettingRoutes {
 		if route.Operation.ID != id {
@@ -297,6 +333,10 @@ func factText(t *testing.T, ctx context.Context, session semdriver.Session, id s
 	if err != nil {
 		t.Fatal(err)
 	}
+	return capturedFactText(cut, id)
+}
+
+func capturedFactText(cut semdriver.SemanticCut, id semreg.DefinitionID) []string {
 	var values []string
 	for _, snap := range cut.Snapshots {
 		for _, envelope := range snap.Facts {

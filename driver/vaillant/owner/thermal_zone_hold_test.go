@@ -50,12 +50,32 @@ func holdSetpoint(centikelvin string) semreg.TypedField {
 	return quantityField("thermal.hold.setpoint", "unit.kelvin", centikelvin, -2)
 }
 
+func startHoldSession(t *testing.T, ctx context.Context, wire *zoneWire, poller *vaillantSemanticPoller, family string) semdriver.Session {
+	t.Helper()
+	poller.dhw = nil
+	session, _ := startSettingFixture(t, ctx, wire, poller, func(ctx context.Context) {
+		for _, register := range []uint16{zoneTargetTemp, zoneQuickVetoTemp, zoneQuickVetoDuration} {
+			poller.readB524ValueLive(ctx, localZones.opcode, localZones.group, selectedZone, register)
+		}
+		sweepZoneStates(ctx, poller, family, []byte{selectedZone})
+	})
+	return session
+}
+
 func invokeHold(t *testing.T, controller *settingBus, family string, args ...semreg.TypedField) (semdriver.OperationResult, [][]byte, semdriver.Session, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	wire := controller.wire()
-	session := startSettingSession(t, ctx, wire, family, selectedZone)
+	session := startHoldSession(t, ctx, wire, settingPoller(ctx, wire, family, selectedZone), family)
+	result, frames := invokeHoldIn(t, ctx, session, wire, args...)
+	return result, frames, session, ctx
+}
+
+// invokeHoldIn invokes the hold of an already started session and returns the
+// frames that the invocation sent.
+func invokeHoldIn(t *testing.T, ctx context.Context, session semdriver.Session, wire *zoneWire, args ...semreg.TypedField) (semdriver.OperationResult, [][]byte) {
+	t.Helper()
 	request, route := settingRequest(t, ctx, session, "thermal.operation.set_hold", -1, args...)
 	if route.Limits != nil {
 		t.Fatalf("hold route states limits for its state argument: %+v", route)
@@ -65,17 +85,21 @@ func invokeHold(t *testing.T, controller *settingBus, family string, args ...sem
 	if err != nil {
 		t.Fatalf("hold %+v, error %v", result, err)
 	}
-	return result, wire.sentFrames()[before:], session, ctx
+	return result, wire.sentFrames()[before:]
 }
 
 func checkHoldFacts(t *testing.T, ctx context.Context, session semdriver.Session, state, setpoint, duration string) {
 	t.Helper()
+	cut, err := session.SemanticInput().Capture(ctx, semdriver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for id, want := range map[semreg.DefinitionID]string{"thermal.hold.state": state, "thermal.hold.setpoint": setpoint, "thermal.hold.duration": duration} {
 		var expected []string
 		if want != "" {
 			expected = []string{want}
 		}
-		if got := factText(t, ctx, session, id); !slices.Equal(got, expected) {
+		if got := capturedFactText(cut, id); !slices.Equal(got, expected) {
 			t.Fatalf("%s fact %v, want %v", id, got, expected)
 		}
 	}
@@ -164,34 +188,52 @@ func TestSetHoldEndsQuickVeto(t *testing.T) {
 	}
 }
 
+// A refused request writes nothing, so the requests to one controller share a
+// session.
 func TestSetHoldRefusesBeforeWriting(t *testing.T) {
 	nan := float32Bytes(float32(math.NaN()))
-	for _, tc := range []struct {
+	type refusal struct {
+		name string
+		args []semreg.TypedField
+	}
+	for _, shared := range []struct {
 		name, family string
 		unknown      settingRegister
-		args         []semreg.TypedField
+		cases        []refusal
 	}{
-		{name: "duration on the family without one", family: "controller-700", args: []semreg.TypedField{holdDuration("36"), holdState("on")}},
-		{name: "ending with a setpoint", family: "controller-720", args: []semreg.TypedField{holdSetpoint("29415"), holdState("off")}},
-		{name: "ending with a duration", family: "controller-720", args: []semreg.TypedField{holdDuration("36"), holdState("off")}},
-		{name: "unknown setpoint", family: "controller-700", unknown: vetoSetpoint, args: []semreg.TypedField{holdState("on")}},
-		{name: "unknown duration", family: "controller-720", unknown: vetoDuration, args: []semreg.TypedField{holdState("on")}},
-		{name: "setpoint below the range", family: "controller-700", args: []semreg.TypedField{holdSetpoint("27765"), holdState("on")}},
-		{name: "setpoint above the range", family: "controller-720", args: []semreg.TypedField{holdSetpoint("30415"), holdState("on")}},
-		{name: "duration below the range", family: "controller-720", args: []semreg.TypedField{holdDuration("9"), holdState("on")}},
-		{name: "duration above the range", family: "controller-720", args: []semreg.TypedField{holdDuration("468"), holdState("on")}},
+		{name: "controller-700", family: "controller-700", cases: []refusal{
+			{"duration on the family without one", []semreg.TypedField{holdDuration("36"), holdState("on")}},
+			{"setpoint below the range", []semreg.TypedField{holdSetpoint("27765"), holdState("on")}},
+		}},
+		{name: "controller-720", family: "controller-720", cases: []refusal{
+			{"ending with a setpoint", []semreg.TypedField{holdSetpoint("29415"), holdState("off")}},
+			{"ending with a duration", []semreg.TypedField{holdDuration("36"), holdState("off")}},
+			{"setpoint above the range", []semreg.TypedField{holdSetpoint("30415"), holdState("on")}},
+			{"duration below the range", []semreg.TypedField{holdDuration("9"), holdState("on")}},
+			{"duration above the range", []semreg.TypedField{holdDuration("468"), holdState("on")}},
+		}},
+		{name: "controller-700 with an unknown register", family: "controller-700", unknown: vetoSetpoint, cases: []refusal{{"unknown setpoint", []semreg.TypedField{holdState("on")}}}},
+		{name: "controller-720 with an unknown register", family: "controller-720", unknown: vetoDuration, cases: []refusal{{"unknown duration", []semreg.TypedField{holdState("on")}}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(shared.name, func(t *testing.T) {
 			t.Parallel()
 			controller := vetoController(2)
 			controller.ranges[vetoSetpoint] = [3]float32{5, 30, 0.5}
 			controller.ranges[vetoDuration] = [3]float32{0.5, 12, 0.5}
-			if tc.unknown != (settingRegister{}) {
-				controller.values[tc.unknown] = nan
+			if shared.unknown != (settingRegister{}) {
+				controller.values[shared.unknown] = nan
 			}
-			result, frames, _, _ := invokeHold(t, controller, tc.family, tc.args...)
-			if result.KernelOutcome != operation.OutcomeFailedNoContact || len(writeFramesOf(frames)) != 0 {
-				t.Fatalf("result %+v, frames %x", result, frames)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			wire := controller.wire()
+			session := startHoldSession(t, ctx, wire, settingPoller(ctx, wire, shared.family, selectedZone), shared.family)
+			for _, tc := range shared.cases {
+				t.Run(tc.name, func(t *testing.T) {
+					result, frames := invokeHoldIn(t, ctx, session, wire, tc.args...)
+					if result.KernelOutcome != operation.OutcomeFailedNoContact || len(writeFramesOf(frames)) != 0 {
+						t.Fatalf("result %+v, frames %x", result, frames)
+					}
+				})
 			}
 		})
 	}
@@ -207,13 +249,20 @@ func TestSetHoldSendsValuesWithoutStatedLimits(t *testing.T) {
 }
 
 func TestSetHoldReadbackDecidesTheOutcome(t *testing.T) {
-	for _, tc := range []struct {
+	type scenario struct {
 		name    string
 		change  func(*settingBus)
 		outcome operation.Outcome
 		writes  int
-	}{
+	}
+	// The first two cases leave the controller unchanged. The last can
+	// change the setpoint, so it ends the shared session.
+	shared := []scenario{
+		{"first write rejected", func(b *settingBus) { b.nack = vetoSetpoint }, operation.OutcomeNoEffect, 1},
 		{"state unchanged", func(b *settingBus) { b.effect = func(*settingBus, settingRegister, []byte) {} }, operation.OutcomeConflict, 2},
+		{"second write rejected", func(b *settingBus) { b.nack = vetoDuration }, operation.OutcomeIndeterminate, 2},
+	}
+	independent := []scenario{
 		{"away state", func(b *settingBus) {
 			b.effect = func(b *settingBus, _ settingRegister, _ []byte) { b.values[vetoState] = []byte{7, 0} }
 		}, operation.OutcomeIndeterminate, 2},
@@ -228,24 +277,42 @@ func TestSetHoldReadbackDecidesTheOutcome(t *testing.T) {
 				}
 			}
 		}, operation.OutcomeIndeterminate, 2},
-		{"first write rejected", func(b *settingBus) { b.nack = vetoSetpoint }, operation.OutcomeNoEffect, 1},
-		{"second write rejected", func(b *settingBus) { b.nack = vetoDuration }, operation.OutcomeIndeterminate, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	}
+	run := func(t *testing.T, cases []scenario) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		controller := vetoController(2)
+		wire := controller.wire()
+		session := startHoldSession(t, ctx, wire, settingPoller(ctx, wire, "controller-720", selectedZone), "controller-720")
+		applyWrite := controller.effect
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				wire.mu.Lock()
+				controller.effect, controller.nack = applyWrite, settingRegister{}
+				tc.change(controller)
+				wire.mu.Unlock()
+				result, frames := invokeHoldIn(t, ctx, session, wire, holdDuration("36"), holdSetpoint("29415"), holdState("on"))
+				// A state that is neither running nor none leaves no hold fact.
+				if got := factText(t, ctx, session, "thermal.hold.state"); tc.name == "away state" && len(got) != 0 {
+					t.Fatalf("hold state %v", got)
+				}
+				// A rejected frame may be repeated by the transport.
+				writes := slices.CompactFunc(writeFramesOf(frames), bytes.Equal)
+				if result.KernelOutcome != tc.outcome || len(writes) != tc.writes {
+					t.Fatalf("result %+v, frames %x", result, frames)
+				}
+			})
+		}
+	}
+	t.Run("unchanged initial state", func(t *testing.T) {
+		t.Parallel()
+		run(t, shared)
+	})
+	for _, tc := range independent {
+		t.Run(tc.name+" session", func(t *testing.T) {
 			t.Parallel()
-			controller := vetoController(2)
-			tc.change(controller)
-			result, frames, session, ctx := invokeHold(t, controller, "controller-720", holdDuration("36"), holdSetpoint("29415"), holdState("on"))
-			// A state that is neither running nor none leaves no hold fact.
-			if got := factText(t, ctx, session, "thermal.hold.state"); tc.name == "away state" && len(got) != 0 {
-				t.Fatalf("hold state %v", got)
-			}
-			writes := writeFramesOf(frames)
-			// A rejected frame may be repeated by the transport.
-			writes = slices.CompactFunc(writes, bytes.Equal)
-			if result.KernelOutcome != tc.outcome || len(writes) != tc.writes {
-				t.Fatalf("result %+v, frames %x", result, frames)
-			}
+			run(t, []scenario{tc})
 		})
 	}
 }
@@ -266,7 +333,7 @@ func TestSetHoldStaysOfferedAcrossStatePolls(t *testing.T) {
 			start := time.Now().Add(-10 * time.Minute)
 			var elapsed time.Duration
 			poller.nowFn = func() time.Time { return start.Add(elapsed) }
-			session, _ := startSettingPoller(t, ctx, wire, poller, family, selectedZone)
+			session := startHoldSession(t, ctx, wire, poller, family)
 			for poll := 1; poll <= 4; poll++ {
 				elapsed = time.Duration(poll) * poller.stateInterval
 				before := len(wire.sentFrames())

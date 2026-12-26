@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [replay, owner, rest]
+        part: [replay, owner, owner-intensive, rest]
     steps:
       - name: Scope git config to this job
         run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"

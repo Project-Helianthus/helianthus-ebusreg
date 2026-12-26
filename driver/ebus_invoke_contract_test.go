@@ -230,7 +230,7 @@ func TestManualInvokeKeepsOneContract(t *testing.T) {
 	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 	f.admit(t, 0x31, 0x36)
 	legacy := strings.Split(manualWrite, `,"intent"`)[0] + "}"
-	typed := semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
+	typed := f.invokeMember()
 	ctx := context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), typed)
 	for _, tc := range []struct{ name, args, code, message string }{
 		{"missing intent", legacy, "INVALID_ARGUMENT", "invalid intent"},
@@ -262,6 +262,8 @@ func TestManualInvokeKeepsOneContract(t *testing.T) {
 			vary.change(&other)
 			ctx := context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), other)
 			requireManualError(t, manualCall(t, f, ctx, legacy), "INVALID_ARGUMENT", "invalid intent")
+			requireManualFrames(t, f)
+			requireManualError(t, manualCall(t, f, WithTypedInvoke(context.Background(), other), legacy), "INVALID_ARGUMENT", "invalid intent")
 			requireManualFrames(t, f)
 		})
 	}

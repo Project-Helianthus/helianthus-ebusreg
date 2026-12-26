@@ -241,14 +241,20 @@ func (f *methodFixture) call(t *testing.T, method, arguments string) any {
 	return callFixtureMethod(t, f.registry.methods[method], method, arguments)
 }
 
-// recordedMethod selects the handler for the old field recording. The typed invoke
-// handler has no host binding in this fixture's runtime.
+func (f *methodFixture) invokeMember() semdriver.MemberKey {
+	return semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
+}
+
+// recordedMethod applies the typed call context used by the old fields.
 func (f *methodFixture) recordedMethod(method string) semdriver.NativeMethod {
+	registered := f.registry.methods[method]
 	if method == "invoke" {
-		m := instanceMethods{factory: f.built.factory, key: f.built.key}
-		return m.invokeTyped
+		member := f.invokeMember()
+		return func(ctx context.Context, arguments []byte) ([]byte, error) {
+			return registered(WithTypedInvoke(ctx, member), arguments)
+		}
 	}
-	return f.registry.methods[method]
+	return registered
 }
 
 func callFixtureMethod(t *testing.T, invoke semdriver.NativeMethod, method, arguments string) any {
@@ -334,7 +340,13 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 			retainedCallsFrames(f.built)
 			f.site.mode = recorded.mode
 			for i, arguments := range recorded.arguments {
-				got := callFixtureMethod(t, f.recordedMethod(recorded.method), recorded.method, arguments)
+				var got any
+				if recorded.method == "invoke" {
+					ctx := WithTypedInvoke(context.Background(), f.invokeMember())
+					got = awaitMethodOutcome(t, f.callWithContext(t, ctx, recorded.method, arguments))
+				} else {
+					got = f.call(t, recorded.method, arguments)
+				}
 				want := recordedResult(decodeMethodJSON(t, recorded.results[i]))
 				withoutEntries(t, recorded.method, got)
 				if !reflect.DeepEqual(got, want) {

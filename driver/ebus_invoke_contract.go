@@ -110,11 +110,25 @@ func manualInvokeTimeout(raw any) (time.Duration, error) {
 	return time.Duration(int64(ms)) * time.Millisecond, nil
 }
 
-func (m instanceMethods) invokeContract() semdriver.NativeMethod {
+type typedInvokeContextKey struct{}
+
+// WithTypedInvoke selects the typed argument and result contract for the resolved
+// invoke member. A host uses it when dispatching a typed operation through the tree.
+func WithTypedInvoke(ctx context.Context, member semdriver.MemberKey) context.Context {
+	return context.WithValue(ctx, typedInvokeContextKey{}, member)
+}
+
+func (m instanceMethods) invokeContract(root semdriver.NodeRef) semdriver.NativeMethod {
+	member := semdriver.MemberKey{
+		Namespace: semdriver.NamespaceID(Kind), Instance: m.key, Node: semdriver.NodeID(root.ID), Local: "invoke",
+	}
 	replays := invokeReplays{entries: map[string]*invokeReplay{}}
 	return func(ctx context.Context, data []byte) ([]byte, error) {
 		if ctx == nil {
 			ctx = context.Background()
+		}
+		if typed, _ := ctx.Value(typedInvokeContextKey{}).(semdriver.MemberKey); typed == member {
+			return m.invokeTyped(ctx, data)
 		}
 		result, err := m.invokeManual(ctx, &replays, data)
 		if err != nil {

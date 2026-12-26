@@ -27,6 +27,8 @@ const (
 // catches: opcode, group, instance and register move a frame off the expected
 // bytes; the value width changes the frame length; the circuit type admits a
 // circuit that is not a heating circuit; the reply decides the returned value.
+// The attribute byte of a reply decides nothing about a write, and a reply for
+// another register admits none.
 func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 	heating, fixed := uint16(1), uint16(2)
 	type vector struct {
@@ -36,6 +38,7 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 		flags                 byte
 		result, err           string
 		frames                int
+		otherRegister         bool
 	}
 	delay := func(name, value, payload, result string) vector {
 		return vector{name: name, operation: frostDelayOperation, args: `{"value":"` + value + `"}`,
@@ -69,9 +72,12 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 	differs.readback, differs.err = "0500", "B524 configuration readback mismatch"
 	short := mode("mode readback of one byte", "1", "0100", "")
 	short.readback, short.err = "01", "B524 configuration write sent, readback unverified"
-	readOnly := refused(delay("", "4", "0400", ""), "register without the write attribute")
-	readOnly.flags, readOnly.err, readOnly.frames = 1, errControllerConfigRoute.Error(), 1
-	vectors = append(vectors, differs, short, readOnly)
+	clearDelay := delay("delay with a clear write attribute", "4", "0400", `{"success":true,"value":4}`)
+	clearMode := mode("mode with a clear write attribute", "1", "0100", `{"success":true,"value":1}`)
+	clearDelay.flags, clearMode.flags = 1, 1
+	other := refused(delay("", "4", "0400", ""), "reply for another register")
+	other.otherRegister, other.err, other.frames = true, errControllerConfigRoute.Error(), 1
+	vectors = append(vectors, differs, short, clearDelay, clearMode, other)
 
 	for _, v := range vectors {
 		t.Run(v.name, func(t *testing.T) {
@@ -93,7 +99,11 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 				case bytes.Equal(data, write):
 					return []byte{0}
 				case bytes.Equal(data, read):
-					return append([]byte{v.flags, write[2], write[4], write[5]}, readback...)
+					register := write[4]
+					if v.otherRegister {
+						register++
+					}
+					return append([]byte{v.flags, write[2], register, write[5]}, readback...)
 				default:
 					return nil
 				}
@@ -129,8 +139,8 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 			case v.err == "" && (err != nil || string(result) != v.result):
 				t.Fatalf("result %s, %v, frames %x", result, err, sent)
 			}
-			// The first read learns the write attribute, then the write and the
-			// readback follow. A refused command sends none of them.
+			// The first read shows that the controller answers for the register,
+			// then the write and the readback follow. A refused command sends none of them.
 			want := [][]byte{read, write, read}[:v.frames]
 			if !slices.EqualFunc(sent, want, bytes.Equal) {
 				t.Fatalf("frames %x, want %x", sent, want)

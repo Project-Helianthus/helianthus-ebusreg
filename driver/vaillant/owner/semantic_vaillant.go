@@ -163,6 +163,7 @@ type vaillantSemanticPoller struct {
 	mu                                    sync.Mutex
 	dhwThermal                            dhwThermalState
 	controllerThermal                     controllerThermalState
+	refrigerantThermal                    refrigerantThermalState
 	thermalPrograms                       thermalProgramState
 	controllerWriteWitnesses              map[input.B524Selector]controllerWriteWitness
 	thermalBindingWitnesses               map[thermalBindingPosition]registry.QualifiedIdentityWitness

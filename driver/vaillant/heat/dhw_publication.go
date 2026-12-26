@@ -27,6 +27,8 @@ type DHWReading struct {
 	// SetpointLimits is nil when the controller states no range.
 	SetpointExecutor semdriver.Executor
 	SetpointLimits   *semdriver.ValueLimits
+	// PumpSerial names the heat pump of a refrigerant or compressor reading.
+	PumpSerial string
 }
 
 type publishedDHW struct {

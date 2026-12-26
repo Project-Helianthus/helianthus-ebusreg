@@ -9,6 +9,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
@@ -131,6 +132,9 @@ func (p *vaillantSemanticPoller) thermalDHWHeatSources(draft thermalDraft, state
 			FreshFor: sample.fresh, RetainFor: p.dhwStaleTTL,
 		}
 		if sample.pump {
+			// A refrigerant reply is fresh for one cycle, and a fact is retained
+			// longer than it is fresh.
+			reading.RetainFor = max(reading.RetainFor, 2*thermal.RefrigerantCycle)
 			pumps = append(pumps, reading)
 		} else {
 			boilers = append(boilers, heat.DHWBoilerDemand{DHWReading: reading, Demand: sample.demand})

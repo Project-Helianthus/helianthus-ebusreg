@@ -130,10 +130,19 @@ func (a *Acquisition) setRegisterConfig(ctx context.Context, scope string, field
 	if err != nil {
 		return registerWriteRefused(err)
 	}
+	if spec.Group() == localCircuits.group && spec.Addr() == circuitFrostProtectionMode && !a.heatingCircuit(byte(index)) {
+		return registerWriteRefused(fmt.Errorf("%s is documented for heating circuits only: %w", fieldName, ebuserrors.ErrInvalidPayload))
+	}
 	if err := a.writeRegister(ctx, source, spec, byte(index), payload); err != nil {
 		return registerWriteRefused(err)
 	}
 	return ConfigWriteResult{Success: true}
+}
+
+func (a *Acquisition) heatingCircuit(instance byte) bool {
+	a.poller.mu.Lock()
+	defer a.poller.mu.Unlock()
+	return activeHeatingCircuit(a.poller.circuits[instance])
 }
 
 func registerWriteRefused(err error) ConfigWriteResult {

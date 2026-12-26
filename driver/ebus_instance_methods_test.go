@@ -42,7 +42,8 @@ type methodSite struct {
 	records map[byte][]byte
 	hold    func(protocol.Frame)
 	// route runs before the router hands a request of the instance to the bus.
-	route func()
+	route        func()
+	routeContext func(context.Context)
 }
 
 func (s *methodSite) reply(frame protocol.Frame) []byte {
@@ -241,7 +242,7 @@ func (f *methodFixture) call(t *testing.T, method, arguments string) any {
 	if invoke == nil {
 		t.Fatalf("the instance root node has no method %s", method)
 	}
-	raw, err := invoke(context.Background(), []byte(arguments))
+	raw, err := invoke(f.typedMethodContext(method), []byte(arguments))
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, arguments, err)
 	}
@@ -570,7 +571,7 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	}
 	refuse := func(method, name string, arguments []byte) {
 		t.Helper()
-		if result, err := f.registry.methods[method](context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
+		if result, err := f.registry.methods[method](f.typedMethodContext(method), arguments); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s %s = %s, %v, want an error naming %q", method, arguments, result, err, name)
 		}
 	}
@@ -841,9 +842,23 @@ func awaitMethodStep(t *testing.T, step string, done <-chan struct{}) {
 	}
 }
 
+func (f *methodFixture) typedMethodContext(method string) context.Context {
+	if method != "invoke" {
+		return context.Background()
+	}
+	member := semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
+	return context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), member)
+}
+
 func (f *methodFixture) callThroughTree(t *testing.T, method, arguments string) <-chan tree.Outcome {
 	t.Helper()
+	return f.callWithContext(t, f.typedMethodContext(method), method, arguments)
+}
+
+func (f *methodFixture) callWithContext(t *testing.T, ctx context.Context, method, arguments string) <-chan tree.Outcome {
+	t.Helper()
 	cut, listed := f.rootMethods(t)
+	t.Cleanup(func() { closeMethodCut(t, cut) })
 	at := slices.IndexFunc(listed, func(d tree.Descriptor) bool { return d.Local == method })
 	if at < 0 {
 		t.Fatalf("the instance root node does not list %s", method)
@@ -855,7 +870,7 @@ func (f *methodFixture) callThroughTree(t *testing.T, method, arguments string) 
 	done := make(chan tree.Outcome, 1)
 	go func() {
 		var outcome tree.Outcome
-		receipt, err := f.tree.Call(context.Background(), prepared, tree.CallOptions{})
+		receipt, err := f.tree.Call(ctx, prepared, tree.CallOptions{})
 		if err == nil {
 			outcome, err = f.tree.Outcome(context.Background(), receipt.ID)
 		}

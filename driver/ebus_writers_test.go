@@ -384,6 +384,9 @@ func (b siteRouterBus) Send(ctx context.Context, frame protocol.Frame) (*protoco
 	if b.site.route != nil {
 		b.site.route()
 	}
+	if b.site.routeContext != nil {
+		b.site.routeContext(ctx)
+	}
 	return b.Bus.Send(ctx, frame)
 }
 

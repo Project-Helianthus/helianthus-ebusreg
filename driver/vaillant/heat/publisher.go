@@ -163,7 +163,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		carried := omitCommittedOperatorLinks(carryOperatorLinks(links, pending), pending, committedLinks)
 		batch.IdentityLinkUpserts = carried
 		upserts = append([]semreg.IdentityLink(nil), carried...)
-		published = publishedResources(statement, index, batch.ResourceUpserts, carried, committedLinks)
+		published = publishedResources(statement, index, batch.ResourceUpserts, carried, pending, committedLinks)
 		generatorFault = p.stageGeneratorFault(batch, statement.GeneratorFault, published.Boiler, generator, generatorBinding, carried, committedLinks)
 		if faultOnly {
 			return

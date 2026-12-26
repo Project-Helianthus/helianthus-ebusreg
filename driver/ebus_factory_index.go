@@ -110,8 +110,8 @@ vaillant/heat/feeds_zone.go K7oHNxjKWBbgJvFbH3n3FpN+ksw7H88+0Q16pThQAz0 ZoneFeed
 vaillant/heat/heat_generator_fault.go 5s8VQCzd9/xvNnzS9HVUJj3NHtBPUEbIGE1damu+hnM
 vaillant/heat/held_records.go lQWLH2u/lQLMPiOVYaqUP3ySDWEsk5nnu8Iw+ksL78I
 vaillant/heat/program_publication.go UXGGK56ldVk6gbEoazF6UauRW1VtNDQ9/mnF6pV4e+U programWeekdays
-vaillant/heat/published_resources.go Mk+GUbdLNFvpmXZBSkBB/ptI9+ZJ1fbCWcvFx1vSxD8
-vaillant/heat/publisher.go mUQCGWeImAkX9FG9slHeG4kHcqEiTDsnmnkbisRPvzs
+vaillant/heat/published_resources.go 6JLav3Jw+c/nFeDR07vw5jE8wG30ykTj1qZSv7GhbQg
+vaillant/heat/publisher.go sfTI5/oexbUW2pKCBe7TCNXi78qzLsXfBmUVSJ8V0NA
 vaillant/heat/relations.go gzoKpirg1OIjclM3Utm/UER8kyWBaZT0EC5RbktUpuY
 vaillant/heat/resources.go 5FvAEHCIw0P8dKgcBNtmWg+4Hq9s5oArks219ZzupFU DeviceResource
 vaillant/heat/zone_settings.go 0oiVtDAHA3dbYJ4p+LN0dEB1H+zEMGftUVwgsJlBUw0 zoneSettingKinds

@@ -39,7 +39,7 @@ func (p *Publisher) notePublishedResources(published PublishedResources) {
 	p.published = published
 }
 
-func publishedResources(statement Statement, index graphIndex, resources []semreg.Resource, carried []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) PublishedResources {
+func publishedResources(statement Statement, index graphIndex, resources []semreg.Resource, carried, pending []semreg.IdentityLink, committed map[semreg.NativeBindingID]semreg.ResourceID) PublishedResources {
 	effective := func(resource semreg.ResourceID) semreg.ResourceID {
 		bindings := []semreg.NativeBindingID{semreg.NativeBindingID("binding." + string(resource))}
 		if resource == index.root {
@@ -78,6 +78,10 @@ func publishedResources(statement Statement, index graphIndex, resources []semre
 	generator, _, resolved := DeviceResource(statement, false)
 	if resolved && slices.ContainsFunc(resources, func(row semreg.Resource) bool { return row.ResourceID == generator }) {
 		published.Boiler = effective(generator)
+		// A binding added for the fault alone must respect the operator's link on the boiler root.
+		if root := rootBinding(generator); generator == index.root && len(statement.BoilerCeilings) == 0 && linkKnown(root, pending, committed) {
+			published.Boiler = effectiveResource(root, carried, committed)
+		}
 	}
 	return published
 }

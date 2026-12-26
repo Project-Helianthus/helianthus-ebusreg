@@ -113,6 +113,7 @@ func (p *vaillantSemanticPoller) refreshHeatGeneratorFault() {
 		return
 	}
 	statement := p.thermalStatement(draft)
+	statement.BoilerCeilings = p.thermalBoilerCeilings(session, draft, statement)
 	statement.GeneratorFault = p.thermalBoilerFault(draft.boilerAddress, statement.GeneratorSerial)
 	if err := publisher.PublishHeatGeneratorFault(ctx, session, statement); err != nil {
 		log.Printf("semantic_heat_generator_fault_refresh_failed err=%v", err)

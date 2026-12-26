@@ -79,6 +79,67 @@ func TestHeatGeneratorFaultSharesTheBoilerBindingAndWithdrawsIndependently(t *te
 	}
 }
 
+func TestHeatGeneratorFaultRespectsTheBoilerRootOperatorLink(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct {
+		name        string
+		state       semreg.LinkState
+		destination semreg.ResourceID
+	}{
+		{"committed rebind", semreg.LinkQualified, "resource.generator.operator-selected"},
+		{"pending withdrawal", semreg.LinkWithdrawn, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, s := &Publisher{}, &recordingSession{}
+			statement := Statement{GeneratorPresent: true, GeneratorSerial: "synthetic-boiler"}
+			generator := testID("generator", "", statement.GeneratorSerial)
+			binding := testBinding(generator)
+			operator := semreg.IdentityLink{AssetID: "asset.thermal.fixed", BindingID: binding, State: test.state,
+				Revision: "2", Basis: []semreg.EvidenceRef{testEvidenceRef("operator")}}
+			rootLink := func(bindings []semreg.NativeBinding) []semreg.IdentityLink {
+				for _, current := range bindings {
+					if current.BindingID == binding {
+						return []semreg.IdentityLink{operator}
+					}
+				}
+				return nil
+			}
+			if test.destination != "" {
+				operator.Resource = &test.destination
+				s.links = rootLink
+			}
+			publishTo(t, p, s, statement)
+			if test.destination != "" && p.PublishedResources().Boiler != test.destination {
+				t.Fatalf("initial boiler resource = %q, want %q", p.PublishedResources().Boiler, test.destination)
+			}
+			at := time.Unix(500, 0)
+			statement.GeneratorFault = &HeatGeneratorFault{Symbol: "present", Reply: []byte{25, 0}, ClockStart: at,
+				ReceivedAt: at, EvaluatedAt: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute}
+			var withdrawals []semreg.CandidateID
+			if test.state == semreg.LinkWithdrawn {
+				publishTo(t, p, s, statement)
+				initial := s.staged[len(s.staged)-1]
+				if len(initial.FactUpserts) != 1 || p.PublishedResources().Boiler != generator {
+					t.Fatalf("initial fault upserts = %v, boiler = %q", initial.FactUpserts, p.PublishedResources().Boiler)
+				}
+				withdrawals = []semreg.CandidateID{initial.FactUpserts[0].CandidateID}
+				s.links = rootLink
+			} else {
+				s.links = nil
+			}
+			if err := p.PublishHeatGeneratorFault(ctx, s, statement); err != nil {
+				t.Fatal(err)
+			}
+			change := s.staged[len(s.staged)-1]
+			if p.PublishedResources().Boiler != test.destination || len(change.FactUpserts) != 0 ||
+				!slices.Equal(change.FactWithdrawals, withdrawals) {
+				t.Fatalf("boiler = %q, want %q, fault upserts = %d, withdrawals = %v, want %v",
+					p.PublishedResources().Boiler, test.destination, len(change.FactUpserts), change.FactWithdrawals, withdrawals)
+			}
+		})
+	}
+}
+
 func TestHeatGeneratorFaultRetriesARefusedWithdrawal(t *testing.T) {
 	ctx := context.Background()
 	p := &Publisher{}

@@ -180,6 +180,9 @@ const (
 	b555OpcodeTimerRead  = byte(0xA5)
 	b555OpcodeTimerWrite = byte(0xA6)
 
+	// b555StatusUnavailable is the status of a program the controller does not offer.
+	b555StatusUnavailable = byte(0x03)
+
 	b555HCHeating = byte(0x00)
 	b555HCCooling = byte(0x01)
 	b555HCDHW     = byte(0x02)

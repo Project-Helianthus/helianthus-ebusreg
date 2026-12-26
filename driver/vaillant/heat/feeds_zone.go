@@ -52,9 +52,8 @@ func ZoneFeeds() []Feed {
 		{
 			ID: "zone.cooling_mode", Subject: "zone", Group: 0x03, Register: 0x0001,
 			InstanceMin: min, InstanceMax: max, NativeName: "cooling_zone_operating_mode",
-			Conversion: "symbol", Grade: "Hypothesis",
+			Element: "thermal.mode.zone_cooling", Conversion: "symbol", Grade: "Hypothesis",
 			Families: families, SourceRank: sourceRankPrimary,
-			Gap: "cooling mode is separate from the heating zone mode",
 			Codes: map[string][]FeedCode{
 				"controller-700": {
 					{Value: 0, Label: "Off", Token: "off"},
@@ -63,7 +62,7 @@ func ZoneFeeds() []Feed {
 				},
 				"controller-720": {
 					{Value: 0, Label: "Off", Token: "off"},
-					{Value: 1, Label: "TimeControlled"},
+					{Value: 1, Label: "TimeControlled", Token: "auto"},
 					{Value: 2, Label: "Manual"},
 				},
 			},

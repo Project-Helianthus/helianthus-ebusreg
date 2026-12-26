@@ -51,6 +51,14 @@ func (a *Acquisition) RunRefreshStep(ctx context.Context, name string) error {
 	// The idle pass takes the poll lock for each read, as under the scheduler.
 	if name == "idle" {
 		a.poller.runIdle(ctx)
+		// A stepped host has no refrigerant task: its idle step reads the
+		// refrigerant registers when their cycle is due.
+		unlock, ok := a.poller.LockPollResumed(ctx)
+		if !ok {
+			return ctx.Err()
+		}
+		defer unlock()
+		a.poller.refreshDueRefrigerant(ctx)
 		return ctx.Err()
 	}
 	refresh, err := a.refreshStep(name)

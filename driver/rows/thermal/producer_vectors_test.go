@@ -28,14 +28,14 @@ func TestB524CombinedProducerVectors(t *testing.T) {
 		fact, symbol    string
 		number          semreg.Decimal
 	}{
-		{group: 3, instance: 1, register: 0x01, code: &off, name: "cooling_zone_operating_mode", native: "Off"},
+		{group: 3, instance: 1, register: 0x01, code: &off, name: "cooling_zone_operating_mode", fact: "thermal.mode.zone_cooling", symbol: "off"},
 		{group: 3, instance: 1, register: 0x06, code: &auto, name: "heating_zone_operating_mode", fact: "thermal.mode.zone", symbol: "auto"},
 		{group: 3, instance: 1, register: 0x15, text: "18", name: "cooling_zone_room_effective_temperature_setpoint", native: "18"},
 		{group: 3, instance: 1, register: 0x23, text: "21", name: "cooling_zone_room_manual_temperature_setpoint", fact: "thermal.setpoint.occupied_cooling", number: semreg.Decimal{Coefficient: "29415", Exponent10: -2}},
 		{group: 1, register: 0x08, text: "48", name: "dhw_flow_temperature_setpoint", native: "48"},
 		{group: 0, register: 0x47, text: "1", name: "emergency_operation_active", native: "1"},
-		{group: 0, register: 0x9f, text: "46", name: "heating_cylinder_top_temperature", native: "46"},
-		{group: 0, register: 0xa0, text: "37", name: "heating_cylinder_bottom_temperature", native: "37"},
+		{group: 0, register: 0x9f, text: "46", name: "heating_cylinder_top_temperature", fact: "thermal.measurement.store_top_temperature", number: semreg.Decimal{Coefficient: "31915", Exponent10: -2}},
+		{group: 0, register: 0xa0, text: "37", name: "heating_cylinder_bottom_temperature", fact: "thermal.measurement.store_bottom_temperature", number: semreg.Decimal{Coefficient: "31015", Exponent10: -2}},
 		{group: 8, register: 5, text: "32", name: "differential_control_sensor_1_temperature", native: "32"},
 		{group: 8, register: 6, text: "29", name: "differential_control_sensor_2_temperature", native: "29"},
 	} {
@@ -85,8 +85,8 @@ func TestB524CombinedProducerVectors(t *testing.T) {
 			}
 		}
 	}
-	if canonical != 2 {
-		t.Fatalf("combined selection has %d canonical facts, want heating mode and manual cooling setpoint", canonical)
+	if canonical != 5 {
+		t.Fatalf("combined selection has %d canonical facts, want both modes, the manual cooling setpoint and both buffer temperatures", canonical)
 	}
 }
 

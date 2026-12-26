@@ -132,11 +132,13 @@ func TestThermalZoneFeed(t *testing.T) {
 			t.Fatal("zone manual became a pack token")
 		}
 		coolingOff := Apply(coolingMode, codeAt(coolingMode, 0, "zone-east", "controller-720", 1))
-		mustNamespace(t, coolingOff, "Off")
+		mustSymbol(t, coolingOff, "thermal.mode.zone_cooling", "off", "thermal.dimension.zone", "zone-east")
 		coolingTimed := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-720", 1))
-		mustProjection(t, coolingTimed, "TimeControlled")
+		mustSymbol(t, coolingTimed, "thermal.mode.zone_cooling", "auto", "thermal.dimension.zone", "zone-east")
 		coolingAuto := Apply(coolingMode, codeAt(coolingMode, 1, "zone-east", "controller-700", 1))
-		mustNamespace(t, coolingAuto, "Auto")
+		mustSymbol(t, coolingAuto, "thermal.mode.zone_cooling", "auto", "thermal.dimension.zone", "zone-east")
+		coolingManual := Apply(coolingMode, codeAt(coolingMode, 2, "zone-east", "controller-720", 1))
+		mustProjection(t, coolingManual, "Manual")
 	})
 
 	t.Run("setpoints that stay native", func(t *testing.T) {
@@ -228,18 +230,19 @@ func TestThermalZoneFeedSources(t *testing.T) {
 		coolOff := Apply(coolingMode, cooling)
 
 		coolingOnly := Select([]Outcome{coolOff})
-		if len(coolingOnly) != 1 || coolingOnly[0].Key.FactID != "" {
+		if len(coolingOnly) != 1 || coolingOnly[0].Key.FactID != "thermal.mode.zone_cooling" {
 			t.Fatalf("cooling-only selection %+v", coolingOnly)
 		}
-		mustNamespace(t, coolingOnly[0], "Off")
+		mustSymbol(t, coolingOnly[0], "thermal.mode.zone_cooling", "off", "thermal.dimension.zone", "zone-east")
 		requireEvidence(t, coolingOnly[0], "code=0", "unit=none", "name=cooling_zone_operating_mode")
 
 		selected := Select([]Outcome{heatAuto, coolOff})
 		kept := fedFor(selected, "thermal.mode.zone")
-		if len(selected) != 2 || len(kept) != 1 {
+		cooled := fedFor(selected, "thermal.mode.zone_cooling")
+		if len(selected) != 2 || len(kept) != 1 || len(cooled) != 1 {
 			t.Fatalf("selected %+v", selected)
 		}
-		mustNamespace(t, selected[0], "Off")
+		mustSymbol(t, cooled[0], "thermal.mode.zone_cooling", "off", "thermal.dimension.zone", "zone-east")
 		mustSymbol(t, kept[0], "thermal.mode.zone", "auto", "thermal.dimension.zone", "zone-east")
 	})
 
@@ -394,8 +397,8 @@ func TestThermalDhwFeed(t *testing.T) {
 	flow := mustFeed(t, feeds, "dhw.flow_setpoint")
 	special := mustFeed(t, feeds, "dhw.special_function")
 	mode := mustFeed(t, feeds, "dhw.mode")
-	top := mustFeed(t, feeds, "store.top_native")
-	bottom := mustFeed(t, feeds, "store.bottom_native")
+	top := mustFeed(t, feeds, "store.buffer_top")
+	bottom := mustFeed(t, feeds, "store.buffer_bottom")
 	first := mustFeed(t, feeds, "store.differential_1")
 	second := mustFeed(t, feeds, "store.differential_2")
 
@@ -436,16 +439,17 @@ func TestThermalDhwFeed(t *testing.T) {
 	if timed.NativeText != "TimeControlled" {
 		t.Fatalf("family 720 code 1 native label = %q", timed.NativeText)
 	}
-	for _, row := range []Feed{top, bottom, first, second} {
+	mustQuantity(t, Apply(top, textAt(top, "40", "buffer", "controller-700", 0)),
+		"thermal.measurement.store_top_temperature", "thermal.dimension.thermal_store", "buffer", "31315", -2, "unit.kelvin")
+	mustQuantity(t, Apply(bottom, textAt(bottom, "41", "buffer", "controller-700", 0)),
+		"thermal.measurement.store_bottom_temperature", "thermal.dimension.thermal_store", "buffer", "31415", -2, "unit.kelvin")
+	for _, row := range []Feed{first, second} {
 		got := Apply(row, textAt(row, "40", "store-candidate", row.Families[0], 0))
 		mustNamespace(t, got, "40")
 		if got.Key.FactID == "thermal.measurement.store_temperature" || got.Value != nil {
 			t.Fatalf("%s published a store temperature", row.ID)
 		}
 		requireEvidence(t, got, "unit=°C", "name="+row.NativeName)
-	}
-	if Apply(top, textAt(top, "40", "store-candidate", "controller-700", 0)).NativeText == Apply(bottom, textAt(bottom, "41", "store-candidate", "controller-700", 0)).NativeText {
-		t.Fatal("top and bottom readings collapsed")
 	}
 }
 
@@ -778,16 +782,12 @@ func TestThermalHeatPumpFeed(t *testing.T) {
 	if condensingGot.Value != nil || condensingGot.Grade != "Unknown" {
 		t.Fatal("condensing temperature published kelvin")
 	}
-	evaporatingGot := Apply(evaporating, textAt(evaporating, "5", "refrigerant-east", "heat-pump", 0))
-	mustNamespace(t, evaporatingGot, "5")
-	if evaporatingGot.Value != nil || evaporatingGot.Key.FactID != "thermal.measurement.refrigerant_evaporating_temperature" {
-		t.Fatal("evaporating temperature published kelvin")
-	}
-	speedGot := Apply(speed, textAt(speed, "1200", "compressor-east", "heat-pump", 0))
-	mustNamespace(t, speedGot, "1200")
-	if speedGot.Value != nil || speedGot.Key.FactID == "thermal.measurement.compressor_speed" {
-		t.Fatal("compressor speed invented a unit")
-	}
+	mustQuantity(t, Apply(evaporating, textAt(evaporating, "5", "refrigerant-east", "heat-pump", 0)),
+		"thermal.measurement.refrigerant_evaporating_temperature", "thermal.dimension.refrigerant_circuit",
+		"refrigerant-east", "27815", -2, "unit.kelvin")
+	mustQuantity(t, Apply(speed, textAt(speed, "58.7", "compressor-east", "heat-pump", 0)),
+		"thermal.measurement.compressor_speed", "thermal.dimension.compressor",
+		"compressor-east", "587", -1, "unit.reciprocal_second")
 	stateGot := Apply(state, codeAt(state, 1, "generator-east", "heat-pump", 0))
 	mustNamespace(t, stateGot, "")
 	if stateGot.Key.FactID == "thermal.status.heat_generator_operation" || stateGot.Value != nil {
@@ -970,7 +970,6 @@ func TestRefrigerantPressureFeedsAreNativeOnly(t *testing.T) {
 	}{
 		{"heatpump.high_pressure", "14 00", "refrigerant_high_pressure", "1.5", sourceRankPrimary},
 		{"heatpump.low_pressure", "15 00", "refrigerant_low_pressure", "0.4", sourceRankPrimary},
-		{"heatpump.high_pressure_interface", "54 02 00 6A 09", "refrigerant_high_pressure", "1.7", sourceRankSecondary},
 	} {
 		t.Run(vector.id, func(t *testing.T) {
 			feed := mustFeed(t, feeds, vector.id)

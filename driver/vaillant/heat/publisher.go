@@ -1,5 +1,6 @@
 // Package heat publishes one thermal graph for a controller, or for a heat
-// generator when no controller is present. The graph is resources and
+// generator when no controller is present, or for a heat pump when neither is
+// present. The graph is resources and
 // relations. Feeds and writes belong to later slices.
 package heat
 
@@ -7,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -25,6 +27,7 @@ type Publisher struct {
 	dhwSetpoint       dhwSettingPublication
 	dhwSources        []semdriver.SourceRef
 	controllerFacts   map[semreg.CandidateID]publishedDHW
+	programFacts      map[semreg.CandidateID]publishedDHW
 	zoneExecutors     map[semreg.CapabilityInstanceID]settingExecutorRegistration
 	zoneCapabilities  map[zoneSettingRef]semreg.CapabilityInstance
 	qualifiedSettings map[semreg.NativeBindingID]semreg.Uint64
@@ -72,7 +75,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if session == nil || session.Publisher() == nil {
 		return false, errors.New("heat: nil session publisher")
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.boiler.facts) == 0 {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 {
 		p.notePublishedResources(PublishedResources{})
 		return false, nil
 	}
@@ -93,7 +96,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var buildErr error
 	var pending []semreg.IdentityLink
 	var upserts []semreg.IdentityLink
-	var dhw, controllerFacts map[semreg.CandidateID]publishedDHW
+	var dhw, controllerFacts, programFacts map[semreg.CandidateID]publishedDHW
 	var settings map[zoneSettingKey]managedSetting
 	var capabilities map[zoneSettingRef]semreg.CapabilityInstance
 	var published PublishedResources
@@ -109,18 +112,14 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		if !ok {
 			dhw, dhwWrites = p.stageDHW(batch, index, "", nil, dhwSources{}, semdriver.NodeRef{}, semreg.PromotionUnpromoted)
 			controllerFacts = p.stageControllerFacts(batch, index, nil, nil, nil, nil)
+			programFacts = p.stageProgramFacts(batch, index, nil, nil, nil)
 			capabilities = p.stageZoneCapabilities(batch, nil)
 			boiler = p.boiler.stage(batch, nil, nil, "", "")
 			sortSettingChanges(batch)
 			return
 		}
 		if batch.Sequence == "1" {
-			batch.SourceUpserts = []semreg.SourceDescriptor{{
-				SourceID: source, SourceEpochID: epoch, ProtocolID: "ebus.native",
-				ProfileID: "ebusreg.vaillant.thermal", ProfileVersion: "1",
-				RegistryEvidence: evidenceRef(index.rootEvidence), StartedAt: batch.ObservedAt,
-				State: semreg.SourceCurrent, Revision: "1",
-			}}
+			batch.SourceUpserts = []semreg.SourceDescriptor{thermalSource(batch, evidenceRef(index.rootEvidence))}
 		}
 		binding := rootBinding(index.root)
 		stamp := originStamp{source: &source, epoch: &epoch, binding: &binding}
@@ -128,11 +127,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		if buildErr != nil {
 			return
 		}
-		batch.BindingUpserts = []semreg.NativeBinding{{
-			BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID,
-			SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration,
-			NativeResource: evidenceRef(index.rootEvidence), State: semreg.BindingCurrent, Revision: "1",
-		}}
+		batch.BindingUpserts = []semreg.NativeBinding{thermalRootBinding(batch, binding, evidenceRef(index.rootEvidence))}
 		root := index.root
 		links := []semreg.IdentityLink{{
 			AssetID: batch.AssetID, BindingID: binding, State: semreg.LinkCandidate,
@@ -141,6 +136,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		observed := statementDHWSources(statement)
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings, observed)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		appendPumpBindings(batch, &links, index, statement.PumpReadings)
+		appendProgramBindings(batch, &links, index, statement.Programs)
 		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
 		sort.Slice(batch.BindingUpserts, func(i, j int) bool {
@@ -164,7 +161,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			readings, sources = statement.DHWReadings, observed
 		}
 		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, sources, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
-		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
+		facts := slices.Concat(statement.ControllerReadings, statement.PumpReadings)
+		controllerFacts = p.stageControllerFacts(batch, index, facts, carried, committedLinks, settings)
+		programFacts = p.stageProgramFacts(batch, index, statement.Programs, carried, committedLinks)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)
 		sortSettingChanges(batch)
@@ -206,11 +205,31 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.dhw = dhw
 	p.commitDHWSettings(dhwWrites)
 	p.controllerFacts = controllerFacts
+	p.programFacts = programFacts
 	p.commitZoneSettings(settings, capabilities)
 	p.qualifiedSettings = qualified
 	boiler.commit(&p.boiler)
 	committed = true
 	return false, nil
+}
+
+// thermalSource describes the source of a batch, which its first batch declares.
+func thermalSource(batch *semreg.PublicationBatch, evidence semreg.EvidenceRef) semreg.SourceDescriptor {
+	return semreg.SourceDescriptor{
+		SourceID: batch.SourceID, SourceEpochID: batch.SourceEpochID, ProtocolID: "ebus.native",
+		ProfileID: "ebusreg.vaillant.thermal", ProfileVersion: "1",
+		RegistryEvidence: evidence, StartedAt: batch.ObservedAt,
+		State: semreg.SourceCurrent, Revision: "1",
+	}
+}
+
+// thermalRootBinding is the current binding of the root resource.
+func thermalRootBinding(batch *semreg.PublicationBatch, binding semreg.NativeBindingID, evidence semreg.EvidenceRef) semreg.NativeBinding {
+	return semreg.NativeBinding{
+		BindingID: binding, AssetID: batch.AssetID, SourceID: batch.SourceID,
+		SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration,
+		NativeResource: evidence, State: semreg.BindingCurrent, Revision: "1",
+	}
 }
 
 func (p *Publisher) commitZoneSettings(settings map[zoneSettingKey]managedSetting, capabilities map[zoneSettingRef]semreg.CapabilityInstance) {

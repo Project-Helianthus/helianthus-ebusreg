@@ -20,8 +20,8 @@ func PumpFeeds() []Feed {
 		{
 			ID: "heatpump.high_pressure_interface", Subject: "refrigerant", Selector: "54 02 00 6A 09",
 			InstanceMin: min, InstanceMax: max, NativeName: "refrigerant_high_pressure", NativeUnit: "bar",
-			Conversion: "namespace", Grade: "Hypothesis",
-			SourceRank: sourceRankSecondary, Gap: "pressure reference is not stated",
+			Element: "thermal.measurement.refrigerant_high_side_pressure", Conversion: "bar_gauge", Grade: "Hypothesis",
+			SourceRank: sourceRankSecondary,
 		},
 		{
 			ID: "heatpump.condensing", Subject: "refrigerant", Selector: "54 02 00 A6 0E",
@@ -32,14 +32,14 @@ func PumpFeeds() []Feed {
 		{
 			ID: "heatpump.evaporating", Subject: "refrigerant", Selector: "54 02 00 A7 0E",
 			InstanceMin: min, InstanceMax: max, NativeName: "refrigerant_evaporation_temperature", NativeUnit: "°C",
-			Element: "thermal.measurement.refrigerant_evaporating_temperature", Conversion: "celsius", Grade: "Unknown",
-			SourceRank: sourceRankPrimary, Hold: "evaporation codec is not stated",
+			Element: "thermal.measurement.refrigerant_evaporating_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "heatpump.compressor_speed", Subject: "compressor", Selector: "54 02 00 0D 0A",
-			InstanceMin: min, InstanceMax: max, NativeName: "compressor_speed",
-			Conversion: "namespace", Grade: "Unknown", SourceRank: sourceRankPrimary,
-			Gap: "compressor speed name is not final and no unit is stated",
+			InstanceMin: min, InstanceMax: max, NativeName: "compressor_speed", NativeUnit: "rev/s",
+			Element: "thermal.measurement.compressor_speed", Conversion: "per_second", Grade: "Hypothesis",
+			SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "heatpump.compressor_state", Subject: "generator", Selector: "E4 00",

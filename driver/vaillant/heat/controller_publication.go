@@ -7,12 +7,13 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
-var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds(), OverrunFeeds())
+var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds(), OverrunFeeds(), sensorStoreFeeds(), PumpFeeds())
 
 // ControllerFactRead identifies B524 reads that can feed a thermal fact.
 func ControllerFactRead(reading Reading) bool {
 	for _, feed := range controllerFeeds {
-		if isControllerFact(feed) && feed.Group == reading.Group && feed.Register == reading.Register &&
+		// A feed with a selector is not a B524 register of the controller.
+		if isControllerFact(feed) && feed.Selector == "" && feed.Group == reading.Group && feed.Register == reading.Register &&
 			reading.Instance >= feed.InstanceMin && reading.Instance <= feed.InstanceMax {
 			return true
 		}
@@ -39,10 +40,14 @@ func isControllerFact(feed Feed) bool {
 
 func appendControllerBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading, zones, circuits []byte) {
 	for _, reading := range readings {
-		if reading.Group == 0 && reading.Instance == 0 {
+		// The store sensors are read in group 0 but do not observe the system.
+		if reading.Group == 0 && reading.Instance == 0 && sensorStoreName(reading.Group, reading.Register) == "" {
 			appendPositionedBinding(batch, links, index.system, index.rootEvidence, groupSlot(0, 0))
 			break
 		}
+	}
+	for name, store := range index.sensorStores {
+		appendPositionedBinding(batch, links, store, index.rootEvidence, sensorStoreSlot(name))
 	}
 	for instance, valve := range index.valves {
 		if slices.Contains(zones, instance) && slices.ContainsFunc(readings, func(r DHWReading) bool {
@@ -60,8 +65,32 @@ func appendControllerBindings(batch *semreg.PublicationBatch, links *[]semreg.Id
 	appendThermalBindings(batch, links, index.circuits, index.rootEvidence, 2, circuits)
 }
 
-func controllerReadResource(feed Feed, instance byte, index graphIndex) semreg.ResourceID {
+// appendPumpBindings binds the refrigerant circuit and the compressor of a heat
+// pump once a reading of theirs can feed a fact.
+func appendPumpBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading) {
+	bound := make(map[semreg.ResourceID]bool)
+	for _, reading := range readings {
+		for _, feed := range PumpFeeds() {
+			if !isControllerFact(feed) || !matchesThermalReading(feed, reading) {
+				continue
+			}
+			resource := controllerReadResource(feed, reading, index)
+			if resource == "" || bound[resource] {
+				continue
+			}
+			bound[resource] = true
+			appendPositionedBinding(batch, links, resource, index.rootEvidence, feed.Subject+"/"+reading.PumpSerial)
+		}
+	}
+}
+
+func controllerReadResource(feed Feed, reading DHWReading, index graphIndex) semreg.ResourceID {
+	instance := reading.Instance
 	switch feed.Subject {
+	case "refrigerant":
+		return index.refrigerants[reading.PumpSerial]
+	case "compressor":
+		return index.compressors[reading.PumpSerial]
 	case "system":
 		return index.system
 	case "circuit":
@@ -72,6 +101,8 @@ func controllerReadResource(feed Feed, instance byte, index graphIndex) semreg.R
 		return index.pumps[instance]
 	case "terminal":
 		return index.valves[instance]
+	case "store":
+		return index.sensorStores[sensorStoreName(feed.Group, feed.Register)]
 	default:
 		return ""
 	}
@@ -108,7 +139,7 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 				continue
 			}
 			read := reading
-			resource := controllerReadResource(feed, read.Instance, index)
+			resource := controllerReadResource(feed, read, index)
 			if resource == "" {
 				continue
 			}
@@ -123,7 +154,15 @@ func (p *Publisher) stageControllerFacts(batch *semreg.PublicationBatch, index g
 			if outcome.Status != StatusFed || outcome.Value == nil {
 				continue
 			}
-			candidate := readCandidate(batch, binding, outcome, read, "ebusreg.controller.")
+			clock := "ebusreg.controller."
+			if read.PumpSerial != "" {
+				clock = "ebusreg.heatpump."
+			}
+			candidate := readCandidate(batch, binding, outcome, read, clock)
+			// A reading whose next read got no value is not fresh.
+			if read.Stale {
+				candidate.Quality.Freshness = semreg.FreshnessStale
+			}
 			candidate.Quality.Promotion = p.promotion(binding, resource, links, committedLinks)
 			key := zoneSettingKey{read.Instance, candidate.Key.FactID}
 			setting, managed := settings[key]

@@ -86,7 +86,7 @@ func TestVaillantOwnerSemanticPollScheduleControlledTicks(t *testing.T) {
 			defer cancel()
 			go func() {
 				defer close(done)
-				s.runLoop(ctx, interval, "tick", semanticTaskPriorityMedium, func(context.Context) { called <- struct{}{} })
+				s.runLoop(ctx, interval, "tick", semanticTaskPriorityMedium, func(context.Context) { called <- struct{}{} }, nil)
 			}()
 			if interval <= 0 {
 				scheduleWait(t, done)
@@ -358,13 +358,15 @@ func TestVaillantOwnerSemanticPollScheduleBinding(t *testing.T) {
 	if s.tasks != p.tasks || s.pollMu != &p.pollMu || s.barrier != p.startupBarrier || s.adapter == nil {
 		t.Fatal("runtime ownership wiring changed")
 	}
-	if len(s.initial) != 2 || s.initial[0].key != "refresh_discovery" || s.initial[0].priority != 2 || s.initial[1].key != "refresh_schedules" || s.initial[1].priority != 0 {
+	if len(s.initial) != 3 || s.initial[0].key != "refresh_discovery" || s.initial[0].priority != 2 || s.initial[1].key != "refresh_schedules" || s.initial[1].priority != 0 ||
+		s.initial[2].key != "refresh_heat_pump_refrigerant" || s.initial[2].priority != 0 {
 		t.Fatal("initial tasks changed")
 	}
 	expected := append(scheduleExpectedTasks(),
 		semanticPollTask{key: "refresh_native_heat_pump_load", interval: 5 * time.Second, priority: semanticTaskPriorityLow},
 		semanticPollTask{key: "refresh_native_heat_pump_status", interval: 60 * time.Second, priority: semanticTaskPriorityLow},
 		semanticPollTask{key: "refresh_native_heat_pump_hydraulics", interval: 19 * time.Second, priority: semanticTaskPriorityLow},
+		semanticPollTask{key: "refresh_heat_pump_refrigerant", interval: 60 * time.Second, priority: semanticTaskPriorityLow},
 	)
 	if len(s.recurring) != len(expected) {
 		t.Fatalf("recurring tasks %d", len(s.recurring))
@@ -379,7 +381,7 @@ func TestVaillantOwnerSemanticPollScheduleBinding(t *testing.T) {
 			t.Fatalf("task %s callback changed", got.key)
 		}
 	}
-	for i, fn := range []func(context.Context){p.refreshDiscovery, p.refreshSchedules} {
+	for i, fn := range []func(context.Context){p.refreshDiscovery, p.refreshSchedules, p.refreshDueRefrigerant} {
 		if reflect.ValueOf(s.initial[i].refresh).Pointer() != reflect.ValueOf(fn).Pointer() {
 			t.Fatal("initial callback changed")
 		}

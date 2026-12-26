@@ -7,7 +7,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
-var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds(), OverrunFeeds(), PumpFeeds())
+var controllerFeeds = slices.Concat(SystemFeeds(), CircuitFeeds(), ZoneFeeds(), OverrunFeeds(), sensorStoreFeeds(), PumpFeeds())
 
 // ControllerFactRead identifies B524 reads that can feed a thermal fact.
 func ControllerFactRead(reading Reading) bool {
@@ -40,10 +40,14 @@ func isControllerFact(feed Feed) bool {
 
 func appendControllerBindings(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, index graphIndex, readings []DHWReading, zones, circuits []byte) {
 	for _, reading := range readings {
-		if reading.Group == 0 && reading.Instance == 0 {
+		// The store sensors are read in group 0 but do not observe the system.
+		if reading.Group == 0 && reading.Instance == 0 && sensorStoreName(reading.Group, reading.Register) == "" {
 			appendPositionedBinding(batch, links, index.system, index.rootEvidence, groupSlot(0, 0))
 			break
 		}
+	}
+	for name, store := range index.sensorStores {
+		appendPositionedBinding(batch, links, store, index.rootEvidence, sensorStoreSlot(name))
 	}
 	for instance, valve := range index.valves {
 		if slices.Contains(zones, instance) && slices.ContainsFunc(readings, func(r DHWReading) bool {
@@ -97,6 +101,8 @@ func controllerReadResource(feed Feed, reading DHWReading, index graphIndex) sem
 		return index.pumps[instance]
 	case "terminal":
 		return index.valves[instance]
+	case "store":
+		return index.sensorStores[sensorStoreName(feed.Group, feed.Register)]
 	default:
 		return ""
 	}

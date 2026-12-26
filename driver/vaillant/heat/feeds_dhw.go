@@ -1,7 +1,7 @@
 package heat
 
-// DhwFeeds are the hot-water table rows. Store temperatures are not created
-// from the system or differential sensors: those rows have no cylinder identity.
+// DhwFeeds are the hot-water table rows. The differential sensors name no
+// store, so they stay native.
 func DhwFeeds() []Feed {
 	min, max := singleInstance()
 	families := families700720()
@@ -71,16 +71,28 @@ func DhwFeeds() []Feed {
 			},
 		},
 		{
-			ID: "store.top_native", Subject: "store", Group: 0x00, Register: 0x009F,
-			InstanceMin: min, InstanceMax: max, NativeName: "heating_cylinder_top_temperature", NativeUnit: "°C",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "top sensor has no cylinder identity",
+			ID: "store.hot_water_top", Subject: "store", Group: 0x00, Register: 0x009D,
+			InstanceMin: min, InstanceMax: max, NativeName: "dhw_cylinder_top_temperature", NativeUnit: "°C",
+			Element: "thermal.measurement.store_top_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
-			ID: "store.bottom_native", Subject: "store", Group: 0x00, Register: 0x00A0,
+			ID: "store.hot_water_bottom", Subject: "store", Group: 0x00, Register: 0x009E,
+			InstanceMin: min, InstanceMax: max, NativeName: "dhw_cylinder_bottom_temperature", NativeUnit: "°C",
+			Element: "thermal.measurement.store_bottom_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
+		},
+		{
+			ID: "store.buffer_top", Subject: "store", Group: 0x00, Register: 0x009F,
+			InstanceMin: min, InstanceMax: max, NativeName: "heating_cylinder_top_temperature", NativeUnit: "°C",
+			Element: "thermal.measurement.store_top_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
+		},
+		{
+			ID: "store.buffer_bottom", Subject: "store", Group: 0x00, Register: 0x00A0,
 			InstanceMin: min, InstanceMax: max, NativeName: "heating_cylinder_bottom_temperature", NativeUnit: "°C",
-			Conversion: "namespace", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary,
-			Gap: "bottom sensor has no cylinder identity",
+			Element: "thermal.measurement.store_bottom_temperature", Conversion: "celsius", Grade: "Hypothesis",
+			Families: families, SourceRank: sourceRankPrimary,
 		},
 		{
 			ID: "store.differential_1", Subject: "store", Group: 0x08, Register: 0x0005,
@@ -109,4 +121,30 @@ func dhwStateCodes(loading string) map[string][]FeedCode {
 		codes = append(codes, FeedCode{Value: code.Value, Label: code.Label, Token: token})
 	}
 	return map[string][]FeedCode{"controller-700": codes, "controller-720": codes}
+}
+
+// sensorStoreFeeds are the rows of the sensors in the hot-water cylinder and
+// in the buffer.
+func sensorStoreFeeds() []Feed {
+	var feeds []Feed
+	for _, feed := range DhwFeeds() {
+		if sensorStoreName(feed.Group, feed.Register) != "" {
+			feeds = append(feeds, feed)
+		}
+	}
+	return feeds
+}
+
+// sensorStoreName names the store that holds a sensor register.
+func sensorStoreName(group byte, register uint16) string {
+	switch {
+	case group != 0x00:
+		return ""
+	case register == 0x009D || register == 0x009E:
+		return "hot-water-cylinder"
+	case register == 0x009F || register == 0x00A0:
+		return "buffer"
+	default:
+		return ""
+	}
 }

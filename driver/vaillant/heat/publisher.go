@@ -1,5 +1,6 @@
 // Package heat publishes one thermal graph for a controller, or for a heat
-// generator when no controller is present. The graph is resources and
+// generator when no controller is present, or for a heat pump when neither is
+// present. The graph is resources and
 // relations. Feeds and writes belong to later slices.
 package heat
 

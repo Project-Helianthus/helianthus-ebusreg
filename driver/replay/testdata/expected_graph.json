@@ -13,16 +13,17 @@
     {"name":"pump-1", "role":"pump", "kind":"resource.pump", "slot":"02/02/01/pump", "parent":"circuit-1"},
     {"name":"store-0", "role":"store", "kind":"resource.thermal_store", "slot":"02/05/00"},
     {"name":"store-1", "role":"store", "kind":"resource.thermal_store", "slot":"02/05/01"},
-    {"name":"hot-water", "role":"hot-water", "kind":"resource.domestic_hot_water", "slot":"02/01/00"}
+    {"name":"hot-water", "role":"hot-water", "kind":"resource.domestic_hot_water", "slot":"02/01/00"},
+    {"name":"hot-water-cylinder", "role":"store", "kind":"resource.thermal_store", "slot":"02/00/00/hot-water-cylinder"}
   ],
   "system_members": [
     "generator", "heating-zone-0", "heating-zone-1", "zone-valve-0", "zone-valve-1",
-    "circuit-0", "circuit-1", "store-0", "store-1", "hot-water"
+    "circuit-0", "circuit-1", "store-0", "store-1", "hot-water", "hot-water-cylinder"
   ],
   "fluid_supply": [["circuit-0","heating-zone-0"], ["circuit-1","heating-zone-1"]],
   "pump_member": [["circuit-0","pump-0"], ["circuit-1","pump-1"]],
   "candidate_source_links": [
-    "controller", "system", "zone-valve-0", "zone-valve-1", "circuit-0", "circuit-1", "pump-0", "pump-1"
+    "controller", "system", "zone-valve-0", "zone-valve-1", "circuit-0", "circuit-1", "pump-0", "pump-1", "hot-water-cylinder"
   ],
   "qualified_source_links": ["heating-zone-0", "heating-zone-1", "hot-water"]
 }

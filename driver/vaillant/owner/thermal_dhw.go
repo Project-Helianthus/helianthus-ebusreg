@@ -2,6 +2,7 @@ package owner
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -179,9 +180,20 @@ func (p *vaillantSemanticPoller) retainThermalDHW(request protocol.Frame, regist
 	return result.AcquiredAt
 }
 
+// bufferSensorRows decode the buffer sensors, which have no row in the input
+// inventory. The catalogue refresh reads them, so the sweep leaves them out.
+func bufferSensorRows() []input.Row {
+	row := func(register uint16) input.Row {
+		return input.Row{ID: fmt.Sprintf("thermal.buffer_sensor.%04x", register), Opcode: localRegulator.opcode,
+			Operation: input.OperationRead, Group: localRegulator.group, Register: register,
+			Decodes: []input.Decode{{Purpose: input.PurposeValueRead, Codec: input.CodecFloatStrict}}}
+	}
+	return []input.Row{row(0x009F), row(0x00A0)}
+}
+
 func decodeThermalRegister(record input.Record) input.Result {
 	selector := record.Selector.(input.B524Selector)
-	for _, row := range input.ExtendedRows() {
+	for _, row := range append(input.ExtendedRows(), bufferSensorRows()...) {
 		if !row.Matches(selector) {
 			continue
 		}

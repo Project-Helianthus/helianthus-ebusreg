@@ -7,3 +7,8 @@
   refrigerant circuit, and `thermal.measurement.compressor_speed` (per second)
   on its compressor. A value whose next read gets no reply is published as
   stale. The other refrigerant values stay native.
+- The minute is counted from the reads sent on the bus, so a delayed first read
+  is not repeated early. The stepped `idle` step also reads these registers when
+  the cycle is due.
+- A heat pump with a serial number gets its resources also on a bus without a
+  controller or heat generator.

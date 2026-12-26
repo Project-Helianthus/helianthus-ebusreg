@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
@@ -33,8 +34,13 @@ type refrigerantThermalSample struct {
 }
 
 type refrigerantThermalState struct {
-	start   time.Time
-	samples map[refrigerantReadingKey]refrigerantThermalSample
+	// polled is when the last refrigerant reads were sent.
+	polled time.Time
+	// restart tells the recurring task to start its interval again.
+	restartOnce sync.Once
+	restart     chan struct{}
+	start       time.Time
+	samples     map[refrigerantReadingKey]refrigerantThermalSample
 }
 
 // retainRefrigerantReading keeps the value of a reply for the thermal graph.

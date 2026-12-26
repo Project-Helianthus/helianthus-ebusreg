@@ -98,7 +98,7 @@ func TestRefrigerantReadsFollowTheCycle(t *testing.T) {
 				schedule.runLoop(ctx, task.interval, task.key, task.priority, func(ctx context.Context) {
 					task.refresh(ctx)
 					done <- struct{}{}
-				})
+				}, task.restart)
 			})
 			want := thermal.RefrigerantReads(tc.class, 0x31, 0x26)
 			if len(want) != tc.reads {
@@ -116,6 +116,116 @@ func TestRefrigerantReadsFollowTheCycle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDelayedInitialRefrigerantReadStartsTheCycle(t *testing.T) {
+	bus := &refrigerantBus{}
+	now := time.Unix(100, 0)
+	p := &vaillantSemanticPoller{
+		source: 0x31, nowFn: func() time.Time { return now }, sendFrameFn: bus.send,
+		reg: newTestRegistry(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "HMU00"}),
+	}
+	owner := p.pollSchedule()
+	refrigerant := func(tasks []semanticPollTask) semanticPollTask {
+		return tasks[slices.IndexFunc(tasks, func(task semanticPollTask) bool { return task.key == semanticTaskRefreshRefrigerant })]
+	}
+	initial, recurring := refrigerant(owner.initial), refrigerant(owner.recurring)
+	ticks, resets, done := make(chan time.Time), make(chan time.Duration, 1), make(chan struct{})
+	schedule := &semanticPollSchedule{pollMu: &p.pollMu, newTicker: func(time.Duration) *semanticPollTicker {
+		return &semanticPollTicker{C: ticks, stop: func() {}, reset: func(d time.Duration) { resets <- d }}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		schedule.workers.Wait()
+	}()
+	schedule.launch(func() {
+		schedule.runLoop(ctx, recurring.interval, recurring.key, recurring.priority, func(ctx context.Context) {
+			recurring.refresh(ctx)
+			done <- struct{}{}
+		}, recurring.restart)
+	})
+	tick := func(at int64) int {
+		now = time.Unix(at, 0)
+		ticks <- now
+		<-done
+		return len(bus.take())
+	}
+
+	// Startup work delays the initial read to second 50.
+	now = time.Unix(150, 0)
+	schedule.enqueueTask(initial.key, initial.priority, initial.refresh)
+	if sent := len(bus.take()); sent != 7 {
+		t.Fatalf("initial read sent %d requests", sent)
+	}
+	select {
+	case d := <-resets:
+		if d != time.Minute {
+			t.Fatalf("interval restarted with %s", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the initial read did not restart the interval")
+	}
+	// A tick that was already due sends nothing.
+	if sent := tick(160); sent != 0 {
+		t.Fatalf("second 60 sent %d requests", sent)
+	}
+	if sent := tick(210); sent != 7 {
+		t.Fatalf("second 110 sent %d requests", sent)
+	}
+}
+
+func TestSteppedIdleReadsRefrigerantRegisters(t *testing.T) {
+	bus := &refrigerantBus{}
+	now := time.Unix(100, 0)
+	p := &vaillantSemanticPoller{
+		tasks: newSemanticTaskScheduler(), scheduler: engine.NewSemanticReadScheduler(), source: 0x31,
+		nowFn: func() time.Time { return now }, sendFrameFn: bus.send,
+		reg: newTestRegistry(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "HMU00"}),
+	}
+	acquisition := &Acquisition{poller: p}
+	want := thermal.RefrigerantReads("heat_pump_interface_unit", 0x31, 0x08)
+	for step, elapsed := range []time.Duration{0, time.Second, time.Minute} {
+		now = time.Unix(100, 0).Add(elapsed)
+		if err := acquisition.RunRefreshStep(context.Background(), "idle"); err != nil {
+			t.Fatal(err)
+		}
+		sent := 0
+		for _, frame := range bus.take() {
+			if slices.ContainsFunc(want, func(read protocol.Frame) bool { return reflect.DeepEqual(read.Data, frame.Data) }) {
+				sent++
+			}
+		}
+		expected := len(want)
+		if step == 1 {
+			expected = 0
+		}
+		if sent != expected {
+			t.Fatalf("step %d read %d refrigerant registers, want %d", step, sent, expected)
+		}
+	}
+}
+
+// An interface unit with a serial number needs no other device for its values.
+func TestRefrigerantValuesNeedNoControllerOrBoiler(t *testing.T) {
+	bus := &refrigerantBus{replies: map[string]string{evaporatingRequest: "0201a70e000080c0"}}
+	reg := registry.NewDeviceRegistry(nil)
+	reg.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "HMU00", SerialNumber: "synthetic-pump"})
+	recorder := &pumpRecorder{}
+	p := &vaillantSemanticPoller{
+		source: 0x31, reg: reg, nowFn: func() time.Time { return time.Unix(100, 0) }, sendFrameFn: bus.send,
+		dhwStaleTTL: 15 * time.Minute, installationSession: recorder, installationCtx: context.Background(),
+		thermalGraph: &heat.Publisher{},
+	}
+	p.refreshRefrigerant(context.Background())
+	if len(recorder.staged) == 0 {
+		t.Fatal("nothing was published")
+	}
+	facts := recorder.staged[len(recorder.staged)-1].FactUpserts
+	if len(facts) != 1 || facts[0].Key.FactID != "thermal.measurement.refrigerant_evaporating_temperature" ||
+		facts[0].Value.Quantity.Number != (semreg.Decimal{Coefficient: "26915", Exponent10: -2}) {
+		t.Fatalf("published %+v", facts)
 	}
 }
 

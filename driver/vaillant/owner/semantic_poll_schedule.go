@@ -19,11 +19,14 @@ type semanticPollTask struct {
 	priority semanticTaskPriority
 	interval time.Duration
 	refresh  func(context.Context)
+	// restart starts the interval of a recurring task again.
+	restart <-chan struct{}
 }
 
 type semanticPollTicker struct {
-	C    <-chan time.Time
-	stop func()
+	C     <-chan time.Time
+	stop  func()
+	reset func(time.Duration)
 }
 
 func (t *semanticPollTicker) Stop() { t.stop() }
@@ -83,14 +86,14 @@ func (s *semanticPollSchedule) startPollingLoops(ctx context.Context) {
 	}
 	s.tasks.setIdle(s.idle)
 	for _, task := range s.recurring {
-		s.launch(func() { s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh) })
+		s.launch(func() { s.runLoop(ctx, task.interval, task.key, task.priority, task.refresh, task.restart) })
 	}
 	if s.adapter != nil {
 		s.launch(func() { s.adapter(ctx) })
 	}
 }
 
-func (s *semanticPollSchedule) runLoop(ctx context.Context, interval time.Duration, key semanticTaskKey, priority semanticTaskPriority, fn func(context.Context)) {
+func (s *semanticPollSchedule) runLoop(ctx context.Context, interval time.Duration, key semanticTaskKey, priority semanticTaskPriority, fn func(context.Context), restart <-chan struct{}) {
 	if interval <= 0 {
 		return
 	}
@@ -100,6 +103,10 @@ func (s *semanticPollSchedule) runLoop(ctx context.Context, interval time.Durati
 		select {
 		case <-ctx.Done():
 			return
+		case <-restart:
+			if ticker.reset != nil {
+				ticker.reset(interval)
+			}
 		case <-ticker.C:
 			s.enqueueTask(key, priority, fn)
 		}
@@ -111,7 +118,7 @@ func (s *semanticPollSchedule) ticker(interval time.Duration) *semanticPollTicke
 		return s.newTicker(interval)
 	}
 	ticker := time.NewTicker(interval)
-	return &semanticPollTicker{C: ticker.C, stop: ticker.Stop}
+	return &semanticPollTicker{C: ticker.C, stop: ticker.Stop, reset: ticker.Reset}
 }
 
 func (s *semanticPollSchedule) enqueueTask(key semanticTaskKey, priority semanticTaskPriority, fn func(context.Context)) {
@@ -243,12 +250,15 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 	if p == nil {
 		return nil
 	}
+	// The refrigerant cycle counts from the reads on the bus: the initial task
+	// can wait behind other startup work, so its reads start the interval again.
+	restart := p.refrigerantRestart()
 	schedule := &semanticPollSchedule{
 		tasks: p.tasks, pollMu: &p.pollMu, barrier: p.startupBarrier, adapter: p.adapterInfo.run, idle: p.runIdle,
 		initial: []semanticPollTask{
 			{key: semanticTaskRefreshDiscovery, priority: semanticTaskPriorityHigh, refresh: p.refreshDiscovery},
 			{key: semanticTaskRefreshSchedules, priority: semanticTaskPriorityLow, refresh: p.refreshSchedules},
-			{key: semanticTaskRefreshRefrigerant, priority: semanticTaskPriorityLow, refresh: p.refreshRefrigerant},
+			{key: semanticTaskRefreshRefrigerant, priority: semanticTaskPriorityLow, refresh: p.refreshDueRefrigerant},
 		},
 		recurring: []semanticPollTask{
 			{key: semanticTaskRefreshRegulatorCapability, interval: p.regulatorRecheckInterval, priority: semanticTaskPriorityLow, refresh: p.refreshRegulatorCapability},
@@ -280,7 +290,7 @@ func (p *vaillantSemanticPoller) pollSchedule() *semanticPollSchedule {
 		p.heatPumpServiceTask("refresh_native_heat_pump_status", 60*time.Second, native.HeatPumpStatusRead()),
 		p.heatPumpServiceTask("refresh_native_heat_pump_hydraulics", p.stateInterval, native.HeatPumpHydraulicsRead()),
 		semanticPollTask{key: semanticTaskRefreshRefrigerant, interval: thermal.RefrigerantCycle,
-			priority: semanticTaskPriorityLow, refresh: p.refreshRefrigerant},
+			priority: semanticTaskPriorityLow, refresh: p.refreshDueRefrigerant, restart: restart},
 	)
 	return schedule
 }

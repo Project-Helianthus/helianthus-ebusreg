@@ -153,7 +153,7 @@ func (p *vaillantSemanticPoller) thermalDraftLocked() thermalDraft {
 		controller:        p.controller,
 		controllerMissing: p.controller == 0 && (p.controllerEverDiscovered || p.regulatorCapability == productids.ControllerPresent),
 		boilerAddress:     p.boilerAddress,
-		boilerPresent:     p.boiler != nil || p.boilerAddress != 0,
+		boilerPresent:     p.boilerAddress != 0 || (p.controller != 0 && p.boiler != nil),
 		hotWater:          p.dhw != nil,
 		catalog:           p.catalog,
 		catalogErr:        p.catalogErr,

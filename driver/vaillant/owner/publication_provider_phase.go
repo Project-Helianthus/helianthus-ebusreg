@@ -36,21 +36,22 @@ func (provider *retainedSemanticState) recordEpochUpdateLocked(source semanticDa
 		if provider.liveEpoch == 1 {
 			return provider.transitionPhaseLocked(semanticStartupPhaseLiveWarmup, reason)
 		}
-		if provider.liveReadyCriteriaLocked() {
+		if provider.liveReadyCriteriaLocked(stream) {
 			return provider.transitionPhaseLocked(semanticStartupPhaseLiveReady, reason)
 		}
 	}
 	return nil
 }
 
-func (provider *retainedSemanticState) liveReadyCriteriaLocked() bool {
+func (provider *retainedSemanticState) liveReadyCriteriaLocked(stream semanticStreamKind) bool {
 	if provider.zonePublished && !provider.zoneLiveSeen {
 		return false
 	}
 	if provider.dhwPublished && !provider.dhwLiveSeen {
 		return false
 	}
-	if provider.boilerPublished && !provider.boilerLiveSeen {
+	// A pump-rooted update comes from a bus without a boiler.
+	if provider.boilerPublished && !provider.boilerLiveSeen && stream != semanticStreamHeatPump {
 		return false
 	}
 	if provider.circuitPublished && !provider.circuitLiveSeen {

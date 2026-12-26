@@ -199,6 +199,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		return false, err
 	}
 	p.held.remember(batch.ResourceUpserts)
+	p.held.forgetRelations(batch.RelationWithdrawals)
+	p.held.rememberRelations(batch.RelationUpserts)
 	p.noteOperatorLinks(pending)
 	p.notePublishedResources(published)
 	p.dhw = dhw

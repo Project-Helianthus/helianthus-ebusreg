@@ -9,6 +9,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/output"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/productids"
 )
@@ -87,6 +88,34 @@ func TestHeatPumpWithoutRefrigerantRegistersCompletesStartup(t *testing.T) {
 	runStartupTasks(t, newLoneHeatPumpPoller("VWL00", &refrigerantBus{}, recorder))
 	if batch := recorder.staged[len(recorder.staged)-1]; len(batch.ResourceUpserts) != 4 || len(batch.FactUpserts) != 0 {
 		t.Fatalf("batch %+v", batch)
+	}
+}
+
+func TestHeatPumpStartupWithCachedBoiler(t *testing.T) {
+	recorder := &pumpRecorder{}
+	p := newLoneHeatPumpPoller("VWL00", &refrigerantBus{}, recorder)
+	state := publishedProvider(p)
+	pressure := 1.5
+	cached := &output.BoilerStatus{State: output.BoilerState{WaterPressureBar: &pressure}}
+	state.SetBoilerStatusFromCache(cached)
+	p.HydrateFromCache(cacheHydrationFromSnapshot(output.SemanticCacheSnapshot{Boiler: cached}))
+	if phase := state.StartupPhase(); phase != semanticStartupPhaseCacheLoadedStale || p.boiler == nil {
+		t.Fatalf("cached startup phase = %s, boiler = %+v", phase, p.boiler)
+	}
+
+	for _, task := range p.pollSchedule().initial {
+		task.refresh(context.Background())
+	}
+	if len(recorder.staged) == 0 {
+		t.Error("no heat-pump graph was published")
+	} else if batch := recorder.staged[len(recorder.staged)-1]; len(batch.ResourceUpserts) != 4 {
+		t.Errorf("heat-pump graph has %d resources, want 4", len(batch.ResourceUpserts))
+	}
+	if phase, reason := state.StartupPhase(), state.StartupReason(); phase != semanticStartupPhaseLiveReady || reason != "" {
+		t.Errorf("phase %s, reason %q", phase, reason)
+	}
+	if got := state.BoilerStatus(); !reflect.DeepEqual(got, cached) {
+		t.Errorf("retained boiler status = %+v, want %+v", got, cached)
 	}
 }
 

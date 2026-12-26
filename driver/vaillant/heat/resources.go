@@ -37,7 +37,9 @@ type Statement struct {
 	Circuits           []Circuit
 	Cylinders          []Cylinder
 	HeatPumps          []Pump
-	DHWBoilerDemands   []DHWBoilerDemand
+	// PumpReadings are the refrigerant and compressor readings of the heat pumps.
+	PumpReadings     []DHWReading
+	DHWBoilerDemands []DHWBoilerDemand
 	// DHWHeatPumps holds one hot-water register reply of each heat pump.
 	DHWHeatPumps []DHWReading
 }
@@ -96,6 +98,9 @@ type graphIndex struct {
 	pumps map[byte]semreg.ResourceID
 	// sensorStores is keyed by the name of the store.
 	sensorStores map[string]semreg.ResourceID
+	// refrigerants and compressors are keyed by the serial of the heat pump.
+	refrigerants map[string]semreg.ResourceID
+	compressors  map[string]semreg.ResourceID
 	members      []memberRef
 }
 
@@ -157,7 +162,26 @@ type rootChoice struct {
 	ok       bool
 }
 
+// chooseRoot selects the controller, or the generator when no controller is
+// present. With neither on the bus, the first heat pump with a serial number is
+// the root, so that its values need no other device.
 func chooseRoot(statement Statement) rootChoice {
+	if statement.ControllerPresent || statement.GeneratorPresent {
+		return chooseControlRoot(statement)
+	}
+	serial := ""
+	for _, pump := range statement.HeatPumps {
+		if slotOK(pump.Serial) && (serial == "" || pump.Serial < serial) {
+			serial = pump.Serial
+		}
+	}
+	if serial == "" {
+		return rootChoice{}
+	}
+	return rootChoice{role: "heat-pump", kind: "resource.equipment", slot: serial, evidence: "heat-pump-serial " + serial, ok: true}
+}
+
+func chooseControlRoot(statement Statement) rootChoice {
 	if statement.ControllerPresent {
 		if slotOK(statement.ControllerSerial) {
 			return rootChoice{role: "controller", kind: "resource.equipment", slot: statement.ControllerSerial, evidence: "controller-serial " + statement.ControllerSerial, ok: true}
@@ -286,6 +310,7 @@ func buildResources(statement Statement, stamp originStamp) ([]semreg.Resource, 
 		root: rootID, rootEvidence: root.evidence,
 		zones: map[byte]semreg.ResourceID{}, circuits: map[byte]semreg.ResourceID{}, valves: map[byte]semreg.ResourceID{},
 		pumps: map[byte]semreg.ResourceID{}, sensorStores: map[string]semreg.ResourceID{},
+		refrigerants: map[string]semreg.ResourceID{}, compressors: map[string]semreg.ResourceID{},
 	}
 	index.system = list.add(positioned("system", "resource.thermal_system", semreg.AnchorFunction, parent, groupSlot(0, 0)))
 	if root.role == "generator" {
@@ -414,6 +439,7 @@ func addHeatPumps(list *resourceList, index *graphIndex, pumps []Pump, parent st
 		}
 		refrigerantID := list.add(positioned("refrigerant", "resource.refrigerant_circuit", semreg.AnchorFunction, parent, refrigerantSlot))
 		index.members = append(index.members, memberRef{id: refrigerantID, role: "refrigerant", slot: refrigerantSlot})
-		list.add(positioned("compressor", "resource.compressor", semreg.AnchorComponent, parent, compressorSlot))
+		index.refrigerants[pump.Serial] = refrigerantID
+		index.compressors[pump.Serial] = list.add(positioned("compressor", "resource.compressor", semreg.AnchorComponent, parent, compressorSlot))
 	}
 }

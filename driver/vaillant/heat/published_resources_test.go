@@ -47,6 +47,10 @@ func TestPublishedFactsArePromotedThroughQualifiedLinks(t *testing.T) {
 		statement := boundStatement(t)
 		if feed.Subject == "dhw" {
 			statement.DHWReadings = []DHWReading{positionReading(reading)}
+		} else if feed.Selector != "" {
+			read := positionReading(reading)
+			read.PumpSerial = "pump-serial"
+			statement.PumpReadings = []DHWReading{read}
 		} else {
 			statement.ControllerReadings = append(statement.ControllerReadings, positionReading(reading))
 			if reading.Register == 0x0073 && reading.Group == 0 {

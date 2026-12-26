@@ -237,3 +237,108 @@ func TestThermalOverrunWithdrawal(t *testing.T) {
 		}
 	}
 }
+
+// Identity fields of the system quick-mode row, and the production mutation each
+// assertion catches:
+//   - group: a row that ignores the group reads register 0x0074 of a circuit.
+//   - register: a row that ignores the register reads the neighbouring values.
+//   - instance: a row without the single bound reads a second instance.
+//   - family: a row without the family table reads an unidentified controller.
+//   - code: a row that moves a code publishes another overrun.
+func TestThermalOverrunSystemQuickMode(t *testing.T) {
+	states := map[int]struct {
+		label   string
+		element semreg.DefinitionID
+		status  string
+	}{
+		0: {"dormant", "", StatusNone},
+		1: {"ventilation", overrunAir, StatusFed},
+		2: {"party", "", StatusProjection},
+		3: {"away", overrunAway, StatusFed},
+		4: {"one_day_at_home", overrunAtHome, StatusFed},
+	}
+	for _, family := range []string{"controller-700", "controller-720"} {
+		read := func(code int, group, instance byte, register uint16, family string) (Outcome, bool) {
+			return applyOverrun(t, Reading{Present: true, Family: family, Group: group, Instance: instance,
+				Register: register, Code: &code, Resource: "system-one"})
+		}
+		for code := 0; code <= 255; code++ {
+			got, ok := read(code, 0, 0, 0x0074, family)
+			if !ok || got.Feed.ID != "overrun.system" || got.Namespace != NamespaceEbusreg {
+				t.Fatalf("%s code %d: %+v, matched %t", family, code, got, ok)
+			}
+			want, documented := states[code]
+			if !documented {
+				want.label, want.status = strconv.Itoa(code), StatusProjection
+			}
+			if got.Status != want.status || got.NativeText != want.label {
+				t.Fatalf("%s code %d: status %s, native %q", family, code, got.Status, got.NativeText)
+			}
+			if want.element == "" {
+				if got.Value != nil || got.Key.FactID != "" {
+					t.Fatalf("%s code %d activated %+v", family, code, got)
+				}
+				continue
+			}
+			mustSymbol(t, got, string(want.element), "active", "thermal.dimension.system", "system-one")
+		}
+		for name, neighbour := range map[string]struct {
+			group, instance byte
+			register        uint16
+			family          string
+		}{
+			"group":    {2, 0, 0x0074, family},
+			"register": {0, 0, 0x0075, family},
+			"instance": {0, 1, 0x0074, family},
+			"family":   {0, 0, 0x0074, ""},
+		} {
+			if got, ok := read(1, neighbour.group, neighbour.instance, neighbour.register, neighbour.family); ok {
+				t.Fatalf("%s matched another %s: %+v", family, name, got)
+			}
+		}
+	}
+	if !ControllerFactRead(Reading{Register: 0x0074}) {
+		t.Fatal("the system quick mode is not retained as a controller fact")
+	}
+}
+
+// A code without an overrun withdraws the overrun the register published before.
+func TestThermalOverrunSystemQuickModeWithdrawal(t *testing.T) {
+	at := time.Unix(1, 0)
+	statement := Statement{ControllerPresent: true, ControllerSerial: t.Name()}
+	read := func(register uint16, text string, code *int) DHWReading {
+		return DHWReading{
+			Reading:    Reading{Present: true, Family: "controller-720", Register: register, Text: text, Code: code},
+			Reply:      []byte{2, 0, byte(register), byte(register >> 8), 0},
+			ReceivedAt: at, EvaluatedAt: at, ClockStart: at, FreshFor: time.Minute, RetainFor: 2 * time.Minute,
+		}
+	}
+	publisher, session := &Publisher{}, &recordingSession{}
+	publish := func(code int) (upserts []semreg.FactCandidate, withdrawn []semreg.CandidateID) {
+		t.Helper()
+		statement.ControllerReadings = []DHWReading{read(0x0073, "7.25", nil), read(0x0074, strconv.Itoa(code), &code)}
+		if err := publisher.Publish(context.Background(), session, statement); err != nil {
+			t.Fatal(err)
+		}
+		batch := session.staged[len(session.staged)-1]
+		for _, fact := range batch.FactUpserts {
+			if strings.HasPrefix(string(fact.Key.FactID), "thermal.overrun.") {
+				upserts = append(upserts, fact)
+			}
+		}
+		return upserts, batch.FactWithdrawals
+	}
+	for code, element := range map[int]semreg.DefinitionID{1: overrunAir, 3: overrunAway, 4: overrunAtHome} {
+		for _, stop := range []int{0, 2, 255} {
+			facts, _ := publish(code)
+			if len(facts) != 1 || facts[0].Key.FactID != element {
+				t.Fatalf("code %d published %+v", code, facts)
+			}
+			published := facts[0].CandidateID
+			facts, withdrawn := publish(stop)
+			if len(facts) != 0 || !slices.Contains(withdrawn, published) {
+				t.Fatalf("code %d after %d: published %+v, withdrawn %v", stop, code, facts, withdrawn)
+			}
+		}
+	}
+}

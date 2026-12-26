@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/binary"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
 )
@@ -154,9 +156,9 @@ func TestVaillantHeatPumpHotWaterRegisterMakesItAHeatSource(t *testing.T) {
 	}
 }
 
-// The registers the sweep reads from a heat pump include the two that name
-// hot water, under the selectors the retention matches.
-func TestVaillantHeatPumpHotWaterSelectorsAreSwept(t *testing.T) {
+// The register sweep and the refrigerant task together read the two registers
+// of a heat pump that name hot water, under the selectors the retention matches.
+func TestVaillantHeatPumpHotWaterSelectorsAreRead(t *testing.T) {
 	for _, tc := range []struct {
 		deviceID string
 		want     native.RegisterSelector
@@ -175,10 +177,31 @@ func TestVaillantHeatPumpHotWaterSelectorsAreSwept(t *testing.T) {
 				return &protocol.Frame{Data: []byte{request.Data[1], request.Data[2], 1, 0, 0, 0}}, nil
 			}
 			p.sweepRegisters(context.Background())
+			p.refreshRefrigerant(context.Background())
 			p.controller = dhwTestController
 			_, pumps := p.thermalDHWHeatSources(dhwSourceDraft(p), heat.Statement{HotWater: true})
 			if !asked || len(pumps) != 1 || pumps[0].Register != tc.want.Register {
 				t.Fatalf("asked %t, heat pumps %+v", asked, pumps)
+			}
+		})
+	}
+}
+
+// A heat pump stays a source of hot water when the configured stale time is
+// shorter than the refrigerant cycle that read its register.
+func TestVaillantHeatPumpHotWaterSourceWithAShortStaleTime(t *testing.T) {
+	for _, stale := range []time.Duration{time.Second, thermal.RefrigerantCycle, DefaultSemanticDHWStaleTTL} {
+		t.Run(stale.String(), func(t *testing.T) {
+			p := dhwSourcePoller(registry.DeviceInfo{Address: dhwTestBoiler, Manufacturer: "Vaillant", DeviceID: "EHP00", SerialNumber: "pump"})
+			p.boilerAddress, p.dhwStaleTTL = 0, stale
+			p.sendFrameFn = func(_ context.Context, request protocol.Frame) (*protocol.Frame, error) {
+				return &protocol.Frame{Data: []byte{request.Data[1], request.Data[2], 1, 0, 0, 0}}, nil
+			}
+			p.refreshRefrigerant(context.Background())
+			_, pumps := p.thermalDHWHeatSources(dhwSourceDraft(p), heat.Statement{HotWater: true})
+			if len(pumps) != 1 || pumps[0].FreshFor != thermal.RefrigerantCycle ||
+				pumps[0].RetainFor != max(stale, 2*thermal.RefrigerantCycle) {
+				t.Fatalf("heat pumps %+v", pumps)
 			}
 		})
 	}

@@ -782,16 +782,12 @@ func TestThermalHeatPumpFeed(t *testing.T) {
 	if condensingGot.Value != nil || condensingGot.Grade != "Unknown" {
 		t.Fatal("condensing temperature published kelvin")
 	}
-	evaporatingGot := Apply(evaporating, textAt(evaporating, "5", "refrigerant-east", "heat-pump", 0))
-	mustNamespace(t, evaporatingGot, "5")
-	if evaporatingGot.Value != nil || evaporatingGot.Key.FactID != "thermal.measurement.refrigerant_evaporating_temperature" {
-		t.Fatal("evaporating temperature published kelvin")
-	}
-	speedGot := Apply(speed, textAt(speed, "1200", "compressor-east", "heat-pump", 0))
-	mustNamespace(t, speedGot, "1200")
-	if speedGot.Value != nil || speedGot.Key.FactID == "thermal.measurement.compressor_speed" {
-		t.Fatal("compressor speed invented a unit")
-	}
+	mustQuantity(t, Apply(evaporating, textAt(evaporating, "5", "refrigerant-east", "heat-pump", 0)),
+		"thermal.measurement.refrigerant_evaporating_temperature", "thermal.dimension.refrigerant_circuit",
+		"refrigerant-east", "27815", -2, "unit.kelvin")
+	mustQuantity(t, Apply(speed, textAt(speed, "58.7", "compressor-east", "heat-pump", 0)),
+		"thermal.measurement.compressor_speed", "thermal.dimension.compressor",
+		"compressor-east", "587", -1, "unit.reciprocal_second")
 	stateGot := Apply(state, codeAt(state, 1, "generator-east", "heat-pump", 0))
 	mustNamespace(t, stateGot, "")
 	if stateGot.Key.FactID == "thermal.status.heat_generator_operation" || stateGot.Value != nil {
@@ -974,7 +970,6 @@ func TestRefrigerantPressureFeedsAreNativeOnly(t *testing.T) {
 	}{
 		{"heatpump.high_pressure", "14 00", "refrigerant_high_pressure", "1.5", sourceRankPrimary},
 		{"heatpump.low_pressure", "15 00", "refrigerant_low_pressure", "0.4", sourceRankPrimary},
-		{"heatpump.high_pressure_interface", "54 02 00 6A 09", "refrigerant_high_pressure", "1.7", sourceRankSecondary},
 	} {
 		t.Run(vector.id, func(t *testing.T) {
 			feed := mustFeed(t, feeds, vector.id)

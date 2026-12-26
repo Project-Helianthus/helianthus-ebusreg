@@ -121,11 +121,11 @@ func (a *Acquisition) bindAdmission(source, companion byte) context.Context {
 	a.admissionMu.Lock()
 	defer a.admissionMu.Unlock()
 	a.clearAdmission()
-	a.poller.SetSourceAndCompanion(source, companion)
 	dispatch := &admissionDispatch{owner: a, source: source, companion: companion}
 	ctx := context.WithValue(context.Background(), admissionDispatchKey{}, dispatch)
 	dispatch.generation, a.cancelAdmission = context.WithCancel(ctx)
 	a.admission = dispatch.generation
+	a.poller.setSourceAndCompanion(source, companion, dispatch)
 	a.poller.ResumeAcquisition()
 	return dispatch.generation
 }

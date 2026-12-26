@@ -118,10 +118,10 @@ func (n *factoryDeviceNode) command(ctx context.Context) (native.DeviceAccess, e
 	return resolve(ctx)
 }
 
-func (n *factoryDeviceNode) SetControllerConfig(ctx context.Context, surface string, position *byte, field, value string) error {
+func (n *factoryDeviceNode) SetControllerConfig(ctx context.Context, surface string, position *byte, field, value string) ([]byte, error) {
 	writer := n.route.Load().device.ControllerConfig
 	if writer == nil {
-		return errors.New("controller configuration device route is no longer admitted")
+		return nil, errors.New("controller configuration device route is no longer admitted")
 	}
 	return writer(ctx, surface, position, field, value)
 }

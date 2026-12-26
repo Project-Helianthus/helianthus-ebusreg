@@ -577,7 +577,7 @@ func rawFlowPoller(payload []byte, requests *int) *vaillantSemanticPoller {
 }
 
 const (
-	cfgKeysSystemAllowed = "adaptive_heating_curve_enabled, dhw_flow_temperature_setpoint_maximum, dhw_outdoor_bivalence_temperature_limit, heating_flow_temperature_setpoint_maximum_at_heat_pump_fault, heating_outdoor_bivalence_temperature_limit, installer_access_code, installer_name, installer_phone_number, maintenance_date, room_humidity_limit_maximum"
+	cfgKeysSystemAllowed = "adaptive_heating_curve_enabled, dhw_flow_temperature_setpoint_maximum, dhw_outdoor_bivalence_temperature_limit, frost_protection_delay_time, heating_flow_temperature_setpoint_maximum_at_heat_pump_fault, heating_outdoor_bivalence_temperature_limit, installer_access_code, installer_name, installer_phone_number, maintenance_date, room_humidity_limit_maximum"
 	cfgKeysBoilerAllowed = "central_heating_pump_mode, dhw_partial_load_power, heating_partial_load_power, installer_phone_number, maximum_dhw_flow_temperature_setpoint, maximum_heating_flow_temperature_setpoint"
 	cfgKeysBoilerAddress = byte(0x08)
 )

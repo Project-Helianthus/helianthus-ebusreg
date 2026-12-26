@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -274,5 +275,58 @@ func TestVaillantRegisterSweepSkipsAbsentZonesAndCircuits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Identity fields of the circuit status selector, and the production mutation
+// each case catches: command, opcode, group and register decode a neighbouring
+// value with the raw unit; a fixed instance drops the unit of another circuit.
+func TestRegisterSweepCircuitStatusIsRaw(t *testing.T) {
+	var status RegisterRead
+	for _, family := range []string{"controller-700", "controller-720"} {
+		instances := map[RegisterGroup][]byte{{Opcode: 2, Group: 2}: {3}}
+		reads := RegisterSweep(nativepoints.DeviceClassController, family, instances, nil)
+		index := slices.IndexFunc(reads, func(read RegisterRead) bool {
+			return read.Selector == (RegisterSelector{Primary: 0xb5, Secondary: 0x24, Opcode: 2, Group: 2, Instance: 3, Register: 0x0020})
+		})
+		if index < 0 {
+			t.Fatalf("%s does not read the circuit status", family)
+		}
+		status = reads[index]
+		for raw, native := range map[byte]string{0: "0", 1: "1", 10: "10", 100: "100", 200: "200", 255: "255"} {
+			entry := status.Retain([]byte{raw}, time.Unix(1, 0))
+			if entry.DecodeError != nil || entry.SI != nil || entry.Native == nil ||
+				entry.Native.Native != native || entry.Native.NativeUnit != "raw" {
+				t.Fatalf("%s status %d: %+v", family, raw, entry)
+			}
+		}
+		for _, payload := range [][]byte{{}, {0, 0}, {0, 0, 0x28, 0x42}} {
+			entry := status.Retain(payload, time.Unix(1, 0))
+			if entry.DecodeError == nil || entry.Native != nil || entry.SI != nil {
+				t.Fatalf("%s status %x: %+v", family, payload, entry)
+			}
+		}
+		for _, member := range RetainedPointMembers(nativepoints.DeviceClassController, family, "scope") {
+			if member.Read.Selector.Group == 2 && member.Read.Selector.Register == 0x0020 && member.Read.Selector.Opcode == 2 {
+				t.Fatalf("%s circuit status is a point member: %+v", family, member.Spec)
+			}
+		}
+	}
+	other := status.Selector
+	other.Instance = 9
+	if _, ok := circuitRawStatus(other, []byte{1}); !ok {
+		t.Fatal("another circuit instance has no raw status")
+	}
+	for name, mutate := range map[string]func(*RegisterSelector){
+		"secondary": func(key *RegisterSelector) { key.Secondary = 0x09 },
+		"opcode":    func(key *RegisterSelector) { key.Opcode = 6 },
+		"group":     func(key *RegisterSelector) { key.Group = 3 },
+		"register":  func(key *RegisterSelector) { key.Register = 0x001d },
+	} {
+		key := status.Selector
+		mutate(&key)
+		if value, ok := circuitRawStatus(key, []byte{1}); ok {
+			t.Fatalf("another %s has a raw status: %+v", name, value)
+		}
 	}
 }

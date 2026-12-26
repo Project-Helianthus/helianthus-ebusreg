@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/nativepoints"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/roweval"
 )
 
 type registerRow struct {
@@ -116,6 +119,10 @@ func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(na
 			point.Codec = nativepoints.CodecUint8
 		}
 	}
+	if status, ok := circuitRawStatus(read.Selector, raw); ok {
+		entry.Native = &status
+		return entry
+	}
 	if isEnergyYield(read.Selector) && bytes.Equal(raw, []byte{0xff, 0xff, 0xff, 0xff}) {
 		entry.DecodeError = &nativepoints.DecodeError{
 			DeviceClass: point.DeviceClass, Name: point.Name,
@@ -135,6 +142,25 @@ func (read RegisterRead) retain(raw []byte, receivedAt time.Time, decode func(na
 		}
 	}
 	return entry
+}
+
+// circuitRawStatus decodes the one-byte circuit status of the thermal row. The
+// byte has no documented meaning, so its unit is raw.
+func circuitRawStatus(key RegisterSelector, raw []byte) (nativepoints.NativeValue, bool) {
+	at := thermal.B524CircuitRawStatus(key.Instance).At
+	if key.Secondary != 0x24 || key.Opcode != at.Opcode || key.Group != at.Group || key.Register != at.Register {
+		return nativepoints.NativeValue{}, false
+	}
+	evaluation, err := thermal.EvaluateB524CircuitRawStatus(key.Instance, roweval.Acquired[input.B524Selector]{Selector: at, Payload: raw})
+	if err != nil || evaluation.Native == nil || evaluation.Native.Value == nil || evaluation.Native.Value.Quantity == nil {
+		return nativepoints.NativeValue{}, false
+	}
+	quantity := evaluation.Native.Value.Quantity
+	// A byte is a whole number, so the exponent only counts trailing zeros.
+	return nativepoints.NativeValue{
+		ValueClass: nativepoints.ValueNumeric, NativeUnit: string(quantity.Unit),
+		Native: quantity.Number.Coefficient + strings.Repeat("0", int(quantity.Number.Exponent10)),
+	}, true
 }
 
 // RegisterDiscovery returns the connected predicates for remote groups without an existing discovery schedule.

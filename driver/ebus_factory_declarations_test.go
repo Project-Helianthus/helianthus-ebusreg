@@ -14,11 +14,7 @@ import (
 
 // openDeclarations are written and not yet connected. An entry leaves the list
 // with the change that connects it.
-var openDeclarations = []string{
-	"driver/rows/thermal.B524CircuitRawStatus",
-	"driver/rows/thermal.B524FrostWrites",
-	"driver/rows/thermal.B524SystemQuickMode",
-}
+var openDeclarations = []string{}
 
 // pollerInventories list what the poller already reads and writes. They record
 // that traffic for its tests and are not registered as tables.

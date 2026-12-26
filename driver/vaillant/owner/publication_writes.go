@@ -57,24 +57,36 @@ func (writer admittedSemanticWriter) SetSystemConfig(ctx context.Context, fieldN
 	return writer.system.SetSystemConfig(ctx, fieldName, rawValue)
 }
 
-func (writer admittedSemanticWriter) SetZoneTimeProgram(ctx context.Context, zone int, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-	if !admittedSourceActive(writer.admitted) {
-		return &output.MCPTimeProgramWriteResult{Success: false, Error: semanticWriterSourceNotAdmittedError}, nil
-	}
-	if writer.schedule == nil {
-		return &output.MCPTimeProgramWriteResult{Success: false, Error: "schedule writer unavailable"}, nil
-	}
-	result, err := writer.schedule.SetZoneTimeProgram(ctx, zone, weekday, timeProgramSlotsFromMCP(slots))
-	return mcpTimeProgramWriteResult(result, err)
+func (writer admittedSemanticWriter) SetZoneTimeProgram(ctx context.Context, kind string, zone, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return writer.timeProgram(func() (*vaillantTimeProgramWriteResult, error) {
+		return writer.schedule.SetZoneTimeProgram(ctx, kind, zone, weekday, timeProgramSlotsFromMCP(slots))
+	})
 }
 
 func (writer admittedSemanticWriter) SetDhwTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return writer.timeProgram(func() (*vaillantTimeProgramWriteResult, error) {
+		return writer.schedule.SetDhwTimeProgram(ctx, weekday, timeProgramSlotsFromMCP(slots))
+	})
+}
+
+func (writer admittedSemanticWriter) SetCirculationTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return writer.timeProgram(func() (*vaillantTimeProgramWriteResult, error) {
+		return writer.schedule.SetCirculationTimeProgram(ctx, weekday, timeProgramSlotsFromMCP(slots))
+	})
+}
+
+func (writer admittedSemanticWriter) SetSilentTimeProgram(ctx context.Context, weekday int, slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+	return writer.timeProgram(func() (*vaillantTimeProgramWriteResult, error) {
+		return writer.schedule.SetSilentTimeProgram(ctx, weekday, timeProgramSlotsFromMCP(slots))
+	})
+}
+
+func (writer admittedSemanticWriter) timeProgram(write func() (*vaillantTimeProgramWriteResult, error)) (*output.MCPTimeProgramWriteResult, error) {
 	if !admittedSourceActive(writer.admitted) {
 		return &output.MCPTimeProgramWriteResult{Success: false, Error: semanticWriterSourceNotAdmittedError}, nil
 	}
 	if writer.schedule == nil {
 		return &output.MCPTimeProgramWriteResult{Success: false, Error: "schedule writer unavailable"}, nil
 	}
-	result, err := writer.schedule.SetDhwTimeProgram(ctx, weekday, timeProgramSlotsFromMCP(slots))
-	return mcpTimeProgramWriteResult(result, err)
+	return mcpTimeProgramWriteResult(write())
 }

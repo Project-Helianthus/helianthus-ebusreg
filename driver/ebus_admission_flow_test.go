@@ -252,7 +252,7 @@ func assertStartupAdmissionRefusesCalls(t *testing.T, built *instance) {
 	f, key := built.factory, built.key
 	boiler, boilerErr := f.SetBoilerConfig(key, ctx, "maximum_heating_flow_temperature_setpoint", "70")
 	system, systemErr := f.SetSystemConfig(key, ctx, "room_humidity_limit_maximum", "55")
-	zone, zoneErr := f.SetZoneTimeProgram(key, ctx, 0, 2, nil)
+	zone, zoneErr := f.SetZoneTimeProgram(key, ctx, "heating", 0, 2, nil)
 	dhw, dhwErr := f.SetDhwTimeProgram(key, ctx, 6, nil)
 	confirmed, confirmErr := f.ConfirmB524Coherent(key, ctx, 0x15)
 	for _, err := range []error{boilerErr, systemErr, zoneErr, dhwErr, confirmErr, f.EnqueueDiscoveryRefresh(key), f.EnqueueAddressIdentityProbe(key, 0x08)} {
@@ -301,7 +301,7 @@ func TestFactoryDispatchesCannotSendAcrossReadmission(t *testing.T) {
 			boiler := acquired.SetBoilerConfig(dispatch, "maximum_heating_flow_temperature_setpoint", "70")
 			system := acquired.SetSystemConfig(dispatch, "room_humidity_limit_maximum", "55")
 			temperature := 20.5
-			zone, zoneErr := acquired.SetZoneTimeProgram(dispatch, 0, 2, []output.MCPTimeProgramSlot{{StartHour: 5, EndHour: 20, TemperatureC: &temperature}})
+			zone, zoneErr := acquired.SetZoneTimeProgram(dispatch, "heating", 0, 2, []output.MCPTimeProgramSlot{{StartHour: 5, EndHour: 20, TemperatureC: &temperature}})
 			dhw, dhwErr := acquired.SetDhwTimeProgram(dispatch, 2, []output.MCPTimeProgramSlot{{StartHour: 5, EndHour: 20}})
 			if boiler.Success || system.Success || zoneErr != nil || zone == nil || zone.Success || dhwErr != nil || dhw == nil || dhw.Success ||
 				acquired.ConfirmB524Coherent(dispatch, 0x15) {

@@ -77,7 +77,9 @@ func (m instanceMethods) writes() []instanceMethod {
 		{"set_circuit_config", m.indexedWrite((*owner.Acquisition).SetCircuitConfig)},
 		{"set_zone_config", m.indexedWrite((*owner.Acquisition).SetZoneConfig)},
 		{"set_zone_time_program", m.setZoneTimeProgram},
-		{"set_dhw_time_program", m.setDhwTimeProgram},
+		{"set_dhw_time_program", m.dayTimeProgram(m.factory.SetDhwTimeProgram)},
+		{"set_circulation_time_program", m.dayTimeProgram(m.factory.SetCirculationTimeProgram)},
+		{"set_silent_time_program", m.dayTimeProgram(m.factory.SetSilentTimeProgram)},
 	}
 }
 
@@ -249,35 +251,42 @@ type timeProgramSlotReply struct {
 	Description *string `json:"error_description"`
 }
 
+// setZoneTimeProgram writes a weekday of a zone. kind is "heating" or "cooling".
+// Both temperatures are written in tenths of a degree Celsius; that scale is
+// confirmed for heating, and for cooling it is the one the driver reads with.
 func (m instanceMethods) setZoneTimeProgram(ctx context.Context, data []byte) ([]byte, error) {
 	var args struct {
+		Kind    textArgument    `json:"kind"`
 		Zone    integerArgument `json:"zone"`
 		Weekday integerArgument `json:"weekday"`
 		Slots   textArgument    `json:"slots"`
 	}
-	if err := decodeMethodArguments(data, &args, "zone", "weekday", "slots"); err != nil {
+	if err := decodeMethodArguments(data, &args, "kind", "zone", "weekday", "slots"); err != nil {
 		return nil, err
 	}
 	return m.timeProgram(string(args.Slots), true, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-		return m.factory.SetZoneTimeProgram(m.key, ctx, int(args.Zone), int(args.Weekday), slots)
+		return m.factory.SetZoneTimeProgram(m.key, ctx, string(args.Kind), int(args.Zone), int(args.Weekday), slots)
 	})
 }
 
-func (m instanceMethods) setDhwTimeProgram(ctx context.Context, data []byte) ([]byte, error) {
-	var args struct {
-		Weekday integerArgument `json:"weekday"`
-		Slots   textArgument    `json:"slots"`
+// dayTimeProgram writes a weekday of a program that belongs to no zone.
+func (m instanceMethods) dayTimeProgram(write func(semdriver.InstanceKey, context.Context, int, []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error)) semdriver.NativeMethod {
+	return func(ctx context.Context, data []byte) ([]byte, error) {
+		var args struct {
+			Weekday integerArgument `json:"weekday"`
+			Slots   textArgument    `json:"slots"`
+		}
+		if err := decodeMethodArguments(data, &args, "weekday", "slots"); err != nil {
+			return nil, err
+		}
+		return m.timeProgram(string(args.Slots), false, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
+			return write(m.key, ctx, int(args.Weekday), slots)
+		})
 	}
-	if err := decodeMethodArguments(data, &args, "weekday", "slots"); err != nil {
-		return nil, err
-	}
-	return m.timeProgram(string(args.Slots), false, func(slots []output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error) {
-		return m.factory.SetDhwTimeProgram(m.key, ctx, int(args.Weekday), slots)
-	})
 }
 
-func (m instanceMethods) timeProgram(rawSlots string, heating bool, write func([]output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error)) ([]byte, error) {
-	slots, err := parseTimeProgramSlots(rawSlots, heating)
+func (m instanceMethods) timeProgram(rawSlots string, zoned bool, write func([]output.MCPTimeProgramSlot) (*output.MCPTimeProgramWriteResult, error)) ([]byte, error) {
+	slots, err := parseTimeProgramSlots(rawSlots, zoned)
 	var result *output.MCPTimeProgramWriteResult
 	if err == nil {
 		if m.sourceAdmitted() {
@@ -303,22 +312,22 @@ func (m instanceMethods) timeProgram(rawSlots string, heating bool, write func([
 	return json.Marshal(reply)
 }
 
-// parseTimeProgramSlots decodes the JSON text of the slots argument. A heating slot needs a temperature.
-func parseTimeProgramSlots(raw string, heating bool) ([]output.MCPTimeProgramSlot, error) {
+// parseTimeProgramSlots decodes the JSON text of the slots argument. A zone slot needs a temperature.
+func parseTimeProgramSlots(raw string, zoned bool) ([]output.MCPTimeProgramSlot, error) {
 	var documents []map[string]any
 	if err := json.Unmarshal([]byte(raw), &documents); err != nil {
 		return nil, fmt.Errorf("invalid slots JSON: %w", err)
 	}
 	slots := make([]output.MCPTimeProgramSlot, len(documents))
 	for i, document := range documents {
-		if err := parseTimeProgramSlot(document, heating, &slots[i]); err != nil {
+		if err := parseTimeProgramSlot(document, zoned, &slots[i]); err != nil {
 			return nil, fmt.Errorf("slot %d: %w", i, err)
 		}
 	}
 	return slots, nil
 }
 
-func parseTimeProgramSlot(document map[string]any, heating bool, slot *output.MCPTimeProgramSlot) error {
+func parseTimeProgramSlot(document map[string]any, zoned bool, slot *output.MCPTimeProgramSlot) error {
 	for _, field := range []struct {
 		name string
 		dest *int
@@ -338,7 +347,7 @@ func parseTimeProgramSlot(document map[string]any, heating bool, slot *output.MC
 	}
 	temperature := document["temperature_c"]
 	if temperature == nil {
-		if heating {
+		if zoned {
 			return errors.New("temperature_c is required")
 		}
 		return nil

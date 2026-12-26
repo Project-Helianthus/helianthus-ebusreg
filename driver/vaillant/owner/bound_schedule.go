@@ -52,12 +52,12 @@ func (p *vaillantSemanticPoller) scheduleDispatchCurrent(ctx context.Context, so
 		p.nativeDeviceWitness(target) == dispatch.witness
 }
 
-func (s boundSchedule) SetZoneTimeProgram(ctx context.Context, zone, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+func (s boundSchedule) SetZoneTimeProgram(ctx context.Context, kind string, zone, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
 	ctx, err := s.dispatch(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.poller.SetZoneTimeProgram(ctx, zone, weekday, slots)
+	return s.poller.SetZoneTimeProgram(ctx, kind, zone, weekday, slots)
 }
 
 func (s boundSchedule) SetDhwTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
@@ -66,4 +66,20 @@ func (s boundSchedule) SetDhwTimeProgram(ctx context.Context, weekday int, slots
 		return nil, err
 	}
 	return s.poller.SetDhwTimeProgram(ctx, weekday, slots)
+}
+
+func (s boundSchedule) SetCirculationTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+	ctx, err := s.dispatch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.poller.SetCirculationTimeProgram(ctx, weekday, slots)
+}
+
+func (s boundSchedule) SetSilentTimeProgram(ctx context.Context, weekday int, slots []vaillantTimeProgramSlot) (*vaillantTimeProgramWriteResult, error) {
+	ctx, err := s.dispatch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.poller.SetSilentTimeProgram(ctx, weekday, slots)
 }

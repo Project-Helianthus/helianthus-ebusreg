@@ -417,7 +417,7 @@ func executeSessionStep(ctx context.Context, site *host.Site, controls sessionCo
 	case "write_system_config":
 		return invokeSessionMethod(ctx, site, "ebusreg.operation.room_humidity_limit_maximum", `{"value":"55"}`, false)
 	case "write_zone_time_program", "write_dhw_time_program":
-		method, args := "zone", `{"zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0,"temperature_c":20.5}]}`
+		method, args := "zone", `{"kind":"heating","zone":0,"weekday":2,"slots":[{"start_hour":5,"start_minute":30,"end_hour":21,"end_minute":0,"temperature_c":20.5}]}`
 		expected := replayProgram{zone: 0, day: 2, hc: "heating", slot: replayProgramSlot{5, 30, 21, 0}}
 		if step == "write_dhw_time_program" {
 			method, args = "dhw", `{"weekday":6,"slots":[{"start_hour":7,"start_minute":0,"end_hour":9,"end_minute":30}]}`

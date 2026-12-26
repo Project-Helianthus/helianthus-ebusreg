@@ -464,10 +464,17 @@ func checkDescriptorNodesAndMethods(t *testing.T, seen map[memberKey]bool, regis
 	if len(want) != 0 {
 		t.Errorf("missing tree nodes: %v", want)
 	}
-	methods := map[string]bool{"ebus_v1_semantic_schedules_set_zone_time_program": true, "ebus_v1_semantic_schedules_set_dhw_time_program": true}
+	// The value says whether the recorded gateway tool list has the method.
+	methods := map[string]bool{
+		"ebus_v1_semantic_schedules_set_zone_time_program":        true,
+		"ebus_v1_semantic_schedules_set_dhw_time_program":         true,
+		"ebus_v1_semantic_schedules_set_circulation_time_program": false,
+		"ebus_v1_semantic_schedules_set_silent_time_program":      false,
+	}
 	for _, method := range viewMethods {
 		checkDescriptorKey(t, seen, method.Key, method.MCPTool)
-		if !methods[method.MCPTool] || !registered[method.MCPTool] || method.MCPKey != "data" || method.GoType != "TimeProgramWriteResult" {
+		recorded, known := methods[method.MCPTool]
+		if !known || registered[method.MCPTool] != recorded || method.MCPKey != "data" || method.GoType != "TimeProgramWriteResult" {
 			t.Errorf("invalid schedule method %+v", method)
 		}
 		delete(methods, method.MCPTool)

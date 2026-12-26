@@ -10,25 +10,39 @@ import (
 )
 
 // ScheduleSource writes time programs through the qualified controller route.
+// The kind of a zone program is "heating" or "cooling".
 type ScheduleSource interface {
-	SetZoneTimeProgram(context.Context, int, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
+	SetZoneTimeProgram(context.Context, string, int, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
 	SetDhwTimeProgram(context.Context, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
+	SetCirculationTimeProgram(context.Context, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
+	SetSilentTimeProgram(context.Context, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
 }
 
-// DeclareScheduleMethods exposes zone and DHW time-program writes on the controller node.
+// dayProgramWrite writes a weekday of a program that belongs to no zone.
+type dayProgramWrite func(context.Context, int, []MCPTimeProgramSlot) (*MCPTimeProgramWriteResult, error)
+
+// DeclareScheduleMethods exposes the time-program writes on the controller node:
+// zone heating and cooling, hot water, circulation and silent mode. A zone
+// temperature is written in tenths of a degree Celsius; that scale is confirmed
+// for heating, and for cooling it is the one the driver reads with.
 func DeclareScheduleMethods(registry semdriver.NativeRegistry, node semdriver.NodeRef, scope semdriver.ScopeID, writer ScheduleSource) error {
 	for _, field := range viewMethods {
-		var zone bool
+		// day stays nil for the zone method, whose request names a zone and a kind.
+		var day dayProgramWrite
 		switch field.Key.Local {
 		case "ebus_v1_semantic_schedules_set_zone_time_program":
-			zone = true
 		case "ebus_v1_semantic_schedules_set_dhw_time_program":
+			day = writer.SetDhwTimeProgram
+		case "ebus_v1_semantic_schedules_set_circulation_time_program":
+			day = writer.SetCirculationTimeProgram
+		case "ebus_v1_semantic_schedules_set_silent_time_program":
+			day = writer.SetSilentTimeProgram
 		default:
 			return errors.New("unbound time program method")
 		}
 		spec := semdriver.MethodSpec{Local: semdriver.MemberID(field.Key.Local), Schema: semdriver.SchemaRef(field.GoType), Scope: scope}
 		if err := registry.Method(node, spec, func(ctx context.Context, data []byte) ([]byte, error) {
-			return invokeSchedule(ctx, data, writer, zone)
+			return invokeSchedule(ctx, data, writer, day)
 		}); err != nil {
 			return err
 		}
@@ -46,8 +60,9 @@ type scheduleSlotArgument struct {
 	TemperatureC *float64 `json:"temperature_c"`
 }
 
-func invokeSchedule(ctx context.Context, data []byte, writer ScheduleSource, zone bool) ([]byte, error) {
+func invokeSchedule(ctx context.Context, data []byte, writer ScheduleSource, day dayProgramWrite) ([]byte, error) {
 	var args struct {
+		Kind    *string                `json:"kind"`
 		Zone    *int                   `json:"zone"`
 		Weekday *int                   `json:"weekday"`
 		Slots   []scheduleSlotArgument `json:"slots"`
@@ -55,18 +70,19 @@ func invokeSchedule(ctx context.Context, data []byte, writer ScheduleSource, zon
 	if err := json.Unmarshal(data, &args); err != nil {
 		return nil, err
 	}
-	if args.Weekday == nil || zone != (args.Zone != nil) {
+	zoned := day == nil
+	if args.Weekday == nil || zoned != (args.Zone != nil) || zoned != (args.Kind != nil) {
 		return nil, errors.New("incomplete time program arguments")
 	}
-	slots, err := scheduleSlots(args.Slots, zone)
+	slots, err := scheduleSlots(args.Slots, zoned)
 	if err != nil {
 		return nil, err
 	}
 	var result *MCPTimeProgramWriteResult
-	if zone {
-		result, err = writer.SetZoneTimeProgram(ctx, *args.Zone, *args.Weekday, slots)
+	if zoned {
+		result, err = writer.SetZoneTimeProgram(ctx, *args.Kind, *args.Zone, *args.Weekday, slots)
 	} else {
-		result, err = writer.SetDhwTimeProgram(ctx, *args.Weekday, slots)
+		result, err = day(ctx, *args.Weekday, slots)
 	}
 	if err != nil {
 		return nil, err
@@ -75,7 +91,7 @@ func invokeSchedule(ctx context.Context, data []byte, writer ScheduleSource, zon
 }
 
 // scheduleSlots refuses a slot without all four times, and a zone slot without a temperature.
-func scheduleSlots(args []scheduleSlotArgument, zone bool) ([]MCPTimeProgramSlot, error) {
+func scheduleSlots(args []scheduleSlotArgument, zoned bool) ([]MCPTimeProgramSlot, error) {
 	if args == nil {
 		return nil, nil
 	}
@@ -95,7 +111,7 @@ func scheduleSlots(args []scheduleSlotArgument, zone bool) ([]MCPTimeProgramSlot
 			}
 			*field.dest = *field.value
 		}
-		if zone && arg.TemperatureC == nil {
+		if zoned && arg.TemperatureC == nil {
 			return nil, errors.New("incomplete time program arguments")
 		}
 		slots[i].TemperatureC = arg.TemperatureC

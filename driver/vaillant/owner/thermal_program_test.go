@@ -381,7 +381,7 @@ func TestThermalProgramsMatchTheNativeScheduleReply(t *testing.T) {
 	before, _ := capturePrograms(t, ctx, session)
 	compare("second read", before)
 	warm, cool := 21.5, 20.0
-	result, err := poller.SetZoneTimeProgram(ctx, 0, 1, []vaillantTimeProgramSlot{
+	result, err := poller.SetZoneTimeProgram(ctx, "heating", 0, 1, []vaillantTimeProgramSlot{
 		{StartHour: 6, EndHour: 8, TemperatureC: &warm}, {StartHour: 17, EndHour: 24, TemperatureC: &cool},
 	})
 	if err != nil || !result.Success {

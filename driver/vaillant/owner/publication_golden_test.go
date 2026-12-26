@@ -410,7 +410,7 @@ func (h *vaillantPublicationHarness) writes() {
 	})
 	h.step("write_zone_time_program", func(ctx context.Context) any {
 		slots := []output.MCPTimeProgramSlot{{StartHour: 5, StartMinute: 30, EndHour: 21, EndMinute: 0, TemperatureC: &temperature}}
-		result := vaillantPublicationWriteResult(h.writer.SetZoneTimeProgram(ctx, 0, 2, slots))
+		result := vaillantPublicationWriteResult(h.writer.SetZoneTimeProgram(ctx, "heating", 0, 2, slots))
 		h.awaitProgramRefresh(0, "heating", 2, slots[0])
 		return result
 	})

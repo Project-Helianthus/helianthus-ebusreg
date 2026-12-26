@@ -92,17 +92,29 @@ func TestFactoryTimeProgramWritersMatchGoldenResultsAndPublishAfterReadback(t *t
 			var result *output.MCPTimeProgramWriteResult
 			var err error
 			slots := []output.MCPTimeProgramSlot{tc.slot}
-			if tc.kind == "heating" {
-				result, err = built.factory.SetZoneTimeProgram(built.key, ctx, tc.zone, tc.weekday, slots)
-			} else {
-				result, err = built.factory.SetDhwTimeProgram(built.key, ctx, tc.weekday, slots)
+			returned := make(chan struct{})
+			go func() {
+				defer close(returned)
+				if tc.kind == "heating" {
+					result, err = built.factory.SetZoneTimeProgram(built.key, ctx, tc.kind, tc.zone, tc.weekday, slots)
+				} else {
+					result, err = built.factory.SetDhwTimeProgram(built.key, ctx, tc.weekday, slots)
+				}
+			}()
+			select {
+			case holdReadback <- struct{}{}:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the write did not read the program back")
 			}
 			select {
 			case <-sink.schedules:
 				t.Error("host received a schedule before its readback")
+			case <-returned:
+				t.Error("the write returned before its readback")
 			default:
 			}
 			close(holdReadback)
+			<-returned
 			want := golden[tc.step]
 			if err != nil || want.WriteError != nil || !reflect.DeepEqual(result, want.Result) {
 				t.Fatalf("time program write = %+v, %v, want %+v, %v", result, err, want.Result, want.WriteError)
@@ -168,11 +180,17 @@ func TestFactoryWritersKeepNativeValidationAndRejectUnavailableInstances(t *test
 		if _, err := factory.SetSystemConfig(key, ctx, "", ""); err == nil {
 			t.Errorf("SetSystemConfig accepted %q", key)
 		}
-		if _, err := factory.SetZoneTimeProgram(key, ctx, 0, 0, nil); err == nil {
+		if _, err := factory.SetZoneTimeProgram(key, ctx, "heating", 0, 0, nil); err == nil {
 			t.Errorf("SetZoneTimeProgram accepted %q", key)
 		}
 		if _, err := factory.SetDhwTimeProgram(key, ctx, 0, nil); err == nil {
 			t.Errorf("SetDhwTimeProgram accepted %q", key)
+		}
+		if _, err := factory.SetCirculationTimeProgram(key, ctx, 0, nil); err == nil {
+			t.Errorf("SetCirculationTimeProgram accepted %q", key)
+		}
+		if _, err := factory.SetSilentTimeProgram(key, ctx, 0, nil); err == nil {
+			t.Errorf("SetSilentTimeProgram accepted %q", key)
 		}
 	}
 	steps.HoldPolling()
@@ -354,6 +372,7 @@ func (s *retainedWriterSite) scheduleReply(data []byte) []byte {
 		if len(s.timers) != 0 {
 			select {
 			case done := <-s.releaseReadback:
+				<-done // the test learns that the read-back is held
 				<-done
 			default:
 			}
@@ -420,10 +439,11 @@ func (f *methodFixture) stopBeforeWithdrawal(t *testing.T) (finish func()) {
 // A call that is bound to the source admission of an instance is held at each of its exchanges.
 // The instance starts stopping, with its admission still in place. The call must not begin another exchange.
 func TestInstanceMethodsBeginNoExchangeOnceTheInstanceStops(t *testing.T) {
-	// A schedule write reads the program back after its answer; the exchange held last is the write itself.
+	// A schedule write reads the program back after the write; the exchange held last is the write itself.
 	exchanges := map[string]int{
 		"set_boiler_config": 3, "set_system_config": 2, "set_circuit_config": 2, "set_zone_config": 2,
-		"set_zone_time_program": 2, "set_dhw_time_program": 2, "vaillant_errors_history": 5,
+		"set_zone_time_program": 2, "set_dhw_time_program": 2,
+		"set_circulation_time_program": 2, "set_silent_time_program": 2, "vaillant_errors_history": 5,
 	}
 	for _, tc := range busMethodCalls {
 		for held := 1; held <= max(exchanges[tc.method], 1); held++ {
@@ -446,10 +466,6 @@ func TestInstanceMethodsBeginNoExchangeOnceTheInstanceStops(t *testing.T) {
 				finish := f.stopBeforeWithdrawal(t)
 				release()
 				awaitMethodOutcome(t, outcome)
-				if tc.method == "set_zone_time_program" || tc.method == "set_dhw_time_program" {
-					// The read-back runs after the answer, so give a wrong one time to reach the bus.
-					time.Sleep(50 * time.Millisecond)
-				}
 				if frames := retainedCallsFrames(f.built); len(frames) != held {
 					t.Errorf("sent %v, want nothing after exchange %d", frames, held)
 				}

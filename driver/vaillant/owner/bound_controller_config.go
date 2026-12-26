@@ -30,6 +30,7 @@ type controllerWriteWitness struct {
 type controllerConfigRoute struct {
 	boundControllerConfig
 	source       byte
+	admission    *admissionDispatch
 	witness      registry.QualifiedIdentityWitness
 	installation context.Context
 }
@@ -37,14 +38,14 @@ type controllerConfigRoute struct {
 func (b boundControllerConfig) route() controllerConfigRoute {
 	p := b.poller
 	p.mu.Lock()
-	source, installation := p.source, p.installationCtx
+	source, admission, installation := p.source, p.sourceAdmission, p.installationCtx
 	p.mu.Unlock()
-	return controllerConfigRoute{boundControllerConfig: b, source: source, installation: installation, witness: p.nativeDeviceWitness(b.target)}
+	return controllerConfigRoute{boundControllerConfig: b, source: source, admission: admission, installation: installation, witness: p.nativeDeviceWitness(b.target)}
 }
 
 func (r controllerConfigRoute) current(ctx context.Context, selector input.B524Selector, writable bool) bool {
 	p := r.poller
-	if r.source == 0 || !r.witness.Current || r.witness.IdentityAuthority != r.authority ||
+	if !r.witness.Current || r.witness.IdentityAuthority != r.authority ||
 		r.installation == nil || r.installation.Err() != nil || ctx.Err() != nil || p.nativeDeviceWitness(r.target) != r.witness {
 		return false
 	}
@@ -56,6 +57,9 @@ func (r controllerConfigRoute) current(ctx context.Context, selector input.B524S
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.source != r.source || p.controller != r.target || p.installationCtx != r.installation {
+		return false
+	}
+	if r.source == 0 && (r.admission == nil || p.sourceAdmission != r.admission || r.admission.generation.Err() != nil) {
 		return false
 	}
 	if writable {

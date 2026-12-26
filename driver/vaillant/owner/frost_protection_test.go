@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/native"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/input"
@@ -39,6 +42,7 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 		result, err           string
 		frames                int
 		otherRegister         bool
+		zeroSource            bool
 	}
 	delay := func(name, value, payload, result string) vector {
 		return vector{name: name, operation: frostDelayOperation, args: `{"value":"` + value + `"}`,
@@ -78,10 +82,18 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 	other := refused(delay("", "4", "0400", ""), "reply for another register")
 	other.otherRegister, other.err, other.frames = true, errControllerConfigRoute.Error(), 1
 	vectors = append(vectors, differs, short, clearDelay, clearMode, other)
+	zeroDelay := delay("delay with admitted zero source", "4", "0400", `{"success":true,"value":4}`)
+	zeroMode := mode("mode with admitted zero source", "1", "0100", `{"success":true,"value":1}`)
+	zeroDelay.zeroSource, zeroMode.zeroSource = true, true
+	vectors = append(vectors, zeroDelay, zeroMode)
 
 	for _, v := range vectors {
 		t.Run(v.name, func(t *testing.T) {
-			const source, target = byte(0x31), byte(0x15)
+			const target = byte(0x15)
+			source := byte(0x31)
+			if v.zeroSource {
+				source = 0
+			}
 			write, err := hex.DecodeString(v.write)
 			if err != nil {
 				t.Fatal(err)
@@ -117,6 +129,7 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 				source: source, controller: target, bus: bus, installationCtx: ctx, installationSession: &energyCatalogueSession{},
 				circuits: map[byte]*vaillantCircuitSnapshot{2: {Active: true, CircuitTypeRaw: v.circuitType}},
 			}
+			acquired := &Acquisition{poller: p}
 			witness := p.nativeDeviceWitness(target)
 			selector := input.B524Selector{Opcode: write[0], Group: write[2], Instance: write[3],
 				Register: uint16(write[4]) | uint16(write[5])<<8, Operation: input.OperationRead}
@@ -131,6 +144,13 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 			method := registered.methods[semdriver.MemberID(v.operation)]
 			if method == nil {
 				t.Fatalf("%s was not registered", v.operation)
+			}
+			if v.zeroSource {
+				if _, err := method(ctx, []byte(v.args)); !errors.Is(err, errControllerConfigRoute) || len(wire.sentFrames()) != 0 {
+					t.Fatalf("operation without admission returned %v, frames %x", err, wire.sentFrames())
+				}
+				acquired.bindAdmission(0, 0x05)
+				t.Cleanup(acquired.Suspend)
 			}
 			result, err := method(ctx, []byte(v.args))
 			switch {
@@ -150,7 +170,84 @@ func TestVaillantOwnerFrostProtectionOperations(t *testing.T) {
 					t.Fatalf("a frost command reached the special-function register: %x", frame)
 				}
 			}
+			for _, frame := range wire.sentFrames() {
+				if frame[0] != source {
+					t.Fatalf("frame source = %#02x, want %#02x", frame[0], source)
+				}
+			}
+			if v.zeroSource {
+				acquired.Suspend()
+				if _, err := method(ctx, []byte(v.args)); !errors.Is(err, errControllerConfigRoute) {
+					t.Fatalf("operation after admission withdrawal returned %v", err)
+				}
+				if got := len(wire.sentFrames()); got != v.frames {
+					t.Fatalf("withdrawn admission sent more frames: got %d, want %d", got, v.frames)
+				}
+			}
 		})
+	}
+}
+
+func TestVaillantOwnerFrostDelaySweepAfterSystemConfigWrite(t *testing.T) {
+	const target = byte(0x15)
+	identity := registry.DeviceInfo{Address: target, Manufacturer: "Vaillant", DeviceID: "controller-720", SerialNumber: "synthetic-controller"}
+	now := time.Unix(100, 0)
+	p := &vaillantSemanticPoller{
+		reg: newTestRegistry(identity), source: 0x31, controller: target,
+		tasks: newSemanticTaskScheduler(), scheduler: engine.NewSemanticReadScheduler(),
+		nowFn: func() time.Time { return now },
+	}
+	p.scheduler.SetClock(p.now)
+	var delay byte
+	var reads int
+	p.sendFrameFn = func(_ context.Context, frame protocol.Frame) (*protocol.Frame, error) {
+		switch {
+		case bytes.Equal(frame.Data, []byte{2, 1, 0, 0, 3, 0, 4, 0}):
+			delay = 4
+			return &protocol.Frame{Data: []byte{0}}, nil
+		case bytes.Equal(frame.Data, []byte{2, 0, 0, 0, 3, 0}):
+			reads++
+			return &protocol.Frame{Data: []byte{1, 0, 3, 0, delay, 0}}, nil
+		default:
+			return nil, errors.New("unexpected frost delay request")
+		}
+	}
+	ctx := context.Background()
+	const name = "frost_protection_delay_time"
+	acquired := &Acquisition{poller: p}
+	retained := p.retainedRegisters(target, p.nativeDeviceWitness(target).IdentityAuthority)
+	var namespace sweepTestNamespace
+	if err := native.DeclareScopedRetainedRegisters(&namespace, semdriver.NodeRef{}, "ebusreg", retained, p.now); err != nil {
+		t.Fatal(err)
+	}
+	checkDelay := func(want string) {
+		t.Helper()
+		result, err := namespace.method(ctx, []byte(`{"name":"frost_protection_delay_time"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []native.RetainedRegister
+		if err := json.Unmarshal(result, &entries); err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name != name || entries[0].Native == nil || entries[0].Native.Native != want {
+			t.Fatalf("retained frost delay = %s, want %s hours", result, want)
+		}
+	}
+	if result := acquired.SetSystemConfig(ctx, name, "4"); !result.Success {
+		t.Fatalf("setting frost delay failed: %+v", result)
+	}
+	checkDelay("4")
+	delay = 8
+	now = now.Add(24 * time.Hour)
+	plan := native.RegisterSweep(nativepoints.DeviceClassController, "controller-720", nil, nil)
+	index := slices.IndexFunc(plan, func(read native.RegisterRead) bool { return read.Name == name })
+	if index < 0 || !p.sweepRegister(ctx, sweepKey{target, plan[index].Selector}, plan[index]) {
+		t.Fatal("frost delay sweep did not complete")
+	}
+	checkDelay("8")
+	if reads != 2 {
+		t.Fatalf("got %d frost delay reads, want write confirmation and sweep", reads)
 	}
 }
 

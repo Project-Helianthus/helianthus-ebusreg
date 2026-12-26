@@ -36,6 +36,7 @@ func (p *vaillantSemanticPoller) retainPassiveVWZHydraulics(event engine.Adjudic
 	}
 	switch normalizeDeviceID(station.DeviceID) {
 	case "VWZ", "VWZIO":
-		p.registerSweep.store(sweepKey{target, read.Selector}, read, frame.Response.Data, frame.ObservedAt, engine.WatchFreshnessProfileStateFast)
+		p.retainSweepSample(sweepKey{target, read.Selector}, p.nativeDeviceWitness(target),
+			sweepSample{read: read, raw: frame.Response.Data, at: frame.ObservedAt, freshness: engine.WatchFreshnessProfileStateFast})
 	}
 }

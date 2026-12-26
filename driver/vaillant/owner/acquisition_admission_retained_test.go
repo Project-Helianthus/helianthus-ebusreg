@@ -168,8 +168,6 @@ func TestAcquisitionRetainedFlowEndsWithItsAdmissionBeforeCleanup(t *testing.T) 
 	f.poller.mu.Unlock()
 	f.readback(800)
 	f.assertFlow("binding:first", "32315", 50)
-	// The catalogue overlay merges into the stored status and keeps the flow's lifetime.
-	overlayBoilerCatalogue(f.poller, []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}, nil)
 	if !retainedFlowPath(t, f.state) {
 		t.Fatal("the live flow is missing from the inventory")
 	}
@@ -475,158 +473,6 @@ func TestBoilerFlowStoreKeepsTheCallersStatusAndLegacyUpdates(t *testing.T) {
 	}
 }
 
-// The catalogue overlay merges only its selectors and operations into the status that is stored when it
-// runs. It cannot put back a flow that its admission ended, whether the cleanup ran or not and whether
-// a successor with the same or another temperature exists, and it keeps the lifetime of a live flow.
-func TestBoilerCatalogueOverlayMergesOnlyItsOwnMetadata(t *testing.T) {
-	selectors := []output.BoilerSelectorEvidence{{Selector: 0x18, Name: "flow"}}
-	operations := []output.RawOperation{{Namespace: "ebusreg", Name: "special", Group: 2, Register: 7}}
-	assertMerged := func(t *testing.T, status *output.BoilerStatus) {
-		t.Helper()
-		if status == nil || len(status.Selectors) != 1 || status.Selectors[0].Name != "flow" || len(status.Operations) != 1 || status.Operations[0].Name != "special" {
-			t.Fatalf("the overlay metadata is missing: %+v", status)
-		}
-	}
-	for _, c := range []struct {
-		name    string
-		cleaned bool
-	}{{"after the fence before the cleanup", false}, {"after the cleanup", true}} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newBoundFlowFixture(t)
-			f.readback(800)
-			generation := f.acquired.BoilerThermalAdmission()
-			f.acquired.SuspendForFence()
-			if c.cleaned {
-				if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
-					t.Fatalf("cleanup = %v, %v", applied, err)
-				}
-			}
-			overlayBoilerCatalogue(f.poller, selectors, operations)
-			status := f.state.BoilerStatus()
-			assertBoilerStatusWithoutFlow(t, "retained read", status)
-			assertMerged(t, status)
-			assertBoilerStatusWithoutFlow(t, "sink", f.sink.last())
-			if retainedFlowPath(t, f.state) {
-				t.Fatal("the inventory presents the flow after the overlay")
-			}
-			if !c.cleaned {
-				// The real removal still happens, and tells the host, after the overlay.
-				events := f.events.count()
-				if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
-					t.Fatalf("cleanup = %v, %v", applied, err)
-				}
-				if f.events.count() != events+1 {
-					t.Fatal("the overlay dropped the removal of the stored flow")
-				}
-			}
-			f.assertFlow("", "", 0)
-			assertMerged(t, f.state.BoilerStatus())
-		})
-	}
-	for _, c := range []struct {
-		name       string
-		sixteenths uint16
-		kelvin     string
-		celsius    float64
-	}{{"with a successor of the same temperature", 800, "32315", 50}, {"with a successor of another temperature", 816, "32415", 51}} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newBoundFlowFixture(t)
-			f.readback(800)
-			generation := f.acquired.BoilerThermalAdmission()
-			f.acquired.SuspendForFence()
-			if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
-				t.Fatalf("cleanup = %v, %v", applied, err)
-			}
-			successor := f.bind("binding:second", "epoch:second", "2", 0x33)
-			f.readback(c.sixteenths)
-			f.assertFlow("binding:second", c.kelvin, c.celsius)
-			overlayBoilerCatalogue(f.poller, selectors, operations)
-			status := f.state.BoilerStatus()
-			assertBoilerStatusFlow(t, "retained read", status, c.celsius)
-			assertMerged(t, status)
-			assertBoilerStatusFlow(t, "sink", f.sink.last(), c.celsius)
-			if !retainedFlowPath(t, f.state) {
-				t.Fatal("the overlay hid the successor's flow")
-			}
-			// The successor's flow kept its own lifetime through the overlay.
-			if got := f.acquired.SuspendForFence(); got != successor {
-				t.Fatalf("the fence canceled %v", got)
-			}
-			assertBoilerStatusWithoutFlow(t, "retained read after the successor ended", f.state.BoilerStatus())
-			if retainedFlowPath(t, f.state) {
-				t.Fatal("the successor's flow outlived its admission after the overlay")
-			}
-		})
-	}
-	t.Run("the lifetime carried by a store is left alone", func(t *testing.T) {
-		f := newBoundFlowFixture(t)
-		f.stageFlow(800)
-		f.state.SetBoilerStatus(&output.BoilerStatus{})
-		staged := f.stageFlow(800)
-		overlayBoilerCatalogue(f.poller, selectors, operations)
-		f.storeStaged(staged)
-		f.assertFlow("binding:first", "32315", 50)
-		if f.acquired.SuspendForFence() == nil {
-			t.Fatal("no admission was fenced")
-		}
-		assertBoilerStatusWithoutFlow(t, "retained read after the fence", f.state.BoilerStatus())
-	})
-}
-
-// A catalogue overlay whose read of the stored status happens while the flow's admission is live and
-// whose store would happen only after that admission ended and its cleanup ran must not put the flow
-// back. The overlay reads the lifetime of the stored flow while it holds the status, which is where the
-// test holds it, so the fence and the whole cleanup land between that read and the store.
-func TestBoilerCatalogueOverlayCannotRestoreAFlowAfterCleanup(t *testing.T) {
-	f := newBoundFlowFixture(t)
-	f.readback(800)
-	generation := f.acquired.BoilerThermalAdmission()
-	live := f.state.boilerFlowLife
-	entered, release := make(chan struct{}), make(chan struct{})
-	var armed atomic.Bool
-	armed.Store(true)
-	f.state.boilerFlowLife = func() bool {
-		if armed.CompareAndSwap(true, false) {
-			close(entered)
-			<-release
-			return false
-		}
-		return live()
-	}
-	overlaid, cleaned := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(overlaid)
-		overlayBoilerCatalogue(f.poller, []output.BoilerSelectorEvidence{{Selector: 0x18}}, nil)
-	}()
-	receiveOrFail(t, entered, "the overlay reading the lifetime of the stored flow")
-	f.acquired.SuspendForFence()
-	go func() {
-		defer close(cleaned)
-		if applied, err := f.acquired.WithdrawBoundBoilerThermal(generation); !applied || err != nil {
-			t.Errorf("cleanup = %v, %v", applied, err)
-		}
-	}()
-	// The cleanup is waiting for the provider before the overlay is let go.
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if !f.state.mu.TryRLock() {
-			break
-		}
-		f.state.mu.RUnlock()
-	}
-	close(release)
-	receiveOrFail(t, overlaid, "the overlay finishing")
-	receiveOrFail(t, cleaned, "the cleanup finishing")
-	status := f.state.BoilerStatus()
-	assertBoilerStatusWithoutFlow(t, "retained read", status)
-	if len(status.Selectors) != 1 {
-		t.Fatalf("the overlay metadata is lost: %+v", status)
-	}
-	if retainedFlowPath(t, f.state) {
-		t.Fatal("the inventory presents the flow the cleanup removed")
-	}
-	f.assertFlow("", "", 0)
-}
-
 func receiveOrFail(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
@@ -645,10 +491,6 @@ type parkedBoilerPublication struct {
 	armed            atomic.Bool
 	entered, release chan struct{}
 	lockAttempts     atomic.Int32
-}
-
-func (p *parkedBoilerPublication) retainedState() *retainedSemanticState {
-	return p.inner.retainedState()
 }
 
 func (p *parkedBoilerPublication) boilerPublishLock() sync.Locker {

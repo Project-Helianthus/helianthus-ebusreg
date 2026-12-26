@@ -76,14 +76,21 @@ func (provider *retainedSemanticState) EnergyTotalsForRead(ctx context.Context) 
 
 func (provider *retainedSemanticState) energyTotalsAt(reference time.Time) *output.EnergyTotals {
 	snapshot := provider.energyMerge.SnapshotWithContext(reference, provider.currentEnergyPassiveState())
-	if snapshot == nil {
+	// The catalogued directions are served also before a channel total exists.
+	var copy output.EnergyTotals
+	if snapshot != nil {
+		copy = *snapshot
+		copy.Gas = cloneEnergyChannel(copy.Gas)
+		copy.Electric = cloneEnergyChannel(copy.Electric)
+		copy.Solar = cloneEnergyChannel(copy.Solar)
+	}
+	if !overlayEnergyCatalogue(provider, &copy) && snapshot == nil {
 		return nil
 	}
-	copy := *snapshot
-	copy.Gas = cloneEnergyChannel(copy.Gas)
-	copy.Electric = cloneEnergyChannel(copy.Electric)
-	copy.Solar = cloneEnergyChannel(copy.Solar)
-	overlayEnergyCatalogue(provider, &copy)
+	if snapshot == nil {
+		// Catalogue rows alone have no channel observations.
+		fillEnergyMetadata(&copy, nil, reference, "")
+	}
 	return &copy
 }
 
@@ -140,10 +147,16 @@ func (provider *retainedSemanticState) ApplyEnergyFromRegister(key energyMergeKe
 }
 
 func (provider *retainedSemanticState) applyEnergyFromRegister(key energyMergeKey, kwh float64, forward func(HostSink, time.Time)) bool {
+	return provider.applyEnergyFromRegisterAt(key, kwh, time.Time{}, forward)
+}
+
+func (provider *retainedSemanticState) applyEnergyFromRegisterAt(key energyMergeKey, kwh float64, observedAt time.Time, forward func(HostSink, time.Time)) bool {
 	if provider == nil || provider.energyMerge == nil {
 		return false
 	}
-	observedAt := provider.energyNow()
+	if observedAt.IsZero() {
+		observedAt = provider.energyNow()
+	}
 	provider.mu.Lock()
 	if observedAt.IsZero() {
 		observedAt = time.Now()

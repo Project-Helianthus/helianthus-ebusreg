@@ -34,9 +34,7 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 		poller, provider := prepareEnergyPoller(bus)
 		calendar := &energyTestCalendar{day: 15, generation: 1}
 		session := &energyCatalogueSession{calendar: calendar}
-		supplied := []byte{10, 20}
-		noteEnergyResidual(poller, "setpoint", supplied)
-		view, err := fillEnergyCatalogues(poller, context.Background(), session)
+		view, err := readEnergyCatalogues(poller, context.Background(), session)
 		if err != nil {
 			t.Fatalf("fill energy catalogues: %v", err)
 		}
@@ -48,21 +46,23 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 		if published == nil || !reflect.DeepEqual(published.RegisterDirections, view.RegisterDirections) || !reflect.DeepEqual(published.CatalogueDirections, view.CatalogueDirections) || !reflect.DeepEqual(published.ResidualFields, view.ResidualFields) || !reflect.DeepEqual(published.CandidateFields, view.CandidateFields) {
 			t.Fatalf("published energy view = %+v; want the fill view's directions, residuals and candidates", published)
 		}
-		assertEnergyCatalogue(t, view, supplied)
+		assertEnergyCatalogue(t, view)
 		mapped := output.MCPEnergyTotalsFromGraphQL(&view)
 		if mapped == nil || len(mapped.RegisterDirections) != len(view.RegisterDirections) || mapped.RegisterDirections[0].ObservedAt != receipt || len(mapped.CatalogueDirections) != len(view.CatalogueDirections) || len(mapped.CandidateFields) != len(view.CandidateFields) || len(mapped.ResidualFields) != len(view.ResidualFields) {
 			t.Fatalf("mcp energy = %+v; want the same directions, residuals and candidates", mapped)
 		}
-		reads, begins := len(bus.reads), calendar.begins
-		again, err := fillEnergyCatalogues(poller, context.Background(), session)
+		reads := len(bus.reads)
+		again, err := readEnergyCatalogues(poller, context.Background(), session)
 		if err != nil {
-			t.Fatalf("second fill: %v", err)
+			t.Fatalf("second read: %v", err)
 		}
-		if len(bus.reads) != reads || calendar.begins != begins {
-			t.Fatalf("second view reads=%d begins=%d; a view read must not poll or begin again", len(bus.reads), calendar.begins)
+		// This poller has no identity to retain a reply under: the lifetime totals
+		// come from the read cache and the eight monthly registers are read again.
+		if len(bus.reads)-reads != 8 {
+			t.Fatalf("second read sent %d frames, want the 8 monthly registers", len(bus.reads)-reads)
 		}
-		if again.RegisterDirections[4].ObservedAt != receipt || again.RegisterDirections[4].ValueKWh == nil || *again.RegisterDirections[4].ValueKWh != 55 {
-			t.Fatalf("second view monthly = %+v; the receipt and value must stay", again.RegisterDirections[4])
+		if again.RegisterDirections[4].ValueKWh == nil || *again.RegisterDirections[4].ValueKWh != 55 {
+			t.Fatalf("second monthly = %+v; the value must stay", again.RegisterDirections[4])
 		}
 	})
 
@@ -71,7 +71,7 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 		poller, provider := prepareEnergyPoller(bus)
 		calendar := &energyTestCalendar{day: 15, generation: 1}
 		bus.advance = func() { calendar.day++ }
-		view, err := fillEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: calendar})
+		view, err := readEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: calendar})
 		if err != nil {
 			t.Fatalf("fill energy catalogues: %v", err)
 		}
@@ -87,7 +87,7 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 		poller, provider := prepareEnergyPoller(bus)
 		calendar := &energyTestCalendar{day: 15, generation: 1}
 		bus.advance = func() { calendar.generation++ }
-		view, err := fillEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: calendar})
+		view, err := readEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: calendar})
 		if err != nil {
 			t.Fatalf("fill energy catalogues: %v", err)
 		}
@@ -103,7 +103,7 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 		poller, provider := prepareEnergyPoller(bus)
 		first := &energyTestCalendar{day: 15, generation: 1}
 		second := &energyTestCalendar{day: 15, generation: 1}
-		view, err := fillEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: first, later: second})
+		view, err := readEnergyCatalogues(poller, context.Background(), &energyCatalogueSession{calendar: first, later: second})
 		if err != nil {
 			t.Fatalf("fill energy catalogues: %v", err)
 		}
@@ -117,7 +117,7 @@ func TestVaillantEnergyCataloguesFillEveryDirection(t *testing.T) {
 	t.Run("no session", func(t *testing.T) {
 		bus := &energyCatalogueBus{}
 		poller, provider := prepareEnergyPoller(bus)
-		view, err := fillEnergyCatalogues(poller, context.Background(), nil)
+		view, err := readEnergyCatalogues(poller, context.Background(), nil)
 		if err != nil {
 			t.Fatalf("fill energy catalogues: %v", err)
 		}
@@ -176,14 +176,7 @@ func TestVaillantEnergyCataloguesScheduledFillUsesInstallationSession(t *testing
 		t.Fatalf("this-month reads = %d; the scheduled fill kept the first reply", countEnergyReads(bus.reads, energyFuelSumHcThisMonth))
 	}
 
-	reads, begins := len(bus.reads), calendar.begins
-	if _, err := fillEnergyCatalogues(poller, ctx, session); err != nil {
-		t.Fatalf("view fill: %v", err)
-	}
-	if len(bus.reads) != reads || calendar.begins != begins {
-		t.Fatalf("view reads=%d begins=%d; a view read must not poll or begin again", len(bus.reads), calendar.begins)
-	}
-
+	begins := calendar.begins
 	otherBus := &energyCatalogueBus{}
 	other, otherProvider := prepareEnergyPoller(otherBus)
 	other.refreshPublishedCatalogues(context.Background())
@@ -384,7 +377,7 @@ func assertAcceptedEnergy(t *testing.T, view output.EnergyTotals, ref energyTest
 			month := ref.Month()
 			wantYear, wantMonth = month.Year, int(month.Month)
 		}
-		if item.Name != energyRegisterName(query.addr) || item.Period != query.period || item.Source != query.channel || item.Usage != query.usage || item.Level != "Unknown" || item.Freshness != "Unknown" || item.ScopeYear != wantYear || item.ScopeMonth != wantMonth || item.ValueKWh == nil || *item.ValueKWh != float64(value) || !bytes.Equal(item.Raw, raw) || item.ObservedAt != receipt || item.ObservedAt == noon {
+		if item.Name != energyRegisterName(query.addr) || item.Period != query.period || item.Source != query.channel || item.Usage != query.usage || item.Level != "Unknown" || item.Freshness == "Unknown" || item.Freshness == "" || item.ScopeYear != wantYear || item.ScopeMonth != wantMonth || item.ValueKWh == nil || *item.ValueKWh != float64(value) || !bytes.Equal(item.Raw, raw) || item.ObservedAt != receipt || item.ObservedAt == noon {
 			t.Fatalf("direction %d = %+v; want %s %s %s %g scoped %d-%d at the wire receipt %s", i, item, query.period, query.channel, query.usage, float64(value), wantYear, wantMonth, receipt)
 		}
 	}
@@ -415,7 +408,7 @@ func assertEnergyProjection(t *testing.T, totals *output.EnergyTotals) {
 	}
 }
 
-func assertEnergyCatalogue(t *testing.T, view output.EnergyTotals, supplied []byte) {
+func assertEnergyCatalogue(t *testing.T, view output.EnergyTotals) {
 	t.Helper()
 	statistics, err := catalogvaillant.B516StatisticsDirectionEntries()
 	if err != nil {
@@ -429,15 +422,17 @@ func assertEnergyCatalogue(t *testing.T, view output.EnergyTotals, supplied []by
 	if err := json.Unmarshal(rawTypes, &types); err != nil {
 		t.Fatalf("directional types: %v", err)
 	}
-	if len(view.CatalogueDirections) != len(statistics)+len(types) {
-		t.Fatalf("catalogue directions = %d; want %d statistics and %d directional types", len(view.CatalogueDirections), len(statistics), len(types))
+	// Two lifetime yields and four periods of three sources in two usages are acquired.
+	const acquired = 2 + 4*3*2
+	if len(view.CatalogueDirections) != len(statistics)+len(types)+acquired {
+		t.Fatalf("catalogue directions = %d; want %d statistics, %d directional types and %d acquired", len(view.CatalogueDirections), len(statistics), len(types), acquired)
 	}
 	unresolved := 0
 	for _, item := range view.CatalogueDirections {
 		if item.ValueKWh != nil || len(item.Raw) != 0 {
 			t.Fatalf("catalogue direction %s copied a register value %v raw %x", item.Name, item.ValueKWh, item.Raw)
 		}
-		if item.Label == catalogueUnresolved {
+		if item.Label == "unresolved" {
 			unresolved++
 		} else if item.Label != "" {
 			t.Fatalf("catalogue label %q; an unknown enum stays unresolved", item.Label)
@@ -446,21 +441,10 @@ func assertEnergyCatalogue(t *testing.T, view output.EnergyTotals, supplied []by
 	if unresolved != len(types) {
 		t.Fatalf("unresolved catalogue labels = %d; want one per directional type", unresolved)
 	}
-	setpoints := 0
 	for _, item := range view.ResidualFields {
-		if item.Field != "setpoint" {
-			if len(item.Raw) != 0 {
-				t.Fatalf("residual %s raw %x; only the supplied field keeps bytes", item.Field, item.Raw)
-			}
-			continue
+		if len(item.Raw) != 0 {
+			t.Fatalf("residual %s raw %x; a catalogue entry has no reply", item.Field, item.Raw)
 		}
-		setpoints++
-		if !bytes.Equal(item.Raw, supplied) {
-			t.Fatalf("setpoint residual raw %x; divide_by would replace the supplied bytes %x", item.Raw, supplied)
-		}
-	}
-	if setpoints == 0 {
-		t.Fatalf("no setpoint residual kept the supplied bytes")
 	}
 	candidates, err := catalogvaillant.B507EnergyCandidateEntries()
 	if err != nil {
@@ -640,7 +624,7 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 
 	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
 	baselinePoller, baselineProvider := prepareEnergyPoller(&energyCatalogueBus{})
-	baseline, err := fillEnergyCatalogues(baselinePoller, context.Background(), session)
+	baseline, err := readEnergyCatalogues(baselinePoller, context.Background(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,7 +663,7 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 		}
 	}
 
-	view, err := fillEnergyCatalogues(poller, context.Background(), session)
+	view, err := readEnergyCatalogues(poller, context.Background(), session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,6 +688,26 @@ func TestVaillantEnergyCataloguesConsumeRetainedYield(t *testing.T) {
 			t.Fatalf("retained environmental yield = %+v", environment)
 		}
 	}
+	poller.reg.Register(registry.DeviceInfo{
+		Address: poller.controller, Manufacturer: "Vaillant", DeviceID: "controller-700", SerialNumber: "synthetic-replacement",
+	})
+	assertUnreadYield := func(t *testing.T, totals *output.EnergyTotals) {
+		t.Helper()
+		for _, name := range []string{"solar_yield_total", "environmental_yield_total"} {
+			item := catalogueDirectionNamed(totals.CatalogueDirections, name)
+			if item.Freshness != "Unknown" || item.ValueKWh != nil || len(item.Raw) != 0 || item.ObservedAt != "" {
+				t.Errorf("replacement's %s = %+v, want the catalogue direction without the earlier reply", name, item)
+			}
+		}
+	}
+	t.Run("query before refresh", func(t *testing.T) {
+		assertUnreadYield(t, provider.EnergyTotals())
+	})
+	replacement, err := readEnergyCatalogues(poller, context.Background(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUnreadYield(t, &replacement)
 }
 
 func catalogueDirectionNamed(directions []output.EnergyDirection, name string) output.EnergyDirection {
@@ -752,7 +756,7 @@ func TestVaillantEnergyCataloguesReadsB516Directions(t *testing.T) {
 		return &protocol.Frame{Data: reply}, nil
 	}
 	session := &energyCatalogueSession{calendar: &energyTestCalendar{day: 15, generation: 1}}
-	totals, err := refreshEnergyCatalogues(p, context.Background(), session)
+	totals, err := readEnergyCatalogues(p, context.Background(), session)
 	if err != nil || len(exchanges) != 24 {
 		t.Fatalf("statistics directions = %d, want 24; error %v", len(exchanges), err)
 	}

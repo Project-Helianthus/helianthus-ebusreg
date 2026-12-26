@@ -324,7 +324,7 @@ func (a *Acquisition) WithdrawAdmission() error {
 	return a.WithdrawBoilerThermal()
 }
 
-// ReleaseCatalogueState drops this owner's codebook, boiler-dictionary and energy-catalogue state.
+// ReleaseCatalogueState drops this owner's energy-catalogue state.
 func (a *Acquisition) ReleaseCatalogueState() {
 	if a == nil || a.poller == nil {
 		return

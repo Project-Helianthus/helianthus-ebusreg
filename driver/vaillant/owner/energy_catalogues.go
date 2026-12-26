@@ -2,12 +2,10 @@ package owner
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"slices"
 	"time"
 
-	"github.com/Project-Helianthus/helianthus-ebusgo/engine"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 
 	catalogvaillant "github.com/Project-Helianthus/helianthus-ebusreg/catalog/vaillant"
@@ -16,8 +14,8 @@ import (
 )
 
 type energyCatalogueHold struct {
-	totals output.EnergyTotals
-	ready  bool
+	totals  output.EnergyTotals
+	current func() bool
 }
 
 var (
@@ -47,23 +45,8 @@ func InstallationSessionFromContext(ctx context.Context) semdriver.Session {
 	return session
 }
 
-func noteEnergyResidual(p *vaillantSemanticPoller, field string, raw []byte) {
-	p.catalogueState().noteResidual(field, raw)
-}
-
-func fillEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, session semdriver.Session) (output.EnergyTotals, error) {
-	if totals, ok := p.catalogueState().readyEnergy(); ok {
-		return totals, nil
-	}
-	return readEnergyCatalogues(p, ctx, session)
-}
-
-// refreshEnergyCatalogues reads the catalogued directions again. The stored
-// fill serves a later view; a scheduled pass must not keep the first one.
-func refreshEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, session semdriver.Session) (output.EnergyTotals, error) {
-	return readEnergyCatalogues(p, ctx, session)
-}
-
+// readEnergyCatalogues lists every catalogued energy direction. A register that
+// already has a current reply is not read again.
 func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, session semdriver.Session) (output.EnergyTotals, error) {
 	if p.catalogueStateReleased() {
 		return output.EnergyTotals{}, errCatalogueStateReleased
@@ -71,7 +54,7 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	catalogue, residuals, candidates, err := loadEnergyCatalogueRows(p)
+	catalogue, residuals, candidates, err := loadEnergyCatalogueRows()
 	if err != nil {
 		return output.EnergyTotals{}, err
 	}
@@ -83,10 +66,16 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 			reference = acquisition.Reference()
 		}
 	}
+	controller := p.energyController()
+	current := func() bool { return p.energyController() == controller }
+	ref := p.now()
+	if reference != nil {
+		ref = reference.Instant()
+	}
 	ledger := p.energyLedger()
 	directions := make([]output.EnergyDirection, 0, len(b524EnergyQueries))
+	windowCrossed := false
 	for _, query := range b524EnergyQueries {
-		value, ok := p.readEnergyRegister(ctx, query)
 		direction := output.EnergyDirection{
 			Name:      energyRegisterName(query.addr),
 			Period:    query.period,
@@ -98,22 +87,31 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		if reference != nil {
 			direction.ScopeYear, direction.ScopeMonth = energyScope(reference, query.yearKind)
 		}
+		// After the ledger left the reference month, a reply would carry the
+		// wrong window: the remaining directions are listed without one.
+		if windowCrossed {
+			directions = append(directions, direction)
+			continue
+		}
+		reply, ok := p.energyRegisterReply(ctx, controller, query, ref)
 		if !ok {
 			directions = append(directions, direction)
 			continue
 		}
-		raw := make([]byte, 4)
-		binary.LittleEndian.PutUint32(raw, value)
-		direction.Raw = raw
-		direction.ObservedAt = p.now().UTC().Format(time.RFC3339Nano)
+		direction.Raw = reply.raw
+		direction.ObservedAt = reply.at.UTC().Format(time.RFC3339Nano)
+		direction.Freshness = string(reply.freshness)
+		value, valued := energyRegisterValue(reply.raw)
+		if !valued {
+			directions = append(directions, direction)
+			continue
+		}
 		if query.period == "month" {
 			if !energyResponseAdmitted(session, acquisition, ledger, reference) {
 				directions = append(directions, direction)
 				if ledger != nil && reference != nil {
 					now := ledger.energyReferenceTime()
-					if now.Year() != reference.Instant().Year() || now.Month() != reference.Instant().Month() {
-						break
-					}
+					windowCrossed = now.Year() != reference.Instant().Year() || now.Month() != reference.Instant().Month()
 				}
 				continue
 			}
@@ -121,11 +119,7 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		kwh := float64(value)
 		direction.ValueKWh = &kwh
 		if ledger != nil {
-			if query.period == "all" {
-				ledger.applyLifetimeEnergy(query.channel, query.usage, kwh)
-			} else if reference != nil {
-				ledger.applyWindowEnergy(query.channel, query.usage, query.period, query.yearKind, reference.Instant(), kwh)
-			}
+			applyEnergyReply(ledger, query, ref, kwh, reply.retainedAt())
 		}
 		directions = append(directions, direction)
 	}
@@ -143,14 +137,25 @@ func readEnergyCatalogues(p *vaillantSemanticPoller, ctx context.Context, sessio
 		entry := sample.read.Retain(sample.raw, sample.at)
 		statistics = append(statistics, native.EnergyStatisticsDirection(entry, string(sample.freshness)))
 	}
-	totals.SetCatalogueDirections(slices.Concat(catalogue, retainedEnergyDirections(p), statistics))
+	// A catalogue entry names a field and has no reply of its own.
+	for i := range catalogue {
+		catalogue[i].Freshness = "Unknown"
+	}
+	var observed []output.EnergyDirection
+	if current() {
+		observed = slices.Concat(retainedEnergyDirections(p), statistics)
+	}
+	totals.SetCatalogueDirections(slices.Concat(catalogue, native.AcquiredEnergyDirections(observed)))
 	totals.SetResidualFields(residuals)
 	totals.SetCandidateFields(candidates)
-	if !p.catalogueState().storeEnergy(totals) {
+	if !p.catalogueState().storeEnergy(totals, current) {
 		return output.EnergyTotals{}, errCatalogueStateReleased
 	}
 	if ledger != nil {
 		ledger.publishEnergyTotals()
+	}
+	if !current() {
+		clearEnergyObservations(&totals)
 	}
 	return totals, nil
 }
@@ -168,13 +173,16 @@ func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirectio
 		return nil
 	}
 	family := controllerCodebookFamily(device)
+	slot, slotFound := p.reg.LookupSlotSnapshot(target)
 	for _, read := range native.EnergySweepReads(family) {
 		key := read.Selector
-		sample, ok := p.registerSweep.sample(sweepKey{target, key})
-		if p.shadow != nil {
-			watch := engine.NewB524WatchKey(target, key.Opcode, key.Group, key.Instance, key.Register)
-			retained := p.shadow.Lookup(watch, -1)
-			if retained.Eligible && (!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
+		sample, ok := p.currentSweepSample(sweepKey{target, key})
+		// Shadow entries are keyed by address. Only project a reply observed
+		// after the slot's latest identification.
+		if p.shadow != nil && slotFound && !slot.LastObservedAt.IsZero() {
+			retained := p.shadow.Lookup(sweepWatch(sweepKey{target, key}), -1)
+			if retained.Eligible && retained.Entry.ObservedAt.After(slot.LastObservedAt) &&
+				(!ok || !retained.Entry.ObservedAt.Before(sample.at)) {
 				entry := read.Retain(retained.Entry.Value, retained.Entry.ObservedAt)
 				directions = append(directions, native.EnergySweepDirection(entry, string(retained.Descriptor.FreshnessProfile)))
 				continue
@@ -188,12 +196,12 @@ func retainedEnergyDirections(p *vaillantSemanticPoller) []output.EnergyDirectio
 	return directions
 }
 
-func loadEnergyCatalogueRows(p *vaillantSemanticPoller) ([]output.EnergyDirection, []output.EnergyResidual, []output.EnergyResidual, error) {
+func loadEnergyCatalogueRows() ([]output.EnergyDirection, []output.EnergyResidual, []output.EnergyResidual, error) {
 	catalogue, err := loadEnergyDirectionCatalogue()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	residuals, err := loadEnergyResidualCatalogue(p)
+	residuals, err := loadEnergyResidualCatalogue()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -206,11 +214,12 @@ func loadEnergyCatalogueRows(p *vaillantSemanticPoller) ([]output.EnergyDirectio
 
 // overlayEnergyCatalogue copies the stored catalogue rows onto a rebuilt
 // energy view. Channel totals stay the values the merge store just projected.
-func overlayEnergyCatalogue(provider *retainedSemanticState, totals *output.EnergyTotals) {
+// It reports false when no catalogue rows are stored.
+func overlayEnergyCatalogue(provider *retainedSemanticState, totals *output.EnergyTotals) bool {
 	if provider == nil || totals == nil {
-		return
+		return false
 	}
-	provider.catalogueState().overlayEnergy(totals)
+	return provider.catalogueState().overlayEnergy(totals)
 }
 
 func energyResponseAdmitted(session semdriver.Session, acquisition semdriver.CalendarAcquisition, ledger vaillantEnergyLedger, reference semdriver.CalendarReference) bool {
@@ -272,7 +281,7 @@ func energyRegisterName(addr uint16) string {
 	}
 }
 
-func catalogueEnergyResiduals(p *vaillantSemanticPoller) ([]output.EnergyResidual, error) {
+func catalogueEnergyResiduals() ([]output.EnergyResidual, error) {
 	raw, err := catalogvaillant.B516ResidualFieldEntries()
 	if err != nil {
 		return nil, err
@@ -288,20 +297,15 @@ func catalogueEnergyResiduals(p *vaillantSemanticPoller) ([]output.EnergyResidua
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, err
 	}
-	state := p.catalogueState()
 	residuals := make([]output.EnergyResidual, 0, len(rows))
 	for _, row := range rows {
-		item := output.EnergyResidual{
+		residuals = append(residuals, output.EnergyResidual{
 			Name:    row.Key.Field,
 			Family:  row.Key.Family,
 			Variant: row.Key.Variant,
 			Field:   row.Key.Field,
 			Level:   row.Grade,
-		}
-		if raw, ok := state.residual(row.Key.Field); ok {
-			item.Raw = raw
-		}
-		residuals = append(residuals, item)
+		})
 	}
 	return residuals, nil
 }

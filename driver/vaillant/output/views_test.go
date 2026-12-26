@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -101,6 +102,7 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 	for _, record := range fixture.Response.Schema.Types {
 		legacy[record.Name] = record.Fields
 	}
+	addEnergyDirectionSchema(legacy)
 	roots := frozenRootTools()
 	for name := range roots {
 		if isBusDescriptorRecord(name) || name == "devices" || name == "device" {
@@ -116,8 +118,8 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 		units[field.Key.Local] = field.Unit
 	}
 	registry := registerTestQueryView(t, queryViewValues{})
-	if registry.spec.Root != "ebusreg_query" || len(registry.spec.Records) != 39 {
-		t.Fatalf("registered root %q and %d records, want ebusreg_query and 39 records", registry.spec.Root, len(registry.spec.Records))
+	if registry.spec.Root != "ebusreg_query" || len(registry.spec.Records) != 40 {
+		t.Fatalf("registered root %q and %d records, want ebusreg_query and 40 records", registry.spec.Root, len(registry.spec.Records))
 	}
 	seenRecords := make(map[string]bool)
 	for _, record := range registry.spec.Records {
@@ -154,10 +156,28 @@ func testRegisteredQueryViewMatchesLegacyFieldContracts(t *testing.T) {
 			}
 		}
 	}
-	if len(expected) != 0 || len(registry.readers) != 273 {
-		t.Fatalf("missing fields %v, registered %d readers, want 273", expected, len(registry.readers))
+	if len(expected) != 0 || len(registry.readers) != 291 {
+		t.Fatalf("missing fields %v, registered %d readers, want 291", expected, len(registry.readers))
 	}
 	t.Logf("checked all %d registered records and %d fields, %d of them against the legacy schema", len(seenRecords), len(registry.readers), len(registry.readers)-len(resourceJoinRecords)-legacyControllerMembers)
+}
+
+// addEnergyDirectionSchema adds the energy directions, which the old schema
+// does not have, in the form of a schema record.
+func addEnergyDirectionSchema(legacy map[string][]schemaField) {
+	nullable := func(name string) *schemaTypeRef { return &schemaTypeRef{Name: name} }
+	required := func(name string) *schemaTypeRef { return &schemaTypeRef{OfType: nullable(name)} }
+	list := &schemaTypeRef{OfType: &schemaTypeRef{OfType: nullable("energy_direction")}}
+	legacy["energy_totals"] = append(slices.Clone(legacy["energy_totals"]),
+		schemaField{Name: "register_directions", Type: list}, schemaField{Name: "catalogue_directions", Type: list})
+	for _, name := range []string{"name", "family", "variant", "field", "direction", "period", "source", "usage", "freshness", "level", "label", "observed_at"} {
+		legacy["energy_direction"] = append(legacy["energy_direction"], schemaField{Name: name, Type: required("String")})
+	}
+	legacy["energy_direction"] = append(legacy["energy_direction"],
+		schemaField{Name: "value_kwh", Type: nullable("Float")},
+		schemaField{Name: "raw", Type: nullable("String")},
+		schemaField{Name: "scope_year", Type: required("Int")},
+		schemaField{Name: "scope_month", Type: required("Int")})
 }
 
 // legacyControllerMembers counts the members of the older controller.
@@ -264,7 +284,7 @@ func testQueryViewRejectsUnsupportedTypes(t *testing.T) {
 	type otherString string
 	var index queryViewIndex
 	for _, value := range []any{
-		otherString(""), uint64(0), complex128(0), struct{}{}, map[string]string{}, []byte{},
+		otherString(""), uint64(0), complex128(0), struct{}{}, map[string]string{}, new([]byte), [][]byte{},
 		[][]string{}, []*string{}, new(*string), new([]string), [1][]string{},
 	} {
 		field := reflect.TypeOf(value)

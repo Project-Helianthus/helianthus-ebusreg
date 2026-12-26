@@ -206,8 +206,14 @@ func (p *vaillantSemanticPoller) readB524Value(ctx context.Context, opcode, grou
 // non-negative maxAgeOverride replaces the descriptor TTL (0 never consults the
 // scheduler or shadow cache); a negative override keeps the descriptor TTL.
 func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, opcode, group, instance byte, addr uint16, maxAgeOverride time.Duration) ([]byte, bool) {
+	value, _, ok := p.readB524ValueWithFetch(ctx, opcode, group, instance, addr, maxAgeOverride)
+	return value, ok
+}
+
+// readB524ValueWithFetch reports whether this call obtained its own bus reply.
+func (p *vaillantSemanticPoller) readB524ValueWithFetch(ctx context.Context, opcode, group, instance byte, addr uint16, maxAgeOverride time.Duration) ([]byte, bool, bool) {
 	if p == nil || (p.bus == nil && p.sendFrameFn == nil) {
-		return nil, false
+		return nil, false, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -220,7 +226,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 	p.mu.Unlock()
 
 	if target == 0 {
-		return nil, false
+		return nil, false, false
 	}
 	if timeout <= 0 {
 		timeout = 2 * time.Second
@@ -238,6 +244,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 	if maxAgeOverride >= 0 {
 		maxAge = maxAgeOverride
 	}
+	var fetched bool
 	value, stats, err := p.scheduler.GetWatchWithStats(ctx, watchKey, maxAge, func(ctx context.Context) ([]byte, error) {
 		var lastErr error
 		for attempt := 0; attempt < 3; attempt++ {
@@ -267,6 +274,7 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 			} else {
 				payload, ok := parseB524ReadPayload(response.Data, opcode, group, instance, addr)
 				if ok {
+					fetched = true
 					if retainDHW {
 						p.retainThermalDHW(request, addr, witness, response.Data, watchRuntime.maxAge)
 					}
@@ -304,9 +312,9 @@ func (p *vaillantSemanticPoller) readB524ValueWithMaxAge(ctx context.Context, op
 		p.pause(ctx, 25*time.Millisecond)
 	}
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
-	return value, true
+	return value, fetched, true
 }
 
 // SemanticReadBreakerKey implements the semantic read breaker key step of the Vaillant owner.

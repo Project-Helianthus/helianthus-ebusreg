@@ -187,13 +187,13 @@ func (s *recordingHostSink) ApplyBroadcast(event router.BroadcastEvent) {
 
 func (s *recordingHostSink) ApplyLifetimeEnergy(channel, usage string, kwh float64) {
 	s.record("ApplyLifetimeEnergy", []any{channel, usage, kwh}, func(p *vaillantSemanticPublication) {
-		p.applyLifetimeEnergy(channel, usage, kwh)
+		p.applyLifetimeEnergy(channel, usage, kwh, time.Time{})
 	})
 }
 
 func (s *recordingHostSink) ApplyWindowEnergy(channel, usage, period, label string, ref time.Time, kwh float64) {
 	s.record("ApplyWindowEnergy", []any{channel, usage, period, label, ref, kwh}, func(p *vaillantSemanticPublication) {
-		p.applyWindowEnergy(channel, usage, period, label, ref, kwh)
+		p.applyWindowEnergy(channel, usage, period, label, ref, kwh, time.Time{})
 	})
 }
 
@@ -248,10 +248,10 @@ func TestHostSinkReplaysSteppedRetainedViews(t *testing.T) {
 	ledger := publicationOwner(acquired.poller)
 	ref := site.clock.Now()
 	before, _ := sink.snapshot()
-	ledger.applyLifetimeEnergy("gas", "climate", 31.25)
-	ledger.applyLifetimeEnergy("electricity", "hot_water", 42.5)
-	ledger.applyWindowEnergy("gas", "climate", "month", "current", ref, 43.75)
-	ledger.applyWindowEnergy("electricity", "hot_water", "year", "previous", ref.AddDate(0, 0, -1), 54.25)
+	ledger.applyLifetimeEnergy("gas", "climate", 31.25, time.Time{})
+	ledger.applyLifetimeEnergy("electricity", "hot_water", 42.5, time.Time{})
+	ledger.applyWindowEnergy("gas", "climate", "month", "current", ref, 43.75, time.Time{})
+	ledger.applyWindowEnergy("electricity", "hot_water", "year", "previous", ref.AddDate(0, 0, -1), 54.25, time.Time{})
 	after, _ := sink.snapshot()
 	want := []hostSinkRecord{
 		{"ApplyLifetimeEnergy", []any{"gas", "climate", 31.25}},
@@ -459,7 +459,7 @@ func TestHostSinkPreservesWithdrawalOrderAndCacheSource(t *testing.T) {
 func TestHostSinkForwardsCatalogueUpdates(t *testing.T) {
 	sink := &recordingHostSink{}
 	acquired := NewAcquisition(Config{HostSink: sink, SteppedPassObserver: sink}, Substrate{})
-	fixture, state := newPublishedCatalogueOwner(0x71, 0x15, 0x08, "controller-700")
+	fixture, state := newPublishedCatalogueOwner(0x71, 0x15, 0x08, "controller-700", 0)
 	events := publicationOwner(acquired.poller).events
 	state.hostSink = publicationOwner(acquired.poller).state.hostSink
 	publicationOwner(fixture).events = events
@@ -467,13 +467,10 @@ func TestHostSinkForwardsCatalogueUpdates(t *testing.T) {
 	state.SetEnergyClock(func() time.Time { return steady })
 	before, _ := sink.snapshot()
 	runCatalogueRefresh(t, fixture)
-	assertPublishedCatalogueViews(t, state)
+	assertPublishedEnergyCatalogue(t, state)
 
 	after, observed := sink.snapshot()
 	assertHostSinkRecords(t, after[len(before):], []hostSinkRecord{
-		{"SetSystem", state.System()}, {"SetZones", state.Zones()},
-		{"SetDHW", state.DHW()}, {"SetCircuits", state.Circuits()},
-		{"SetBoilerStatus", state.BoilerStatus()},
 		{"ApplyLifetimeEnergy", []any{"gas", "climate", float64(11)}},
 		{"ApplyLifetimeEnergy", []any{"gas", "hot_water", float64(22)}},
 		{"ApplyLifetimeEnergy", []any{"electricity", "climate", float64(33)}},

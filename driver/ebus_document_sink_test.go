@@ -277,11 +277,11 @@ func TestDocumentSinkRoundTripsRetainedAndPublishedRecords(t *testing.T) {
 	assertDocumentRoundTrip(t, "zone", nil, nil, owner.HostSink.PublishZoneUpdate, output.Zone{},
 		output.Zone{Config: output.ZoneConfig{AllowedModes: []string{}}})
 	assertDocumentRoundTrip(t, "dhw", owner.HostSink.SetDHW, owner.HostSink.SetDHWFromCache, owner.HostSink.PublishDHWUpdate, nil,
-		&output.DhwStatus{}, &output.DhwStatus{State: output.DhwState{Enumerations: []output.CatalogueEnumeration{}}})
+		&output.DhwStatus{})
 	assertDocumentRoundTrip(t, "circuits", owner.HostSink.SetCircuits, owner.HostSink.SetCircuitsFromCache, nil, nil, []output.CircuitStatus{})
 	assertDocumentRoundTrip(t, "radio_devices", owner.HostSink.SetRadioDevices, owner.HostSink.SetRadioDevicesFromCache, owner.HostSink.PublishRadioDevicesUpdate, nil, []output.RadioDevice{})
 	assertDocumentRoundTrip(t, "boiler_status", owner.HostSink.SetBoilerStatus, owner.HostSink.SetBoilerStatusFromCache, owner.HostSink.PublishBoilerStatusUpdate, nil,
-		&output.BoilerStatus{}, &output.BoilerStatus{Operations: []output.RawOperation{}})
+		&output.BoilerStatus{})
 	assertDocumentRoundTrip(t, "system", owner.HostSink.SetSystem, owner.HostSink.SetSystemFromCache, nil, &output.SystemStatus{}, nil)
 	assertDocumentRoundTrip(t, "solar", owner.HostSink.SetSolar, owner.HostSink.SetSolarFromCache, nil, nil)
 	assertDocumentRoundTrip(t, "cylinders", owner.HostSink.SetCylinders, owner.HostSink.SetCylindersFromCache, nil, nil, []output.CylinderStatus{})

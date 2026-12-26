@@ -294,10 +294,7 @@ func (p *vaillantSemanticPoller) sweepRegister(ctx context.Context, key sweepKey
 		return nil, fmt.Errorf("register sweep: missing matching reply")
 	})
 	if err == nil && !receivedAt.IsZero() {
-		sample := sweepSample{read: read, raw: value, at: receivedAt, freshness: freshness}
-		if !p.storeQualifiedSweepSample(key, witness, sample) {
-			s.storeSample(key, sample)
-		}
+		p.retainSweepSample(key, witness, sweepSample{read: read, raw: value, at: receivedAt, freshness: freshness})
 	}
 	return true
 }
@@ -320,8 +317,30 @@ func (p *vaillantSemanticPoller) sweepFreshness(watch engine.WatchKey, opcode by
 	return descriptor.FreshnessProfile, maxAge
 }
 
-func (s *registerSweepState) store(key sweepKey, read native.RegisterRead, raw []byte, at time.Time, freshness engine.WatchFreshnessProfile) {
-	s.storeSample(key, sweepSample{read: read, raw: raw, at: at, freshness: freshness})
+// retainSweepSample stores a reply of the device that had this witness when the
+// reply was asked for. A reply that the witness no longer covers is kept
+// without an identity, so no device serves it.
+func (p *vaillantSemanticPoller) retainSweepSample(key sweepKey, witness registry.QualifiedIdentityWitness, sample sweepSample) {
+	if !p.storeQualifiedSweepSample(key, witness, sample) {
+		p.registerSweep.storeSample(key, sample)
+	}
+}
+
+// currentSweepSample returns the retained reply of the identity that the
+// address has now. A device without a qualified identity has its unbound reply.
+func (p *vaillantSemanticPoller) currentSweepSample(key sweepKey) (sweepSample, bool) {
+	sample, ok := p.registerSweep.sample(key)
+	if !ok {
+		return sweepSample{}, false
+	}
+	var current registry.QualifiedIdentityContinuity
+	p.reg.WithCurrentQualifiedIdentityContinuity(key.target, func(_ registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+		current = continuity
+	})
+	if sample.continuity != current {
+		return sweepSample{}, false
+	}
+	return sample, true
 }
 
 func (s *registerSweepState) storeSample(key sweepKey, sample sweepSample) {
@@ -361,8 +380,10 @@ func (p *vaillantSemanticPoller) heatPumpServiceTask(key semanticTaskKey, interv
 		request.FrameType = protocol.FrameTypeInitiatorTarget
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		witness := p.nativeDeviceWitness(target)
 		if reply, err := p.sendSemanticFrame(reqCtx, request); err == nil && reply != nil {
-			p.registerSweep.store(sweepKey{target, read.Selector}, read, reply.Data, p.now(), engine.WatchFreshnessProfileStateFast)
+			p.retainSweepSample(sweepKey{target, read.Selector}, witness,
+				sweepSample{read: read, raw: reply.Data, at: p.now(), freshness: engine.WatchFreshnessProfileStateFast})
 		}
 	}}
 }
@@ -480,11 +501,8 @@ func (p *vaillantSemanticPoller) readRefrigerantRegister(ctx context.Context, de
 		return
 	}
 	at := p.now()
-	key := sweepKey{device.target, read.Selector}
-	sample := sweepSample{read: read, raw: payload, at: at, freshness: engine.WatchFreshnessProfileStateFast}
-	if !p.storeQualifiedSweepSample(key, witness, sample) {
-		p.registerSweep.storeSample(key, sample)
-	}
+	p.retainSweepSample(sweepKey{device.target, read.Selector}, witness,
+		sweepSample{read: read, raw: payload, at: at, freshness: engine.WatchFreshnessProfileStateFast})
 	p.retainRefrigerantReading(device, request, witness, reply.Data, at)
 	// One of these registers also shows the heat pump as a source of hot water.
 	p.retainDHWHeatSource(request, read.Selector, witness, reply.Data, payload, thermal.RefrigerantCycle)
@@ -524,6 +542,7 @@ func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, sessi
 		request.FrameType = protocol.FrameTypeInitiatorTarget
 		p.readMu.Lock()
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		witness := p.nativeDeviceWitness(target)
 		reply, err := p.sendSemanticFrame(reqCtx, request)
 		cancel()
 		p.readMu.Unlock()
@@ -532,9 +551,9 @@ func (p *vaillantSemanticPoller) readEnergyStatistics(ctx context.Context, sessi
 		}
 		key := sweepKey{target, read.Selector}
 		if err == nil && reply != nil {
-			p.registerSweep.store(key, read, reply.Data, p.now(), freshness)
+			p.retainSweepSample(key, witness, sweepSample{read: read, raw: reply.Data, at: p.now(), freshness: freshness})
 		}
-		sample, ok := p.registerSweep.sample(key)
+		sample, ok := p.currentSweepSample(key)
 		if ok && bytes.Equal(sample.read.Request(source, target).Data, request.Data) {
 			entries = append(entries, sample)
 		}

@@ -107,7 +107,6 @@ func (p *vaillantSemanticPoller) publishZones(source semanticSnapshotSource) {
 	if !p.publishing() {
 		return
 	}
-	defer p.reapplyFamilyCatalogue()
 
 	p.mu.Lock()
 	views := p.zoneViewsLocked()
@@ -126,7 +125,6 @@ func (p *vaillantSemanticPoller) publishDHW(source semanticSnapshotSource) {
 	if !p.publishing() {
 		return
 	}
-	defer p.reapplyFamilyCatalogue()
 
 	p.mu.Lock()
 	expired := p.expireDHWIfStaleLocked(source)
@@ -150,7 +148,6 @@ func (p *vaillantSemanticPoller) publishCircuits(source semanticSnapshotSource) 
 	if !p.publishing() {
 		return
 	}
-	defer p.reapplyFamilyCatalogue()
 
 	p.mu.Lock()
 	view := p.circuitsViewLocked()
@@ -204,7 +201,6 @@ func (p *vaillantSemanticPoller) mergeAndPublishBoilerStatus(source semanticSnap
 			p.persistSemanticCache(source)
 			published = true
 		}
-		p.reapplyBoilerCatalogue()
 	}()
 	if published {
 		p.refreshThermalGraph()
@@ -236,7 +232,6 @@ func (p *vaillantSemanticPoller) publishSystem(source semanticSnapshotSource) {
 	if !p.publishing() {
 		return
 	}
-	defer p.reapplyFamilyCatalogue()
 
 	p.mu.Lock()
 	view := vaillantSystemView{snapshot: cloneSystemSnapshot(p.system)}

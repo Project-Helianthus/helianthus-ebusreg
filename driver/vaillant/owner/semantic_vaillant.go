@@ -63,6 +63,10 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 	if p == nil {
 		return
 	}
+	p.setSourceAndCompanion(source, companion, nil)
+}
+
+func (p *vaillantSemanticPoller) setSourceAndCompanion(source, companion byte, admission *admissionDispatch) {
 	p.mu.Lock()
 	if p.source != source {
 		clear(p.dhwThermal.samples)
@@ -73,6 +77,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 		clear(p.thermalBindingWitnesses)
 	}
 	p.source, p.companion = source, companion
+	p.sourceAdmission = admission
 	p.boilerFault = boilerFaultSample{}
 	p.mu.Unlock()
 }
@@ -97,7 +102,7 @@ func (p *vaillantSemanticPoller) SetSourceAndCompanion(source, companion byte) {
 //     snapshot change or a publication.
 //   - mu guards the native snapshot and qualification state: every field
 //     declared from mu down to solarCylinders, the installation session and
-//     context, the thermal publisher, and source and companion. It
+//     context, the thermal publisher, and the source, companion and admission. It
 //     is held for short copies and updates; the views for the publication
 //     owner are built under it and handed over after it is released.
 //   - b524WidthMismatchMu guards b524WidthMismatchLoggedAt only.
@@ -128,6 +133,7 @@ type vaillantSemanticPoller struct {
 
 	source                    byte
 	companion                 byte
+	sourceAdmission           *admissionDispatch
 	requestTimeout            time.Duration
 	discoveryInterval         time.Duration
 	configInterval            time.Duration

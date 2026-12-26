@@ -1,14 +1,27 @@
 package heat
 
+import thermalrows "github.com/Project-Helianthus/helianthus-ebusreg/driver/rows/thermal"
+
 // OverrunFeeds are the special-function rows. A documented code feeds an
 // overrun only when its label states that overrun. A quick veto, a holiday or
 // bank holiday without the one-day qualifier and the codes of the ventilation
-// rows other than party and system off keep their native value.
+// rows other than party and system off keep their native value. The system
+// quick mode feeds one-time ventilation, one day away and one day at home.
 func OverrunFeeds() []Feed {
 	families := families700720()
 	zoneMin, zoneMax := indexedInstance()
 	singleMin, singleMax := singleInstance()
+	quickModes := systemQuickModeCodes()
 	return []Feed{
+		{
+			ID: "overrun.system", Subject: "system", Group: 0x00, Register: 0x0074,
+			InstanceMin: singleMin, InstanceMax: singleMax, NativeName: "special_function_mode",
+			Conversion: "symbol", Grade: "Hypothesis", Families: families, SourceRank: sourceRankPrimary, KeepNative: true,
+			Codes: map[string][]FeedCode{
+				"controller-700": quickModes,
+				"controller-720": quickModes,
+			},
+		},
 		{
 			ID: "overrun.zone", Subject: "system", Group: 0x03, Register: 0x001B,
 			InstanceMin: zoneMin, InstanceMax: zoneMax, NativeName: "zone_special_function_state",
@@ -78,6 +91,18 @@ func OverrunFeeds() []Feed {
 			},
 		},
 	}
+}
+
+func systemQuickModeCodes() []FeedCode {
+	var codes []FeedCode
+	for _, mode := range thermalrows.B524QuickModes() {
+		code := FeedCode{Value: int(mode.Code), Label: mode.Name, None: mode.Code == 0}
+		if mode.Overrun != "" {
+			code.Token, code.Element = "active", string(mode.Overrun)
+		}
+		codes = append(codes, code)
+	}
+	return codes
 }
 
 func zoneOverrun700() []FeedCode {

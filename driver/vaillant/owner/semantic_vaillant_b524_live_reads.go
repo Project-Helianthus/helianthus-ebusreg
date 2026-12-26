@@ -34,9 +34,13 @@ func (p *vaillantSemanticPoller) readB524ValueLive(ctx context.Context, opcode, 
 		timeout = 2 * time.Second
 	}
 
-	p.registerSweep.markScheduled(SemanticReadBreakerKey(target, opcode, group, instance, addr))
-
 	selector := input.B524Selector{Opcode: opcode, Group: group, Instance: instance, Register: addr, Operation: input.OperationRead}
+	// A frost delay write reads back once. The sweep still owns periodic reads.
+	frostDelay := input.B524Selector{Opcode: localRegulator.opcode, Group: localRegulator.group,
+		Register: controllerSystemFields["frost_protection_delay_time"].Addr(), Operation: input.OperationRead}
+	if selector != frostDelay {
+		p.registerSweep.markScheduled(SemanticReadBreakerKey(target, opcode, group, instance, addr))
+	}
 	bindPosition := isThermalBindingRead(selector)
 	retainController := controllerThermalRead(selector)
 	trackWriteAccess := controllerWriteAccessRead(selector)

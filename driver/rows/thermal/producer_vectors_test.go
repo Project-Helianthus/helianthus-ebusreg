@@ -1,6 +1,7 @@
-package thermal
+package thermal_test
 
 import (
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestB524PriorityCodeIndependentOfCurrentError(t *testing.T) {
 	}
 	for _, vector := range []struct{ raw, native string }{{"3412", "4660"}, {"ffff", "65535"}} {
 		t.Run(vector.raw, func(t *testing.T) {
-			raw := octets(t, vector.raw)
+			raw := producerBytes(t, vector.raw)
 			value, err := nativepoints.DecodeNative(point, raw)
 			if err != nil || value.Native != vector.native {
 				t.Fatalf("native code %+v, error %v", value, err)
@@ -120,7 +121,7 @@ func TestB524PriorityCodeIndependentOfCurrentError(t *testing.T) {
 			for _, current := range []struct{ raw, status string }{
 				{"ffffffffffffffffffff", "clear"}, {"0100ffffffffffffffff", "present"},
 			} {
-				slots, err := b503.DecodeCurrentError(octets(t, current.raw))
+				slots, err := b503.DecodeCurrentError(producerBytes(t, current.raw))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -139,7 +140,7 @@ func TestBoilerFlowFreshnessAcrossMissingReplies(t *testing.T) {
 	system := 42.5
 	for _, raw := range []string{"", "40", "0080"} {
 		t.Run(raw, func(t *testing.T) {
-			payload := octets(t, raw)
+			payload := producerBytes(t, raw)
 			missing, applied := output.ApplyBoilerOwnFlow(0x1800, output.BoilerFlowReading{}, payload, now)
 			if age, known := missing.Age(now); applied || known || age != 0 || output.BoilerFlowWithoutSystem(&system, missing.Celsius) != nil {
 				t.Fatalf("missing reading %+v, age %s known=%t, applied=%t", missing, age, known, applied)
@@ -153,4 +154,13 @@ func TestBoilerFlowFreshnessAcrossMissingReplies(t *testing.T) {
 			}
 		})
 	}
+}
+
+func producerBytes(t *testing.T, text string) []byte {
+	t.Helper()
+	result, err := hex.DecodeString(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
 }

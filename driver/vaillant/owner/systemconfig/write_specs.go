@@ -61,6 +61,7 @@ type ConfigFieldSpec struct {
 // the writer splits across a prefix and a suffix register; the address below
 // is the prefix register.
 var systemConfigFieldSpecs = map[string]ConfigFieldSpec{
+	"frost_protection_delay_time":                                  {RegisterGroup: 0x00, RegisterAddr: 0x0003, ValueType: ValueUint16, Min: 0, Max: 12},
 	"dhw_outdoor_bivalence_temperature_limit":                      {RegisterGroup: 0x00, RegisterAddr: 0x0001, ValueType: ValueFloat32, Min: unmatchedDHWBivalenceMinC, Max: unmatchedDHWBivalenceMaxC},
 	"room_humidity_limit_maximum":                                  {RegisterGroup: 0x00, RegisterAddr: 0x000E, ValueType: ValueUint16, Min: 30, Max: 80},
 	"adaptive_heating_curve_enabled":                               {RegisterGroup: 0x00, RegisterAddr: 0x0014, ValueType: ValueBoolUint8},

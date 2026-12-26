@@ -1,3 +1,4 @@
 - A heat pump that is on the bus without a system controller and without a boiler is the root of the thermal graph, as a heat generator, when it reports a serial number. Its refrigerant circuit, its compressor and their values appear in the graph. With more than one heat pump the lowest serial number is the root.
 - The startup of such a bus reaches `LIVE_READY`. The reason `no_supported_heat_source_path` is set only while no heat pump of the bus has reported a serial number.
 - While a controller that the bus has, or had, does not answer, no heat pump takes its place as the root.
+- When a controller, a boiler or another heat pump becomes the root, the earlier heat-pump tree is withdrawn, also after a restart of the host.

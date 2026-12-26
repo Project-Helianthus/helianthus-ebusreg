@@ -84,8 +84,12 @@ func (h *heldRecords) forgetRelations(keys []semreg.RelationKey) {
 }
 
 // withdrawPumpTrees withdraws earlier pump-rooted trees from the same source
-// in the publication that makes the newly selected tree current.
-func (h *heldRecords) withdrawPumpTrees(batch *semreg.PublicationBatch, root semreg.ResourceID) error {
+// in the publication that makes the newly selected tree current, whatever the
+// kind of the new root. A withdrawn resource takes the origin of that
+// publication: the host stamps every upserted origin with the current epoch, so
+// a binding recorded before a restart would no longer resolve. A relation
+// recorded in an earlier epoch is removed by the retirement of that epoch.
+func (h *heldRecords) withdrawPumpTrees(batch *semreg.PublicationBatch, root semreg.ResourceID, stamp originStamp) error {
 	oldBindings := make(map[semreg.NativeBindingID]bool)
 	for id, resource := range h.resources {
 		if id == root || resource.State != semreg.ResourceCurrent || resource.Kind != "resource.heat_generator" ||
@@ -104,12 +108,14 @@ func (h *heldRecords) withdrawPumpTrees(batch *semreg.PublicationBatch, root sem
 	for _, resource := range h.resources {
 		if resource.State == semreg.ResourceCurrent && onPumpTree(resource.Origin, batch.SourceID, oldBindings) {
 			resource.State = semreg.ResourceWithdrawn
+			resource.Origin.SourceEpochID, resource.Origin.BindingID = stamp.epoch, stamp.binding
 			batch.ResourceUpserts = append(batch.ResourceUpserts, resource)
 		}
 	}
 	var oldRelations []semreg.RelationInstance
 	for _, relation := range h.relations {
-		if onPumpTree(relation.Origin, batch.SourceID, oldBindings) {
+		if onPumpTree(relation.Origin, batch.SourceID, oldBindings) &&
+			relation.Origin.SourceEpochID != nil && *relation.Origin.SourceEpochID == batch.SourceEpochID {
 			oldRelations = append(oldRelations, relation)
 		}
 	}
@@ -145,10 +151,8 @@ func (p *Publisher) stageThermalGraph(ctx context.Context, session semdriver.Ses
 	if len(relations) > 0 {
 		batch.RelationUpserts = relations
 	}
-	if PumpRooted(statement) {
-		if err := p.held.withdrawPumpTrees(batch, index.root); err != nil {
-			return graphIndex{}, err
-		}
+	if err := p.held.withdrawPumpTrees(batch, index.root, stamp); err != nil {
+		return graphIndex{}, err
 	}
 	p.held.assignRevisions(batch.ResourceUpserts)
 	return index, nil

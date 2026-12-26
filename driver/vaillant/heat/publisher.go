@@ -1,5 +1,6 @@
 // Package heat publishes one thermal graph for a controller, or for a heat
-// generator when no controller is present. The graph is resources and
+// generator when no controller is present, or for a heat pump when neither is
+// present. The graph is resources and
 // relations. Feeds and writes belong to later slices.
 package heat
 
@@ -7,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -134,6 +136,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		observed := statementDHWSources(statement)
 		dhwBinding := appendDHWBinding(batch, &links, index, statement.DHWReadings, observed)
 		appendControllerBindings(batch, &links, index, statement.ControllerReadings, statement.ZoneBindings, statement.CircuitBindings)
+		appendPumpBindings(batch, &links, index, statement.PumpReadings)
 		appendProgramBindings(batch, &links, index, statement.Programs)
 		qualifyPositionLinks(statement, links[1:])
 		boilerBinding, generator := appendBoilerSettingBinding(batch, &links, statement)
@@ -158,7 +161,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			readings, sources = statement.DHWReadings, observed
 		}
 		dhw, dhwWrites = p.stageDHW(batch, index, dhwBinding, readings, sources, dhwProducer, p.promotion(dhwBinding, index.hotWater, carried, committedLinks))
-		controllerFacts = p.stageControllerFacts(batch, index, statement.ControllerReadings, carried, committedLinks, settings)
+		facts := slices.Concat(statement.ControllerReadings, statement.PumpReadings)
+		controllerFacts = p.stageControllerFacts(batch, index, facts, carried, committedLinks, settings)
 		programFacts = p.stageProgramFacts(batch, index, statement.Programs, carried, committedLinks)
 		capabilities = p.stageZoneCapabilities(batch, settings)
 		boiler = p.boiler.stage(batch, session.Native(), statement.BoilerCeilings, generator, boilerBinding)

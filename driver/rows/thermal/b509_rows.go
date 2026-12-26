@@ -105,6 +105,28 @@ func RefrigerantReads(class string, source, target byte) []protocol.Frame {
 	return reads
 }
 
+// DecodeB509 returns the native quantity of a reading. The payload of a heat
+// pump interface unit reading is the whole reply; a reply without a value, or a
+// selector without a layout, gives none.
+func DecodeB509(selector B509Selector, payload []byte) (semreg.Decimal, bool) {
+	for _, row := range B509Rows() {
+		if row.Selector != selector {
+			continue
+		}
+		if row.Layout.Width == 0 || (selector.Class == heatPumpInterface && !interfaceReplyHasValue(selector.Body, payload)) {
+			break
+		}
+		table := B509Table("")
+		table.Bindings = nil
+		out, err := roweval.Evaluate(table, roweval.Acquired[B509Selector]{Selector: selector, Payload: payload, Descriptors: descriptors[B509Selector]()})
+		if err != nil || out.Native == nil || out.Native.Value == nil || out.Native.Value.Quantity == nil {
+			break
+		}
+		return out.Native.Value.Quantity.Number, true
+	}
+	return semreg.Decimal{}, false
+}
+
 // B509Table returns the decodable native rows and the evaporation temperature binding.
 // The table does not check the reply head of an interface unit reading; EvaluateB509 does.
 func B509Table(policy semreg.PolicyID) roweval.Table[B509Selector] {

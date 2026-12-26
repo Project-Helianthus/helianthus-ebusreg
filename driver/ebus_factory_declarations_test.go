@@ -18,9 +18,6 @@ var openDeclarations = []string{
 	"driver/rows/thermal.B524CircuitRawStatus",
 	"driver/rows/thermal.B524FrostWrites",
 	"driver/rows/thermal.B524SystemQuickMode",
-	"driver/rows/thermal.B509Table",
-	"driver/rows/thermal.RefrigerantReads",
-	"driver/vaillant/heat.PumpFeeds",
 }
 
 // pollerInventories list what the poller already reads and writes. They record

@@ -681,7 +681,7 @@ func TestVaillantOwnerVaillantSemanticPollerFallbackKeptWhenPeriodicDiscoveryDis
 			}}
 			stopped, cancel := context.WithCancel(context.Background())
 			cancel()
-			schedule.runLoop(stopped, discovery.interval, discovery.key, discovery.priority, discovery.refresh)
+			schedule.runLoop(stopped, discovery.interval, discovery.key, discovery.priority, discovery.refresh, nil)
 
 			before := markers()
 			ctx := context.Background()

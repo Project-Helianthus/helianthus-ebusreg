@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -353,6 +354,14 @@ func TestTimeProgramWriteUsesOnlyReportedCoolingBounds(t *testing.T) {
 		{"both bounds", 5, 30, 31, "slot 0: temperature_c 31.0 out of range [5, 30]", "a30001"},
 		{"only upper bound", 0xff, 30, 31, "slot 0: temperature_c 31.0 exceeds maximum 30", "a30001"},
 		{"only lower bound", 5, 0xff, 4, "slot 0: temperature_c 4.0 below minimum 5", "a30001"},
+		{"no bound, lowest setpoint", 0xff, 0xff, 0, "", "a30001 a60001000001010002000000 a30001 a40001 a500010000"},
+		{"no bound, highest setpoint", 0xff, 0xff, 6553.4, "", "a30001 a6000100000101000200feff a30001 a40001 a500010000"},
+		{"no bound, negative", 0xff, 0xff, -5, "slot 0: temperature_c -5.0 cannot be written as a setpoint", "a30001"},
+		{"no bound, one step below zero", 0xff, 0xff, -0.1, "slot 0: temperature_c -0.1 cannot be written as a setpoint", "a30001"},
+		{"no bound, the no-temperature value", 0xff, 0xff, 6553.5, "slot 0: temperature_c 6553.5 cannot be written as a setpoint", "a30001"},
+		{"no bound, above the field", 0xff, 0xff, 6580, "slot 0: temperature_c 6580.0 cannot be written as a setpoint", "a30001"},
+		{"no bound, not a number", 0xff, 0xff, math.NaN(), "slot 0: temperature_c NaN cannot be written as a setpoint", "a30001"},
+		{"no lower bound, negative", 0xff, 30, -5, "slot 0: temperature_c -5.0 cannot be written as a setpoint", "a30001"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			controller := newWrittenProgramController()

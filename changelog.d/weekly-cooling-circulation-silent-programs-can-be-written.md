@@ -7,7 +7,9 @@
   `ebus_v1_semantic_schedules_set_silent_time_program` methods. A cooling temperature is written in
   tenths of a degree Celsius, the scale the driver reads with; that scale is
   confirmed for heating and hot water only. Cooling setpoints are checked
-  against each temperature bound the controller reports.
+  against each temperature bound the controller reports. A temperature that the
+  two-byte field cannot carry as a setpoint (below 0 or above 6553.4 °C) is
+  refused before a write frame.
 - Every time-program write now reads the day back before it returns. It
   succeeds only when each slot was accepted and the day equals the request;
   otherwise `error` says that the day differs or that it could not be read.

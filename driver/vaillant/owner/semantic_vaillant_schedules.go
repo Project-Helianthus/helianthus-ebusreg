@@ -282,6 +282,8 @@ func (program vaillantTimeProgramTarget) refusal(cfg *vaillantScheduleConfig, sl
 				return fmt.Sprintf("slot %d: temperature_c %.1f below minimum %.0f", i, temperature, *minTemp)
 			case above:
 				return fmt.Sprintf("slot %d: temperature_c %.1f exceeds maximum %.0f", i, temperature, *maxTemp)
+			case !timeProgramTemperatureFits(temperature):
+				return fmt.Sprintf("slot %d: temperature_c %.1f cannot be written as a setpoint", i, temperature)
 			}
 		}
 	}
@@ -291,6 +293,14 @@ func (program vaillantTimeProgramTarget) refusal(cfg *vaillantScheduleConfig, sl
 // timeProgramTemperatureRaw is a temperature in tenths of a degree Celsius.
 func timeProgramTemperatureRaw(celsius float64) uint16 {
 	return uint16(math.Round(celsius * 10))
+}
+
+// timeProgramTemperatureFits reports whether the two-byte field of a slot
+// carries the temperature as a setpoint: it is unsigned, and FF FF states no
+// temperature.
+func timeProgramTemperatureFits(celsius float64) bool {
+	raw := math.Round(celsius * 10)
+	return raw >= 0 && raw < 0xFFFF
 }
 
 // timeProgramDayEquals reports whether the day read back has the requested

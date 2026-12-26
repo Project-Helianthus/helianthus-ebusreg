@@ -23,7 +23,19 @@ HELPER = Path(__file__).resolve().parent / "testparts" / "analyze.go.txt"
 RACE_PACKAGES = ("driver", "driver/vaillant/owner", "driver/replay", "registry")
 # Each named part runs one package; the last part runs every other package, so
 # a new package is part of it without an edit here.
-NAMED_PARTS = {"replay": "driver/replay", "owner": "driver/vaillant/owner"}
+OWNER = "driver/vaillant/owner"
+NAMED_PARTS = {"replay": "driver/replay", "owner": OWNER, "owner-intensive": OWNER}
+# These tests account for about half of the owner package's measured CPU time.
+OWNER_INTENSIVE_TESTS = (
+    "TestDhwModeSessionWritesAndConfirms",
+    "TestSetDHWTemperaturePublishesSuccessiveValues",
+    "TestSetDHWTemperatureThroughHost",
+    "TestSetHoldReadbackDecidesTheOutcome",
+    "TestSetHoldStaysOfferedAcrossStatePolls",
+    "TestSetZoneModeThroughHost",
+    "TestVaillantPublicationGolden",
+    "TestZoneSetpointLimitsAskedOncePerStart",
+)
 REMAINDER = "rest"
 PARTS = tuple(NAMED_PARTS) + (REMAINDER,)
 # The local gate runs every package at once, so that packages run side by side.
@@ -82,6 +94,15 @@ def part_invocations(module, analysis, part):
         found = analysis[package]
         tests = {n: c for n, c in found["tests"].items() if not n.startswith("Benchmark")}
         benchmarks = {n: c for n, c in found["tests"].items() if n.startswith("Benchmark")}
+        if relative(module, package) == OWNER and part in ("owner", "owner-intensive"):
+            selected = pattern(OWNER_INTENSIVE_TESTS)
+            if part == "owner-intensive":
+                mixed.append(invocation([package], True, run=selected))
+                continue
+            mixed.append(invocation([package], True, skip=selected))
+            if benchmarks:
+                benches.append(invocation([package], True, bench=pattern(benchmarks)))
+            continue
         keep = relative(module, package) in RACE_PACKAGES or found["product"]
         concurrent = [n for n, c in tests.items() if c]
         if keep or (tests and len(concurrent) == len(tests)):

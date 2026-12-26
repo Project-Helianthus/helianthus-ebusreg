@@ -26,6 +26,7 @@ type Statement struct {
 	OperatorLabel      string
 	GeneratorPresent   bool
 	GeneratorSerial    string
+	GeneratorFault     *GeneratorFault
 	HotWater           bool
 	DHWReadings        []DHWReading
 	ControllerReadings []DHWReading

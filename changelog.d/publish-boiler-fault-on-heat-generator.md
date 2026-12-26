@@ -1,0 +1,1 @@
+- Publish the boiler's current fault on the heat generator identified by `boiler_status.resource_id`, using the existing B503 refresh. Keep the aggregate fault and native diagnostics independent.

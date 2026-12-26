@@ -132,7 +132,11 @@ func (p *vaillantSemanticPoller) findBoilerAddress() byte {
 // isBoilerDeviceCandidate (P9.3). Reads the snapshot's DeviceID
 // (race-free) and applies the same prefix-based BAI/BMU classification.
 func isBoilerDeviceSnapshotCandidate(snap registry.DeviceEntrySnapshot) bool {
-	normalizedID := normalizeDeviceID(snap.DeviceID)
+	return isBoilerDeviceID(snap.DeviceID)
+}
+
+func isBoilerDeviceID(deviceID string) bool {
+	normalizedID := normalizeDeviceID(deviceID)
 	if strings.HasPrefix(normalizedID, "BAI") {
 		return true
 	}

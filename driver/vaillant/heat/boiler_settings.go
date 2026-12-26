@@ -52,9 +52,9 @@ type boilerSettingBatch struct {
 	registered   map[semreg.CapabilityInstanceID]settingExecutorRegistration
 }
 
-func appendBoilerSettingBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, statement Statement) (semreg.NativeBindingID, semreg.ResourceID) {
+func appendGeneratorBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, statement Statement) (semreg.NativeBindingID, semreg.ResourceID) {
 	resource, _, resolved := DeviceResource(statement, false)
-	if len(statement.BoilerCeilings) == 0 || !resolved {
+	if !resolved || len(statement.BoilerCeilings) == 0 && statement.GeneratorFault == nil {
 		return "", ""
 	}
 	return appendPositionedBinding(batch, links, resource, "generator-serial "+statement.GeneratorSerial, "B509 configuration"), resource

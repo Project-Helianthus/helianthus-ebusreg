@@ -144,7 +144,7 @@ func startProgramSession(t *testing.T, ctx context.Context, bus *programBus) (se
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	t.Cleanup(func() { releaseTestHost(host) })
 	if err := host.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -460,9 +460,7 @@
                   "StorageLoadPumpPct": null,
                   "TargetFanSpeedRpm": null,
                   "WaterPressureBar": null
-                },
-                "Selectors": null,
-                "Operations": null
+                }
               },
               "DHW": null,
               "PersistedAt": "2030-04-10T08:00:00Z",
@@ -669,9 +667,7 @@
               "StorageLoadPumpPct": null,
               "TargetFanSpeedRpm": null,
               "WaterPressureBar": null
-            },
-            "Selectors": null,
-            "Operations": null
+            }
           },
           "DHW": {
             "Config": {
@@ -686,8 +682,7 @@
               "CurrentTempC": 48.5,
               "HeatingDemandPct": null,
               "OverrunActive": null,
-              "SpecialFunction": "",
-              "Enumerations": null
+              "SpecialFunction": ""
             }
           },
           "PersistedAt": "2030-04-10T08:00:00Z",
@@ -724,8 +719,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             },
             {
@@ -757,8 +751,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             }
           ]
@@ -1406,9 +1399,7 @@
               "StorageLoadPumpPct": null,
               "TargetFanSpeedRpm": null,
               "WaterPressureBar": null
-            },
-            "Selectors": null,
-            "Operations": null
+            }
           },
           "DHW": {
             "Config": {
@@ -1423,8 +1414,7 @@
               "CurrentTempC": 48.5,
               "HeatingDemandPct": 100,
               "OverrunActive": null,
-              "SpecialFunction": "load",
-              "Enumerations": null
+              "SpecialFunction": "load"
             }
           },
           "PersistedAt": "2030-04-10T08:00:00Z",
@@ -1458,8 +1448,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             },
             {
@@ -1494,8 +1483,7 @@
                 "HeatingDemandPct": 10,
                 "HvacAction": "idle",
                 "SpecialFunction": "none",
-                "ValvePositionPct": 50,
-                "Enumerations": null
+                "ValvePositionPct": 50
               }
             }
           ]
@@ -1903,8 +1891,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             },
             {
@@ -1939,8 +1926,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             },
             {
@@ -1975,8 +1961,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             },
             {
@@ -2011,8 +1996,7 @@
                 "HeatingDemandPct": null,
                 "HvacAction": "",
                 "SpecialFunction": "",
-                "ValvePositionPct": null,
-                "Enumerations": null
+                "ValvePositionPct": null
               }
             }
           ]

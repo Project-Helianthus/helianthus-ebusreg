@@ -86,7 +86,7 @@ type vaillantPublicationHarness struct {
 	saves   []any
 
 	steps    []any
-	previous map[string]string
+	previous map[string]any
 }
 
 // Save records every payload the owner hands to the semantic cache.
@@ -244,20 +244,16 @@ func (h *vaillantPublicationHarness) step(name string, action func(context.Conte
 // otherwise, so the state after any step is the last full value above it.
 func (h *vaillantPublicationHarness) sinceLastStep(surface string, views map[string]any) map[string]any {
 	if h.previous == nil {
-		h.previous = make(map[string]string)
+		h.previous = make(map[string]any)
 	}
 	out := make(map[string]any, len(views))
 	for name, view := range views {
-		encoded, err := json.Marshal(view)
-		if err != nil {
-			h.t.Fatalf("encode %s.%s: %v", surface, name, err)
-		}
 		key := surface + "." + name
-		if previous, seen := h.previous[key]; seen && previous == string(encoded) {
+		if previous, seen := h.previous[key]; seen && reflect.DeepEqual(previous, view) {
 			out[name] = vaillantPublicationUnchanged
 			continue
 		}
-		h.previous[key] = string(encoded)
+		h.previous[key] = view
 		out[name] = view
 	}
 	return out
@@ -691,10 +687,9 @@ func vaillantPublicationCanonical(v reflect.Value) any {
 			return nil
 		}
 		out := make(map[string]any, v.Len())
-		keys := v.MapKeys()
-		sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i].Interface()) < fmt.Sprint(keys[j].Interface()) })
-		for _, key := range keys {
-			out[fmt.Sprint(key.Interface())] = vaillantPublicationCanonical(v.MapIndex(key))
+		// JSON encoding orders the keys of the canonical map.
+		for iter := v.MapRange(); iter.Next(); {
+			out[fmt.Sprint(iter.Key().Interface())] = vaillantPublicationCanonical(iter.Value())
 		}
 		return out
 	case reflect.Slice, reflect.Array:

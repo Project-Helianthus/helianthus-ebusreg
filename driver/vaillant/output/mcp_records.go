@@ -15,13 +15,12 @@ type MCPZone struct {
 
 // MCPZoneState represents the observed state of a zone in the MCP output.
 type MCPZoneState struct {
-	CurrentTempC       *float64               `json:"zone_room_temperature,omitempty"`
-	CurrentHumidityPct *float64               `json:"zone_room_humidity,omitempty"`
-	HvacAction         string                 `json:"hvac_action,omitempty"`
-	SpecialFunction    string                 `json:"zone_special_function_mode,omitempty"`
-	HeatingDemandPct   *float64               `json:"heating_demand_pct,omitempty"`
-	ValvePositionPct   *float64               `json:"zone_valve_position,omitempty"`
-	Enumerations       []CatalogueEnumeration `json:"enumerations,omitempty"`
+	CurrentTempC       *float64 `json:"zone_room_temperature,omitempty"`
+	CurrentHumidityPct *float64 `json:"zone_room_humidity,omitempty"`
+	HvacAction         string   `json:"hvac_action,omitempty"`
+	SpecialFunction    string   `json:"zone_special_function_mode,omitempty"`
+	HeatingDemandPct   *float64 `json:"heating_demand_pct,omitempty"`
+	ValvePositionPct   *float64 `json:"zone_valve_position,omitempty"`
 }
 
 // MCPZoneConfig represents the settings of a zone in the MCP output.
@@ -52,10 +51,9 @@ type MCPDhwStatus struct {
 
 // MCPDhwState represents the observed state of domestic hot water in the MCP output.
 type MCPDhwState struct {
-	CurrentTempC     *float64               `json:"dhw_temperature,omitempty"`
-	SpecialFunction  string                 `json:"dhw_special_function_mode,omitempty"`
-	HeatingDemandPct *float64               `json:"heating_demand_pct,omitempty"`
-	Enumerations     []CatalogueEnumeration `json:"enumerations,omitempty"`
+	CurrentTempC     *float64 `json:"dhw_temperature,omitempty"`
+	SpecialFunction  string   `json:"dhw_special_function_mode,omitempty"`
+	HeatingDemandPct *float64 `json:"heating_demand_pct,omitempty"`
 }
 
 // MCPDhwConfig represents domestic hot water settings in the MCP output.
@@ -93,14 +91,13 @@ type MCPCircuitState struct {
 
 // MCPCircuitConfig represents the settings of a circuit in the MCP output.
 type MCPCircuitConfig struct {
-	HeatingCurve        *float64               `json:"circuit_heating_curve_factor,omitempty"`
-	FlowTempMaxC        *float64               `json:"heating_circuit_flow_temperature_setpoint_maximum,omitempty"`
-	FlowTempMinC        *float64               `json:"circuit_flow_temperature_setpoint_minimum,omitempty"`
-	SummerLimitC        *float64               `json:"heating_circuit_outdoor_temperature_limit_maximum,omitempty"`
-	SpecialFunctionMode *int                   `json:"circuit_special_function_mode,omitempty"`
-	RoomTempControl     string                 `json:"circuit_room_temperature_influence_mode,omitempty"`
-	CoolingEnabled      *bool                  `json:"circuit_cooling_enabled,omitempty"`
-	Enumerations        []CatalogueEnumeration `json:"enumerations,omitempty"`
+	HeatingCurve        *float64 `json:"circuit_heating_curve_factor,omitempty"`
+	FlowTempMaxC        *float64 `json:"heating_circuit_flow_temperature_setpoint_maximum,omitempty"`
+	FlowTempMinC        *float64 `json:"circuit_flow_temperature_setpoint_minimum,omitempty"`
+	SummerLimitC        *float64 `json:"heating_circuit_outdoor_temperature_limit_maximum,omitempty"`
+	SpecialFunctionMode *int     `json:"circuit_special_function_mode,omitempty"`
+	RoomTempControl     string   `json:"circuit_room_temperature_influence_mode,omitempty"`
+	CoolingEnabled      *bool    `json:"circuit_cooling_enabled,omitempty"`
 }
 
 // MCPManagingDevice represents the device responsible for a circuit in the MCP output.
@@ -199,11 +196,9 @@ type MCPEnergyPointMeta struct {
 
 // MCPBoilerStatus represents the full boiler status in the MCP output.
 type MCPBoilerStatus struct {
-	State       *MCPBoilerState          `json:"state,omitempty"`
-	Config      *MCPBoilerConfig         `json:"config,omitempty"`
-	Diagnostics *MCPBoilerDiagnostics    `json:"diagnostics,omitempty"`
-	Selectors   []BoilerSelectorEvidence `json:"selectors,omitempty"`
-	Operations  []RawOperation           `json:"operations,omitempty"`
+	State       *MCPBoilerState       `json:"state,omitempty"`
+	Config      *MCPBoilerConfig      `json:"config,omitempty"`
+	Diagnostics *MCPBoilerDiagnostics `json:"diagnostics,omitempty"`
 }
 
 // MCPBoilerState represents the observed state of the boiler in the MCP output.
@@ -261,12 +256,9 @@ type MCPBoilerDiagnostics struct {
 
 // MCPSystemStatus represents the system status in the MCP output.
 type MCPSystemStatus struct {
-	State          *MCPSystemState      `json:"state,omitempty"`
-	Config         *MCPSystemConfig     `json:"config,omitempty"`
-	Properties     *MCPSystemProperties `json:"properties,omitempty"`
-	Ventilation    *VentilationView     `json:"ventilation,omitempty"`
-	Catalogue      *FamilyCatalogue     `json:"catalogue,omitempty"`
-	functionModule *FunctionModuleRecord
+	State      *MCPSystemState      `json:"state,omitempty"`
+	Config     *MCPSystemConfig     `json:"config,omitempty"`
+	Properties *MCPSystemProperties `json:"properties,omitempty"`
 }
 
 // MCPSystemState represents the observed state of the system in the MCP output.

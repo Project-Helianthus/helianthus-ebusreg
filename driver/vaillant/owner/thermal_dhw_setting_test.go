@@ -23,56 +23,80 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
+// Cases of one family that differ only in what the controller does with the
+// write share a session. A readback that verifies nothing withdraws the route,
+// so such a case is the last of its session.
 func TestDhwModeSessionWritesAndConfirms(t *testing.T) {
+	type modeCase struct {
+		token   string
+		code    byte
+		effect  string
+		outcome operation.Outcome
+	}
 	for _, family := range []string{"controller-700", "controller-720"} {
-		for _, tc := range []struct {
-			token   string
-			code    byte
-			effect  string
-			outcome operation.Outcome
-		}{
-			{"off", 0, "matching", operation.OutcomeApplied},
-			{"auto", 1, "matching", operation.OutcomeApplied},
-			{"manual", 2, "matching", operation.OutcomeApplied},
-			{"manual", 2, "unchanged", operation.OutcomeConflict},
-			{"manual", 2, "missing", operation.OutcomeIndeterminate},
-			{"manual", 2, "other register", operation.OutcomeIndeterminate},
+		for _, shared := range [][]modeCase{
+			// Each successful write leaves the initial mode of the next case.
+			{
+				{"auto", 1, "matching", operation.OutcomeApplied},
+				{"off", 0, "matching", operation.OutcomeApplied},
+				{"manual", 2, "unchanged", operation.OutcomeConflict},
+				{"manual", 2, "matching", operation.OutcomeApplied},
+			},
+			{{"manual", 2, "missing", operation.OutcomeIndeterminate}},
+			{{"manual", 2, "other register", operation.OutcomeIndeterminate}},
 		} {
-			t.Run(family+"/"+tc.token+"/"+tc.effect, func(t *testing.T) {
-				wantWrite := []byte{0x31, 0x15, 0xb5, 0x24, 8, 2, 1, 1, 0, 3, 0, tc.code, 0}
-				wantRead := []byte{0x31, 0x15, 0xb5, 0x24, 6, 2, 0, 1, 0, 3, 0}
-				startCode := (tc.code + 1) % 3
-				wire := dhwSettingWire(wantWrite, wantRead, []byte{startCode, 0}, tc.effect)
-				ctx, cancel := context.WithCancel(context.Background())
-				t.Cleanup(cancel)
-				session, poller := startDhwModeSession(t, ctx, wire, family, nil)
-				request := dhwModeRequest(t, ctx, session, tc.token)
-				if tc.effect == "matching" && tc.token == "manual" {
-					checkDhwModeRefusals(t, ctx, session, request, wire)
-				}
-				result, err := session.ScopedOperations().Invoke(ctx, request)
-				frames := wire.sentFrames()
-				if err != nil || result.KernelOutcome != tc.outcome || result.Delivery != operation.DeliverySent {
-					t.Fatalf("mode result %+v, error %v, frames %x", result, err, frames)
-				}
-				if len(frames) != 3 || !bytes.Equal(frames[0], wantRead) || !bytes.Equal(frames[1], wantWrite) || !bytes.Equal(frames[2], wantRead) {
-					t.Fatalf("frames %x, want initial read %x, one write %x, and same-register read", frames, wantRead, wantWrite)
-				}
-				if tc.effect == "matching" {
-					checkDhwModeNativeMethod(t, family, tc.token, []byte{startCode, 0}, frames)
-				}
-				if tc.effect == "matching" && tc.token == "manual" {
-					updated := dhwModeRequest(t, ctx, session, "manual")
-					if updated.CapabilityInstanceID != request.CapabilityInstanceID || updated.ExpectedSemanticRevision == request.ExpectedSemanticRevision {
-						t.Fatalf("readback changed route or failed to advance revision: before %+v, after %+v", request, updated)
+			wantRead := []byte{0x31, 0x15, 0xb5, 0x24, 6, 2, 0, 1, 0, 3, 0}
+			device := &dhwSettingDevice{wantRead: wantRead, value: []byte{(shared[0].code + 1) % 3, 0}}
+			wire := device.wire()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			session, poller := startDhwModeSession(t, ctx, wire, family, nil)
+			initialFrames := wire.sentFrames()
+			if len(initialFrames) != 1 || !bytes.Equal(initialFrames[0], wantRead) {
+				t.Fatalf("frames %x, want initial read %x", initialFrames, wantRead)
+			}
+			for _, tc := range shared {
+				t.Run(family+"/"+tc.token+"/"+tc.effect, func(t *testing.T) {
+					wantWrite := []byte{0x31, 0x15, 0xb5, 0x24, 8, 2, 1, 1, 0, 3, 0, tc.code, 0}
+					startCode := (tc.code + 1) % 3
+					wire.mu.Lock()
+					device.wantWrite, device.value, device.effect, device.written = wantWrite, []byte{startCode, 0}, tc.effect, false
+					wire.mu.Unlock()
+					before := len(wire.sentFrames())
+					request := dhwModeRequest(t, ctx, session, tc.token)
+					if tc.effect == "matching" && tc.token == "manual" {
+						checkDhwModeRefusals(t, ctx, session, request, wire)
 					}
+					result, err := session.ScopedOperations().Invoke(ctx, request)
+					frames := wire.sentFrames()[before:]
+					if err != nil || result.KernelOutcome != tc.outcome || result.Delivery != operation.DeliverySent {
+						t.Fatalf("mode result %+v, error %v, frames %x", result, err, frames)
+					}
+					if len(frames) != 2 || !bytes.Equal(frames[0], wantWrite) || !bytes.Equal(frames[1], wantRead) {
+						t.Fatalf("frames %x, want one write %x and same-register read", frames, wantWrite)
+					}
+					if tc.effect == "matching" {
+						checkDhwModeNativeMethod(t, family, tc.token, []byte{startCode, 0}, append(slices.Clone(initialFrames), frames...))
+					}
+					if tc.effect == "matching" && tc.token == "manual" {
+						updated := dhwModeRequest(t, ctx, session, "manual")
+						if updated.CapabilityInstanceID != request.CapabilityInstanceID || updated.ExpectedSemanticRevision == request.ExpectedSemanticRevision {
+							t.Fatalf("readback changed route or failed to advance revision: before %+v, after %+v", request, updated)
+						}
+					}
+				})
+			}
+			if len(shared) > 1 {
+				t.Run(family+"/replacement serial", func(t *testing.T) {
+					request := dhwModeRequest(t, ctx, session, "manual")
 					poller.reg.Register(registry.DeviceInfo{Address: 0x15, Manufacturer: "Vaillant", DeviceID: family, SerialNumber: "synthetic-replacement"})
-					refused, err := session.ScopedOperations().Invoke(ctx, updated)
-					if err != nil || refused.KernelOutcome != operation.OutcomeFailedNoContact || len(wire.sentFrames()) != len(frames) {
+					before := len(wire.sentFrames())
+					refused, err := session.ScopedOperations().Invoke(ctx, request)
+					if err != nil || refused.KernelOutcome != operation.OutcomeFailedNoContact || len(wire.sentFrames()) != before {
 						t.Fatalf("replacement serial dispatch %+v, error %v", refused, err)
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
@@ -178,7 +202,7 @@ func startDhwModeSession(t *testing.T, ctx context.Context, wire *zoneWire, fami
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	t.Cleanup(func() { releaseTestHost(host) })
 	if err := host.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -309,40 +333,52 @@ func dhwSettingPoller(ctx context.Context, wire *zoneWire, family string) *vaill
 	}
 }
 
+// dhwSettingDevice is a controller with one hot-water register. A caller
+// changes its fields under the lock of the wire.
+type dhwSettingDevice struct {
+	wantWrite, wantRead, value []byte
+	effect                     string
+	written                    bool
+}
+
 func dhwSettingWire(wantWrite, wantRead, initial []byte, effect string) *zoneWire {
-	value := initial
-	written := false
-	return &zoneWire{respond: func(frame []byte) []byte {
-		switch {
-		case bytes.Equal(frame, wantWrite):
-			written = true
-			if effect == "NACK" {
-				return nil
-			}
-			if effect == "matching" {
-				value = frame[11:]
-			}
-			return []byte{0}
-		case bytes.Equal(frame, wantRead):
-			register := wantRead[9]
-			header := []byte{2, 1, register, 0}
-			if written {
-				switch effect {
-				case "missing":
-					return header
-				case "other register":
-					header[2]++
-				case "other register high":
-					header[3]++
-				case "other group":
-					header[1]++
-				case "other instance":
-					header = []byte{2, 1, 1, register, 0}
-				}
-			}
-			return append(header, value...)
-		default:
+	return (&dhwSettingDevice{wantWrite: wantWrite, wantRead: wantRead, value: initial, effect: effect}).wire()
+}
+
+func (d *dhwSettingDevice) wire() *zoneWire {
+	return &zoneWire{respond: d.reply}
+}
+
+func (d *dhwSettingDevice) reply(frame []byte) []byte {
+	switch {
+	case bytes.Equal(frame, d.wantWrite):
+		d.written = true
+		if d.effect == "NACK" {
 			return nil
 		}
-	}}
+		if d.effect == "matching" {
+			d.value = frame[11:]
+		}
+		return []byte{0}
+	case bytes.Equal(frame, d.wantRead):
+		register := d.wantRead[9]
+		header := []byte{2, 1, register, 0}
+		if d.written {
+			switch d.effect {
+			case "missing":
+				return header
+			case "other register":
+				header[2]++
+			case "other register high":
+				header[3]++
+			case "other group":
+				header[1]++
+			case "other instance":
+				header = []byte{2, 1, 1, register, 0}
+			}
+		}
+		return append(header, d.value...)
+	default:
+		return nil
+	}
 }

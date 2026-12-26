@@ -2,7 +2,6 @@ package owner
 
 import (
 	"context"
-	"errors"
 	"log"
 	"strings"
 
@@ -10,9 +9,10 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/system"
 )
 
-// refreshPublishedCatalogues is the recurring acquisition that fills family
-// codebook labels, boiler selector evidence and catalogued energy directions
-// onto the views the owner already publishes.
+const semanticTaskRefreshCatalogues semanticTaskKey = "refresh_catalogues"
+
+// refreshPublishedCatalogues is the recurring acquisition that fills the
+// catalogued energy directions onto the view the owner already publishes.
 func (p *vaillantSemanticPoller) refreshPublishedCatalogues(ctx context.Context) {
 	if !p.publishing() {
 		return
@@ -20,44 +20,13 @@ func (p *vaillantSemanticPoller) refreshPublishedCatalogues(ctx context.Context)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fillFamilyCodebooks(p, ctx, p.codebookFamily())
-	p.mu.Lock()
-	boiler := p.boilerAddress
-	p.mu.Unlock()
-	var errs []error
-	if boiler != 0 {
-		if _, err := fillBoilerDictionary(p, ctx, boiler); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if _, err := refreshEnergyCatalogues(p, ctx, InstallationSessionFromContext(ctx)); err != nil {
-		errs = append(errs, err)
-	}
-	joined := errors.Join(errs...)
+	_, err := readEnergyCatalogues(p, ctx, InstallationSessionFromContext(ctx))
 	if state := p.catalogueState(); state != nil {
-		state.recordFillError(joined)
+		state.recordFillError(err)
 	}
-	if joined != nil {
-		log.Printf("semantic catalogue refresh failed key=%s err=%v", semanticTaskRefreshCatalogues, joined)
+	if err != nil {
+		log.Printf("semantic catalogue refresh failed key=%s err=%v", semanticTaskRefreshCatalogues, err)
 	}
-}
-
-func (p *vaillantSemanticPoller) codebookFamily() string {
-	snapshot, _ := p.controllerIdentity()
-	return strings.ToLower(strings.TrimSpace(snapshot.DeviceID))
-}
-
-func (p *vaillantSemanticPoller) controllerIdentity() (registry.DeviceEntrySnapshot, bool) {
-	if p == nil || p.reg == nil {
-		return registry.DeviceEntrySnapshot{}, false
-	}
-	p.mu.Lock()
-	controller := p.controller
-	p.mu.Unlock()
-	if controller == 0 {
-		return registry.DeviceEntrySnapshot{}, false
-	}
-	return p.reg.LookupEntrySnapshot(controller)
 }
 
 func controllerCodebookFamily(device registry.DeviceEntrySnapshot) string {
@@ -113,12 +82,4 @@ func (p *vaillantSemanticPoller) catalogueFillError() error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	return state.fillErr
-}
-
-func (p *vaillantSemanticPoller) reapplyFamilyCatalogue() {
-	reapplyStoredFamilyCatalogue(p)
-}
-
-func (p *vaillantSemanticPoller) reapplyBoilerCatalogue() {
-	reapplyStoredBoilerCatalogue(p)
 }

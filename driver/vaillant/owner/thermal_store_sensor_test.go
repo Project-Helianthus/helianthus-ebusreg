@@ -20,8 +20,8 @@ import (
 )
 
 // The registers reach the committed graph of a real host by the reads the
-// driver uses: the state refresh reads 00/009D and 00/009E, the catalogue
-// refresh reads 00/009F and 00/00A0, and the idle sweep reads 03/0001.
+// driver uses: the state refresh reads 00/009D and 00/009E, and the idle sweep
+// reads 00/009F, 00/00A0 and 03/0001.
 //
 // Fields of a published value, and the production mutation each case catches:
 //   - register: a read path without a decoder for one sensor register, or a
@@ -65,6 +65,7 @@ func TestStoreSensorsAndCoolingModeReachTheHost(t *testing.T) {
 			at := time.Unix(100, 0)
 			poller := &vaillantSemanticPoller{
 				controller: controller, source: source, scheduler: engine.NewSemanticReadScheduler(),
+				tasks:       newSemanticTaskScheduler(),
 				dhwStaleTTL: DefaultSemanticDHWStaleTTL, nowFn: func() time.Time { return at },
 				pauseFn: func(context.Context, time.Duration) bool { return true },
 				zones:   map[byte]*vaillantZoneSnapshot{zone: {Instance: zone, Present: true}},
@@ -79,6 +80,9 @@ func TestStoreSensorsAndCoolingModeReachTheHost(t *testing.T) {
 				if group == localZones.group && instance == zone && register == zoneTargetTemp {
 					return &protocol.Frame{Data: binary.LittleEndian.AppendUint32(header, connected(20))}, nil
 				}
+				if group == localZones.group && register == 0x0001 {
+					return &protocol.Frame{Data: append(header, tc.cooling, 0)}, nil
+				}
 				return &protocol.Frame{Data: binary.LittleEndian.AppendUint32(header, tc.sensors[register])}, nil
 			}
 			factory := &zoneTestFactory{poller: poller, started: make(chan semdriver.Session, 1)}
@@ -87,20 +91,23 @@ func TestStoreSensorsAndCoolingModeReachTheHost(t *testing.T) {
 				for _, register := range []uint16{0x009D, 0x009E} {
 					poller.readB524Float32LE(ctx, localRegulator.opcode, localRegulator.group, regulatorInstance, register)
 				}
-				for _, register := range []uint16{0x009F, 0x00A0} {
-					readCatalogueRegister(poller, ctx, localRegulator.group, register)
-				}
 				rows := native.RegisterSweep("controller", "controller-720", map[native.RegisterGroup][]byte{{Opcode: 2, Group: 3}: {zone}}, nil)
-				index := slices.IndexFunc(rows, func(row native.RegisterRead) bool {
-					return row.Selector.Group == localZones.group && row.Selector.Register == 0x0001
-				})
-				if index < 0 {
-					t.Error("the sweep does not read the cooling mode")
-					return
+				for _, key := range []struct {
+					group    byte
+					register uint16
+				}{{localRegulator.group, 0x009F}, {localRegulator.group, 0x00A0}, {localZones.group, 0x0001}} {
+					index := slices.IndexFunc(rows, func(row native.RegisterRead) bool {
+						return row.Selector.Group == key.group && row.Selector.Register == key.register
+					})
+					if index < 0 {
+						t.Errorf("the sweep does not read %02x/%04x", key.group, key.register)
+						return
+					}
+					if !poller.sweepRegister(ctx, sweepKey{target: controller, RegisterSelector: rows[index].Selector}, rows[index]) {
+						t.Errorf("the sweep did not run for %02x/%04x", key.group, key.register)
+						return
+					}
 				}
-				reply := []byte{1, localZones.group, 0x01, 0, tc.cooling, 0}
-				poller.observeSweptControllerRead(rows[index].Request(source, controller), rows[index],
-					poller.nativeDeviceWitness(controller), reply, at, time.Minute)
 			}
 			session, _ := startThermalTestHost(t, ctx, life.Installation{
 				Key: "thermal.synthetic", Bridge: "thermal.bridge", StateDir: t.TempDir(),

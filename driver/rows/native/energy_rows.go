@@ -101,6 +101,40 @@ func isEnergyYield(key RegisterSelector) bool {
 		(key.Register == 0x003d || key.Register == 0x003e)
 }
 
+func energyYieldSource(register uint16) string {
+	switch register {
+	case 0x003d:
+		return "solar"
+	case 0x003e:
+		return "environment"
+	default:
+		return ""
+	}
+}
+
+// AcquiredEnergyDirections lists every direction that the lifetime yield
+// registers and the B516 statistics queries acquire. A direction with an entry
+// in replied is that entry; every other one has freshness Unknown and no value.
+func AcquiredEnergyDirections(replied []output.EnergyDirection) []output.EnergyDirection {
+	var directions []output.EnergyDirection
+	for _, read := range EnergySweepReads("") {
+		directions = append(directions, output.EnergyDirection{
+			Name: read.Name, Period: "all", Source: energyYieldSource(read.Selector.Register), Usage: "yield",
+			Freshness: "Unknown", Level: read.Level,
+		})
+	}
+	directions = append(directions, unreadStatisticsDirections()...)
+	for i := range directions {
+		for _, entry := range replied {
+			if entry.Name == directions[i].Name {
+				directions[i] = entry
+				break
+			}
+		}
+	}
+	return directions
+}
+
 // EnergySweepDirection projects a retained lifetime yield beside the energy
 // merge. An unknown codec or a refused decode keeps only the raw observation.
 func EnergySweepDirection(entry RetainedRegister, freshness string) output.EnergyDirection {
@@ -109,12 +143,7 @@ func EnergySweepDirection(entry RetainedRegister, freshness string) output.Energ
 		Level: entry.Level, Raw: bytes.Clone(entry.Raw),
 		ObservedAt: entry.ReceivedAt.UTC().Format(time.RFC3339Nano),
 	}
-	switch entry.Selector.Register {
-	case 0x003d:
-		direction.Source = "solar"
-	case 0x003e:
-		direction.Source = "environment"
-	}
+	direction.Source = energyYieldSource(entry.Selector.Register)
 	if entry.DecodeError != nil {
 		direction.Label = entry.DecodeError.Error()
 	} else if entry.Native != nil && entry.Native.NativeUnit == "kWh" {

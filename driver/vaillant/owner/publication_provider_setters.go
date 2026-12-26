@@ -312,9 +312,7 @@ func (provider *retainedSemanticState) storeBoilerStatus(status *output.BoilerSt
 
 // withdrawBoilerFlow removes only the flow value and its lifetime from the boiler status that is stored
 // now, in one step under the provider lock, with the same sink, phase and epoch semantics as a store of
-// that status. Selectors, operations, every other field and the lifetime of nothing else are kept as
-// they are, so a catalogue overlay that landed earlier survives and one that lands later merges into the
-// withdrawn record. It returns a detached copy of the withdrawn status for the notification, or nil when
+// that status. Every other field and the lifetime of nothing else are kept as they are. It returns a detached copy of the withdrawn status for the notification, or nil when
 // no flow value is stored: nothing is changed and nothing is announced then. It takes no publication
 // lock and calls no host function other than the sink under the lock, as the other stores do.
 func (provider *retainedSemanticState) withdrawBoilerFlow() *output.BoilerStatus {
@@ -340,33 +338,4 @@ func (provider *retainedSemanticState) withdrawBoilerFlow() *output.BoilerStatus
 	provider.mu.Unlock()
 	provider.logPhaseTransition(transition)
 	return removed
-}
-
-// overlayBoilerCatalogue merges the selector and operation catalogue into the status that is stored now.
-// The read, the merge and the store are one step under the provider lock, so only these two fields
-// change: every other field and the lifetime of the stored flow value stay exactly as they are, and a
-// status read earlier can never put a removed flow value back.
-// It takes no publication lock, as it also runs inside one. Nothing is stored before a status exists.
-func (provider *retainedSemanticState) overlayBoilerCatalogue(selectors []output.BoilerSelectorEvidence, operations []output.RawOperation) {
-	if provider == nil {
-		return
-	}
-	var transition *phaseTransitionLog
-	provider.mu.Lock()
-	if provider.boiler == nil {
-		provider.mu.Unlock()
-		return
-	}
-	merged := detachedBoilerStatus(provider.boiler)
-	merged.SetSelectors(selectors)
-	merged.SetOperations(operations)
-	published := boilerStatusAsPublished(merged, provider.boilerFlowLife)
-	if sink := provider.hostSink.active(); sink != nil {
-		sink.SetBoilerStatus(published)
-	}
-	provider.boiler = merged
-	provider.boilerPublished = true
-	transition = provider.recordEpochUpdateLocked(semanticDataSourceLive, semanticStreamBoiler, "boiler_live_update")
-	provider.mu.Unlock()
-	provider.logPhaseTransition(transition)
 }

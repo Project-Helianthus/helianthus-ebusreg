@@ -37,7 +37,7 @@ func EnergyStatisticsReads(reference time.Time) []RegisterRead {
 		}
 		for _, source := range []byte{1, 3, 4} {
 			for _, usage := range []byte{3, 4} {
-				name := "statistics_" + statisticsPeriods[period] + "_" + statisticsSources[source] + "_" + statisticsUsages[usage]
+				name := statisticsName(period, source, usage)
 				data := binary.LittleEndian.AppendUint16([]byte{0x10, period, 0xff, 0xff, source, usage}, date)
 				reads = append(reads, RegisterRead{
 					Selector: RegisterSelector{Primary: 0xb5, Secondary: 0x16, Opcode: 0x10, Group: period, Instance: source, Register: uint16(usage)},
@@ -53,6 +53,28 @@ func EnergyStatisticsReads(reference time.Time) []RegisterRead {
 		}
 	}
 	return reads
+}
+
+func statisticsName(period, source, usage byte) string {
+	return "statistics_" + statisticsPeriods[period] + "_" + statisticsSources[source] + "_" + statisticsUsages[usage]
+}
+
+// unreadStatisticsDirections lists the directions of every documented B516
+// statistics query. A dated query needs a calendar, the list does not.
+func unreadStatisticsDirections() []output.EnergyDirection {
+	var directions []output.EnergyDirection
+	for period := byte(0); period <= 3; period++ {
+		for _, source := range []byte{1, 3, 4} {
+			for _, usage := range []byte{3, 4} {
+				directions = append(directions, output.EnergyDirection{
+					Name: statisticsName(period, source, usage), Family: "B516", Direction: "read-positive",
+					Period: statisticsPeriods[period], Source: statisticsSources[source], Usage: statisticsUsages[usage],
+					Freshness: "Unknown", Level: "Hypothesis",
+				})
+			}
+		}
+	}
+	return directions
 }
 
 func checkStatisticsReply(request, raw []byte) error {

@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	invokeSchema    = semdriver.SchemaRef("ebusreg.invoke")
 	invokeTimeout   = 3 * time.Second
 	invokeReplayTTL = 30 * time.Second
 	readOnlyIntent  = "READ_ONLY"
@@ -111,15 +110,11 @@ func manualInvokeTimeout(raw any) (time.Duration, error) {
 	return time.Duration(int64(ms)) * time.Millisecond, nil
 }
 
-func (m instanceMethods) invokeContract(root semdriver.NodeRef) semdriver.NativeMethod {
-	typed := semdriver.MemberKey{Namespace: "ebusreg", Instance: m.key, Node: semdriver.NodeID(root.ID), Local: "invoke"}
+func (m instanceMethods) invokeContract() semdriver.NativeMethod {
 	replays := invokeReplays{entries: map[string]*invokeReplay{}}
 	return func(ctx context.Context, data []byte) ([]byte, error) {
 		if ctx == nil {
 			ctx = context.Background()
-		}
-		if member, ok := ctx.Value(invokeSchema).(semdriver.MemberKey); ok && member == typed {
-			return m.invokeTyped(ctx, data)
 		}
 		result, err := m.invokeManual(ctx, &replays, data)
 		if err != nil {

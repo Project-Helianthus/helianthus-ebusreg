@@ -226,11 +226,28 @@ func TestManualInvokeUsesOnlyItsInstanceSource(t *testing.T) {
 	requireManualFrames(t, right)
 }
 
-func TestTypedInvokeContextIsScopedToTheRegisteredMember(t *testing.T) {
+func TestManualInvokeKeepsOneContract(t *testing.T) {
 	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 	f.admit(t, 0x31, 0x36)
 	legacy := strings.Split(manualWrite, `,"intent"`)[0] + "}"
 	typed := semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
+	ctx := context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), typed)
+	for _, tc := range []struct{ name, args, code, message string }{
+		{"missing intent", legacy, "INVALID_ARGUMENT", "invalid intent"},
+		{"unconfirmed", strings.Replace(manualWrite, `"allow_dangerous":true`, `"allow_dangerous":false`, 1), "PERMISSION_DENIED", "allow_dangerous=true"},
+		{"advisory binding", strings.TrimSuffix(legacy, "}") + `,"binding":"typed"}`, "INVALID_ARGUMENT", `unknown argument "binding"`},
+		{"malformed confirmation", strings.Replace(manualWrite, `"allow_dangerous":true`, `"allow_dangerous":[]`, 1), "INVALID_ARGUMENT", "invalid allow_dangerous"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireManualError(t, manualCall(t, f, ctx, tc.args), tc.code, tc.message)
+			requireManualFrames(t, f)
+		})
+	}
+	if reply := manualCall(t, f, ctx, manualWrite); !reply.OK || reply.Error != nil {
+		t.Errorf("confirmed manual set_ext_register = %+v, error %+v", reply, reply.Error)
+	}
+	requireManualFrames(t, f, "31>15/b524:020102000f000000a03f")
+
 	for _, vary := range []struct {
 		name   string
 		change func(*semdriver.MemberKey)
@@ -250,10 +267,6 @@ func TestTypedInvokeContextIsScopedToTheRegisteredMember(t *testing.T) {
 	}
 	requireManualError(t, manualCall(t, f, context.Background(), legacy), "INVALID_ARGUMENT", "invalid intent")
 	requireManualFrames(t, f)
-	if reply := f.call(t, "invoke", legacy).(map[string]any); reply["ok"] != true {
-		t.Fatalf("typed set_ext_register = %v", reply)
-	}
-	requireManualFrames(t, f, "31>15/b524:020102000f000000a03f")
 }
 
 func TestManualInvokeCancellationAndTimeoutDoNotDispatchAgain(t *testing.T) {

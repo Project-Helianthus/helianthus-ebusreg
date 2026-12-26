@@ -238,11 +238,25 @@ func (f *methodFixture) admit(t *testing.T, source, companion byte) {
 
 func (f *methodFixture) call(t *testing.T, method, arguments string) any {
 	t.Helper()
-	invoke := f.registry.methods[method]
+	return callFixtureMethod(t, f.registry.methods[method], method, arguments)
+}
+
+// recordedMethod selects the handler for the old field recording. The typed invoke
+// handler has no host binding in this fixture's runtime.
+func (f *methodFixture) recordedMethod(method string) semdriver.NativeMethod {
+	if method == "invoke" {
+		m := instanceMethods{factory: f.built.factory, key: f.built.key}
+		return m.invokeTyped
+	}
+	return f.registry.methods[method]
+}
+
+func callFixtureMethod(t *testing.T, invoke semdriver.NativeMethod, method, arguments string) any {
+	t.Helper()
 	if invoke == nil {
 		t.Fatalf("the instance root node has no method %s", method)
 	}
-	raw, err := invoke(f.typedMethodContext(method), []byte(arguments))
+	raw, err := invoke(context.Background(), []byte(arguments))
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, arguments, err)
 	}
@@ -320,7 +334,8 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 			retainedCallsFrames(f.built)
 			f.site.mode = recorded.mode
 			for i, arguments := range recorded.arguments {
-				got, want := f.call(t, recorded.method, arguments), recordedResult(decodeMethodJSON(t, recorded.results[i]))
+				got := callFixtureMethod(t, f.recordedMethod(recorded.method), recorded.method, arguments)
+				want := recordedResult(decodeMethodJSON(t, recorded.results[i]))
 				withoutEntries(t, recorded.method, got)
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("%s returned\n%v, recorded\n%v", arguments, got, want)
@@ -571,7 +586,7 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	}
 	refuse := func(method, name string, arguments []byte) {
 		t.Helper()
-		if result, err := f.registry.methods[method](f.typedMethodContext(method), arguments); err == nil || !strings.Contains(err.Error(), name) {
+		if result, err := f.recordedMethod(method)(context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s %s = %s, %v, want an error naming %q", method, arguments, result, err, name)
 		}
 	}
@@ -636,7 +651,7 @@ func TestInstanceMethodsAcceptTheCoercedArgumentsOfTheOldFields(t *testing.T) {
 			run := func(arguments string) (any, []string) {
 				f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 				f.admit(t, 0x31, 0x36)
-				return f.call(t, tc.method, arguments), retainedCallsFrames(f.built)
+				return callFixtureMethod(t, f.recordedMethod(tc.method), tc.method, arguments), retainedCallsFrames(f.built)
 			}
 			got, frames := run(tc.coerced)
 			want, wantFrames := run(tc.plain)
@@ -655,7 +670,7 @@ var busMethodCalls = []struct{ method, arguments string }{
 	{"set_zone_config", `{"index":1,"field":"heating_zone_room_manual_temperature_setpoint","value":"20.5"}`},
 	{"set_zone_time_program", `{"zone":0,"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0,\"temperature_c\":20.5}]"}`},
 	{"set_dhw_time_program", `{"weekday":2,"slots":"[{\"start_hour\":5,\"start_minute\":30,\"end_hour\":21,\"end_minute\":0}]"}`},
-	{"invoke", `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`},
+	{"invoke", manualWrite},
 	{"vaillant_errors", `{}`},
 	{"vaillant_errors_history", `{}`},
 	{"vaillant_error_history", `{}`},
@@ -723,7 +738,7 @@ func TestInstanceMethodsNeverReachAReplacementInstance(t *testing.T) {
 		"set_boiler_config": refusedField, "set_system_config": refusedField,
 		"set_circuit_config": refusedWrite, "set_zone_config": refusedWrite,
 		"set_zone_time_program": refusedSchedule, "set_dhw_time_program": refusedSchedule,
-		"invoke":                   `{"error":{"category":"INVALID","code":"INVALID_PAYLOAD","message":"source selection not active: ebus: payload does not match expected schema"},"ok":false,"result":null}`,
+		"invoke":                   `{"error":{"code":"INVALID_ARGUMENT","message":"source selection not active","retriable":false},"ok":false,"result":null}`,
 		"vaillant_errors":          transportDown,
 		"vaillant_service_current": transportDown,
 		"vaillant_error_history":   transportDown,
@@ -842,17 +857,9 @@ func awaitMethodStep(t *testing.T, step string, done <-chan struct{}) {
 	}
 }
 
-func (f *methodFixture) typedMethodContext(method string) context.Context {
-	if method != "invoke" {
-		return context.Background()
-	}
-	member := semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
-	return context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), member)
-}
-
 func (f *methodFixture) callThroughTree(t *testing.T, method, arguments string) <-chan tree.Outcome {
 	t.Helper()
-	return f.callWithContext(t, f.typedMethodContext(method), method, arguments)
+	return f.callWithContext(t, context.Background(), method, arguments)
 }
 
 func (f *methodFixture) callWithContext(t *testing.T, ctx context.Context, method, arguments string) <-chan tree.Outcome {

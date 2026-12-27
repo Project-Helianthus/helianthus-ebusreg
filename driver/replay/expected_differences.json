@@ -141,6 +141,56 @@
       "basis": "ebusreg#601 queries numeric limits at first population, and ebusreg#610 uses that query for the zone setpoint."
     },
     {
+      "row": "ebusreg.operation.dhw_temperature_setpoint",
+      "case": "vaillant-poller-full-site/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0101ff0400",
+        "primary": 181,
+        "reply_hex": "00",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#826 queries the hot-water setpoint limits during startup. The controller responds without a description."
+    },
+    {
+      "row": "ebusreg.operation.dhw_temperature_setpoint",
+      "case": "vaillant-poller-cache-hydrated-partial-reads/startup_discovery",
+      "field": "acquisitions",
+      "old": "absent",
+      "new": {
+        "data_hex": "0101ff0400",
+        "primary": 181,
+        "reply_hex": "00",
+        "secondary": 36,
+        "source": 240,
+        "step": "startup_discovery",
+        "target": 21,
+        "via": "poller-send"
+      },
+      "basis": "ebusreg#826 queries the hot-water setpoint limits during startup. The controller responds without a description."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "publications/0/cache_saves/0/Boiler/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "basis": "The confirmed setting write saves the boiler snapshot, including the boiler's own flow-temperature reading retained by ebusreg#599."
+    },
+    {
+      "row": "thermal.measurement.heat_generator_flow_temperature",
+      "case": "vaillant-poller-full-site/write_boiler_config",
+      "field": "publications/0/hub/Boiler/0/State/FlowTemperatureC",
+      "old": null,
+      "new": 40,
+      "basis": "The confirmed setting write publishes the boiler snapshot, including the boiler's own flow-temperature reading retained by ebusreg#599."
+    },
+    {
       "row": "thermal.measurement.heat_generator_flow_temperature",
       "case": "vaillant-poller-full-site/*",
       "field": "publications/0/cache_saves/*/Boiler/State/FlowTemperatureC",
@@ -305,409 +355,5 @@
       "Ventilation"
     ],
     "basis": "The earlier records lack these members. Catalogue and Ventilation are additions to the system record. An empty value has no corresponding output."
-  },
-  "pending_owner_decision": [
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "acquisitions",
-      "old": {
-        "data_hex": "0d0e04",
-        "primary": 181,
-        "reply_hex": "0d0e046004",
-        "secondary": 9,
-        "source": 240,
-        "step": "write_boiler_config",
-        "target": 8,
-        "via": "poller-send"
-      },
-      "new": "absent",
-      "read_pause_ms": 25,
-      "basis": "Scope note, 2026-12-06. The comparison charges the 25 ms pause after the successful address-resolution read inside this pending write entry. The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The write remains open with the owner."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "acquisitions",
-      "old": {
-        "data_hex": "0d0e04",
-        "primary": 181,
-        "reply_hex": "0d0e04b004",
-        "secondary": 9,
-        "source": 240,
-        "step": "write_boiler_config",
-        "target": 8,
-        "via": "poller-send"
-      },
-      "new": "absent",
-      "read_pause_ms": 25,
-      "basis": "Scope note, 2026-12-06. The comparison charges the 25 ms pause after the successful live read inside this pending write entry. The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The write remains open with the owner."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "sends",
-      "old": {
-        "data_hex": "0e0e046004",
-        "primary": 181,
-        "reply_hex": "01",
-        "secondary": 9,
-        "source": 240,
-        "step": "write_boiler_config",
-        "target": 8,
-        "via": "poller-send"
-      },
-      "new": "absent",
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/<session>",
-      "field": "execution_status",
-      "old": {
-        "status": 0,
-        "error": ""
-      },
-      "new": {
-        "status": 1,
-        "error": "write_boiler_config: factory method absent: maximum_heating_flow_temperature_setpoint"
-      },
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "outcomes/0/writer_result",
-      "old": {
-        "Error": "",
-        "Success": true
-      },
-      "new": {
-        "Error": "factory method absent: maximum_heating_flow_temperature_setpoint",
-        "Success": false
-      },
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "publications/0/cache_saves",
-      "old": [
-        {
-          "Boiler": {
-            "Config": {
-              "DhwOperatingMode": "ON",
-              "FlowsetHcMaxC": 70,
-              "FlowsetHwcMaxC": 56,
-              "HoursTillService": 0,
-              "InstallerMenuCode": 0,
-              "PartloadHcKW": 0,
-              "PartloadHwcKW": 0,
-              "PhoneNumber": null
-            },
-            "Diagnostics": {
-              "CentralHeatingHours": 0,
-              "CentralHeatingStarts": 0,
-              "DeactivationsIFC": 0,
-              "DeactivationsTemplimiter": 0,
-              "DhwHours": 0,
-              "DhwStarts": 0,
-              "DhwStatusRaw": null,
-              "FanHours": 0,
-              "HeatingStatusRaw": null,
-              "PumpHours": 0
-            },
-            "State": {
-              "CentralHeatingPumpActive": true,
-              "CirculationPumpActive": true,
-              "DhwDemandActive": true,
-              "DhwTargetTemperatureC": 50,
-              "DhwTempDesiredC": 50,
-              "DhwTemperatureC": 48.5,
-              "DhwWaterFlowLpm": 0,
-              "DiverterValvePositionPct": 0,
-              "ExternalPumpActive": true,
-              "FanSpeedRpm": 0,
-              "FlameActive": true,
-              "FlowTempDesiredC": 0,
-              "FlowTemperatureC": null,
-              "GasValveActive": true,
-              "HeatingSwitchActive": true,
-              "IonisationVoltageUa": 0,
-              "ModulationPct": 0,
-              "PrimaryCircuitFlowLpm": 0,
-              "ReturnTemperatureC": null,
-              "StateNumber": 0,
-              "StorageLoadPumpPct": 0,
-              "TargetFanSpeedRpm": 0,
-              "WaterPressureBar": 1.5
-            }
-          },
-          "DHW": {
-            "Config": {
-              "HolidayEndDate": "2026-02-17",
-              "HolidayStartDate": "2026-02-10",
-              "OperatingMode": "auto",
-              "OperationModeChangeable": null,
-              "Preset": "schedule",
-              "TargetTempC": 50
-            },
-            "State": {
-              "CurrentTempC": 48.5,
-              "HeatingDemandPct": null,
-              "OverrunActive": null,
-              "SpecialFunction": "0"
-            }
-          },
-          "PersistedAt": "0001-01-01T00:00:00Z",
-          "Zones": [
-            {
-              "Config": {
-                "AllowedModes": [
-                  "off",
-                  "auto",
-                  "heat"
-                ],
-                "AssociatedCircuit": 0,
-                "CircuitType": "underfloor",
-                "HolidayEndDate": "2026-02-17",
-                "HolidayEndTime": "18:00",
-                "HolidaySetpointC": 12,
-                "HolidayStartDate": "2026-02-10",
-                "HolidayStartTime": "08:00",
-                "OperatingMode": "auto",
-                "OperationModeChangeable": null,
-                "Preset": "schedule",
-                "QuickVeto": false,
-                "QuickVetoDurationH": 3,
-                "QuickVetoExpiry": "",
-                "QuickVetoSetpointC": 22,
-                "RoomTemperatureZoneMapping": 1,
-                "SourceLabel": null,
-                "TargetTempC": 21
-              },
-              "ID": "zone-1",
-              "Name": "Zone 1",
-              "State": {
-                "CurrentHumidityPct": 45,
-                "CurrentTempC": 20.5,
-                "HeatingDemandPct": null,
-                "HvacAction": "heating",
-                "SpecialFunction": "0",
-                "ValvePositionPct": 0.0015259021896696422
-              }
-            },
-            {
-              "Config": {
-                "AllowedModes": [
-                  "off",
-                  "auto",
-                  "cool"
-                ],
-                "AssociatedCircuit": 1,
-                "CircuitType": "mixed",
-                "HolidayEndDate": "2026-02-17",
-                "HolidayEndTime": "18:00",
-                "HolidaySetpointC": 12,
-                "HolidayStartDate": "2026-02-10",
-                "HolidayStartTime": "08:00",
-                "OperatingMode": "auto",
-                "OperationModeChangeable": null,
-                "Preset": "schedule",
-                "QuickVeto": false,
-                "QuickVetoDurationH": 3,
-                "QuickVetoExpiry": "",
-                "QuickVetoSetpointC": 22,
-                "RoomTemperatureZoneMapping": 0,
-                "SourceLabel": null,
-                "TargetTempC": 22
-              },
-              "ID": "zone-2",
-              "Name": "Zone 2",
-              "State": {
-                "CurrentHumidityPct": 46,
-                "CurrentTempC": 21.5,
-                "HeatingDemandPct": null,
-                "HvacAction": "",
-                "SpecialFunction": "0",
-                "ValvePositionPct": 0.0030518043793392844
-              }
-            }
-          ]
-        }
-      ],
-      "new": [],
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "publications/0/hub/Boiler",
-      "old": [
-        {
-          "Config": {
-            "DhwOperatingMode": "ON",
-            "FlowsetHcMaxC": 70,
-            "FlowsetHwcMaxC": 56,
-            "HoursTillService": 0,
-            "InstallerMenuCode": 0,
-            "PartloadHcKW": 0,
-            "PartloadHwcKW": 0,
-            "PhoneNumber": null
-          },
-          "Diagnostics": {
-            "CentralHeatingHours": 0,
-            "CentralHeatingStarts": 0,
-            "DeactivationsIFC": 0,
-            "DeactivationsTemplimiter": 0,
-            "DhwHours": 0,
-            "DhwStarts": 0,
-            "DhwStatusRaw": null,
-            "FanHours": 0,
-            "HeatingStatusRaw": null,
-            "PumpHours": 0
-          },
-          "State": {
-            "CentralHeatingPumpActive": true,
-            "CirculationPumpActive": true,
-            "DhwDemandActive": true,
-            "DhwTargetTemperatureC": 50,
-            "DhwTempDesiredC": 50,
-            "DhwTemperatureC": 48.5,
-            "DhwWaterFlowLpm": 0,
-            "DiverterValvePositionPct": 0,
-            "ExternalPumpActive": true,
-            "FanSpeedRpm": 0,
-            "FlameActive": true,
-            "FlowTempDesiredC": 0,
-            "FlowTemperatureC": null,
-            "GasValveActive": true,
-            "HeatingSwitchActive": true,
-            "IonisationVoltageUa": 0,
-            "ModulationPct": 0,
-            "PrimaryCircuitFlowLpm": 0,
-            "ReturnTemperatureC": null,
-            "StateNumber": 0,
-            "StorageLoadPumpPct": 0,
-            "TargetFanSpeedRpm": 0,
-            "WaterPressureBar": 1.5
-          }
-        }
-      ],
-      "new": [],
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_boiler_config",
-      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
-      "old": 21,
-      "new": 20,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_system_config",
-      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_system_config",
-      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_system_config",
-      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
-      "old": 21,
-      "new": 20,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_zone_time_program",
-      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_zone_time_program",
-      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_zone_time_program",
-      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
-      "old": 21,
-      "new": 20,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_dhw_time_program",
-      "field": "public_outputs/0/provider/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_dhw_time_program",
-      "field": "public_outputs/0/mcp/BoilerStatus/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_dhw_time_program",
-      "field": "public_outputs/0/provider/StartupEpochs/LiveEpoch",
-      "old": 21,
-      "new": 20,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_system_config",
-      "field": "publications/0/cache_saves/0/Boiler/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    },
-    {
-      "row": "ebusreg.operation.maximum_heating_flow_temperature_setpoint",
-      "case": "vaillant-poller-full-site/write_system_config",
-      "field": "publications/0/cache_saves/1/Boiler/Config/FlowsetHcMaxC",
-      "old": 70,
-      "new": 75,
-      "basis": "The recorded boiler has no readable serial. The factory has no bound writer for its configuration. The operator decision is pending."
-    }
-  ]
+  }
 }

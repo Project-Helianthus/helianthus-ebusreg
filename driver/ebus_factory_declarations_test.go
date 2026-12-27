@@ -12,10 +12,6 @@ import (
 	"testing"
 )
 
-// openDeclarations are written and not yet connected. An entry leaves the list
-// with the change that connects it.
-var openDeclarations = []string{}
-
 // pollerInventories list what the poller already reads and writes. They record
 // that traffic for its tests and are not registered as tables.
 var pollerInventories = []string{
@@ -35,8 +31,7 @@ var pollerInventories = []string{
 func TestEbusDeclarationsAreUsed(t *testing.T) {
 	declarations, roots := productionDeclarations(t)
 	used := reachedDeclarations(declarations, roots)
-	listed := slices.Concat(openDeclarations, pollerInventories)
-	for _, name := range listed {
+	for _, name := range pollerInventories {
 		switch declaration := declarations[name]; {
 		case declaration == nil || !declaration.checked:
 			t.Errorf("%s is listed and is not a declaration of the sources", name)
@@ -44,7 +39,7 @@ func TestEbusDeclarationsAreUsed(t *testing.T) {
 			t.Errorf("%s is used by production code: remove it from the list", name)
 		}
 	}
-	used = reachedDeclarations(declarations, slices.Concat(roots, listed))
+	used = reachedDeclarations(declarations, slices.Concat(roots, pollerInventories))
 	checked := 0
 	for name, declaration := range declarations {
 		if !declaration.checked {
@@ -58,7 +53,7 @@ func TestEbusDeclarationsAreUsed(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no declaration was checked")
 	}
-	t.Logf("%d declarations checked, %d open, %d poller inventories", checked, len(openDeclarations), len(pollerInventories))
+	t.Logf("%d declarations checked, %d poller inventories", checked, len(pollerInventories))
 }
 
 type sourceDeclaration struct {

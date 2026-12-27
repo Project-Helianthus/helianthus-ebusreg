@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -229,8 +230,8 @@ func TestManualInvokeUsesOnlyItsInstanceSource(t *testing.T) {
 func TestManualInvokeKeepsOneContract(t *testing.T) {
 	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 	f.admit(t, 0x31, 0x36)
-	legacy := strings.Split(manualWrite, `,"intent"`)[0] + "}"
-	typed := f.invokeMember()
+	legacy := typedRegisterWrite
+	typed := semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
 	ctx := context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), typed)
 	for _, tc := range []struct{ name, args, code, message string }{
 		{"missing intent", legacy, "INVALID_ARGUMENT", "invalid intent"},
@@ -263,12 +264,176 @@ func TestManualInvokeKeepsOneContract(t *testing.T) {
 			ctx := context.WithValue(context.Background(), semdriver.SchemaRef("ebusreg.invoke"), other)
 			requireManualError(t, manualCall(t, f, ctx, legacy), "INVALID_ARGUMENT", "invalid intent")
 			requireManualFrames(t, f)
-			requireManualError(t, manualCall(t, f, WithTypedInvoke(context.Background(), other), legacy), "INVALID_ARGUMENT", "invalid intent")
-			requireManualFrames(t, f)
 		})
 	}
 	requireManualError(t, manualCall(t, f, context.Background(), legacy), "INVALID_ARGUMENT", "invalid intent")
 	requireManualFrames(t, f)
+}
+
+const typedRegisterWrite = `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`
+
+func TestInstanceInvokeRegistersTypedBinding(t *testing.T) {
+	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+	f.admit(t, 0x31, 0x36)
+	cut, binding := f.bindTypedInvoke(t)
+	outcome, err := binding.Invoke(context.Background(), cut, []byte(typedRegisterWrite))
+	if err != nil {
+		requireManualFrames(t, f)
+		t.Fatal(err)
+	}
+	const want = `{"ok":true,"error":null,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":2,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}`
+	requireTypedInvokeOutcome(t, outcome, want)
+	requireManualFrames(t, f, "31>15/b524:020102000f000000a03f")
+}
+
+func (f *methodFixture) bindTypedInvoke(t *testing.T) (*tree.TreeCut, *tree.TypedMethod) {
+	t.Helper()
+	return f.bindTypedMethod(t, "invoke", "ebusreg", "ebusreg.invoke.typed")
+}
+
+func (f *methodFixture) bindTypedMethod(t *testing.T, method string, scope semdriver.ScopeID, schema semdriver.SchemaRef) (*tree.TreeCut, *tree.TypedMethod) {
+	t.Helper()
+	cut, listed := f.rootMethods(t)
+	t.Cleanup(func() { closeMethodCut(t, cut) })
+	for _, entry := range listed {
+		if entry.Local == method {
+			binding, err := f.tree.BindTypedMethod(tree.MethodRef(entry.Ref), scope, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cut, binding
+		}
+	}
+	t.Fatalf("the instance root node does not list %s", method)
+	return nil, nil
+}
+
+func requireTypedInvokeOutcome(t *testing.T, outcome tree.Outcome, want string) {
+	t.Helper()
+	if outcome.Error != "" || outcome.Receipt != "" || outcome.Operation != nil {
+		t.Fatalf("typed outcome = %+v", outcome)
+	}
+	if got := decodeMethodJSON(t, string(outcome.Native)); !reflect.DeepEqual(got, decodeMethodJSON(t, want)) {
+		t.Fatalf("typed result = %s, want %s", outcome.Native, want)
+	}
+}
+
+func TestTypedInvokeRefusesInvalidArgumentsAndUnavailableBindings(t *testing.T) {
+	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+	f.admit(t, 0x31, 0x36)
+	ctx := context.Background()
+	cut, binding := f.bindTypedInvoke(t)
+
+	input := strings.TrimSuffix(typedRegisterWrite, "}") + `,"intent":"MUTATE"}`
+	outcome, err := binding.Invoke(ctx, cut, []byte(input))
+	if err != nil || outcome.Error != `decode arguments: unknown argument "intent"` || len(outcome.Native) != 0 || outcome.Receipt != "" || outcome.Operation != nil {
+		t.Fatalf("typed call with manual argument = %+v, %v", outcome, err)
+	}
+	requireManualFrames(t, f)
+	input = strings.Replace(typedRegisterWrite, `"opcode":2`, `"opcode":3`, 1)
+	outcome, err = binding.Invoke(ctx, cut, []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTypedInvokeOutcome(t, outcome, `{"ok":false,"error":{"message":"graphql invoke params invalid: ebus: payload does not match expected schema","code":"INVALID_PAYLOAD","category":"INVALID"},"result":null}`)
+	requireManualFrames(t, f)
+
+	for _, tc := range []struct {
+		name, method string
+		scope        semdriver.ScopeID
+		schema       semdriver.SchemaRef
+		input        string
+	}{
+		{"missing typed callback", "set_system_config", "ebusreg", "ebusreg.set_system_config", `{"field":"room_humidity_limit_maximum","value":"55"}`},
+		{"wrong schema", "invoke", "ebusreg", "ebusreg.invoke", manualWrite},
+		{"wrong scope", "invoke", "other", "ebusreg.invoke.typed", typedRegisterWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cut, unavailable := f.bindTypedMethod(t, tc.method, tc.scope, tc.schema)
+			outcome, err := unavailable.Invoke(ctx, cut, []byte(tc.input))
+			requireUnavailableInvoke(t, outcome, err, "does not provide the selected typed schema and scope")
+			requireManualFrames(t, f)
+		})
+	}
+}
+
+func TestTypedInvokeRefusesWithdrawnAndStaleGenerations(t *testing.T) {
+	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+	f.admit(t, 0x31, 0x36)
+	ctx := context.Background()
+	cut, binding := f.bindTypedInvoke(t)
+	f.fenceInvokeGeneration()
+	outcome, err := binding.Invoke(ctx, cut, []byte(typedRegisterWrite))
+	requireUnavailableInvoke(t, outcome, err, "withdrawn")
+	requireManualFrames(t, f)
+
+	original := f.built
+	if report := original.Stop(ctx); report.Err != nil {
+		t.Fatal(report.Err)
+	}
+	f.start(t, original.factory, 2)
+	f.admit(t, 0x31, 0x36)
+	outcome, err = binding.Invoke(ctx, cut, []byte(typedRegisterWrite))
+	requireUnavailableInvoke(t, outcome, err, "replaced by another generation")
+	requireManualFrames(t, f)
+}
+
+func (f *methodFixture) fenceInvokeGeneration() {
+	f.tree.Registry.Fence(tree.Fence{Instance: tree.InstanceRef{Driver: Kind, Instance: f.built.key}, Generation: 1})
+}
+
+func requireUnavailableInvoke(t *testing.T, outcome tree.Outcome, err error, message string) {
+	t.Helper()
+	if !errors.Is(err, tree.ErrUnavailable) || !strings.Contains(err.Error(), message) || !reflect.DeepEqual(outcome, tree.Outcome{}) {
+		t.Fatalf("refused typed call = %+v, %v, want unavailable with %q", outcome, err, message)
+	}
+}
+
+func TestTypedInvokeCancellationPreventsNativeSend(t *testing.T) {
+	for _, reason := range []string{"caller cancellation", "generation fence"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+			f.admit(t, 0x31, 0x36)
+			cut, binding := f.bindTypedInvoke(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			entered, resume := make(chan struct{}), make(chan struct{})
+			defer close(resume)
+			f.site.routeContext = func(ctx context.Context) {
+				close(entered)
+				select {
+				case <-ctx.Done():
+				case <-resume:
+				}
+			}
+			done := make(chan tree.Outcome, 1)
+			go func() {
+				outcome, err := binding.Invoke(ctx, cut, []byte(typedRegisterWrite))
+				if err != nil {
+					outcome.Error = err.Error()
+				}
+				done <- outcome
+			}()
+			awaitMethodStep(t, "the typed request before send", entered)
+			if reason == "caller cancellation" {
+				cancel()
+			} else {
+				f.fenceInvokeGeneration()
+			}
+			select {
+			case outcome := <-done:
+				var reply invokeReply
+				if err := json.Unmarshal(outcome.Native, &reply); err != nil || reply.OK || reply.Result != nil ||
+					reply.Error == nil || !strings.Contains(reply.Error.Message, "context canceled") ||
+					outcome.Error != "" || outcome.Receipt != "" || outcome.Operation != nil {
+					t.Fatalf("canceled typed call = %+v, result %s", outcome, outcome.Native)
+				}
+			case <-time.After(steppedRefreshWatchdog):
+				t.Fatal("the typed request did not observe cancellation")
+			}
+			requireManualFrames(t, f)
+		})
+	}
 }
 
 func TestManualInvokeCancellationAndTimeoutDoNotDispatchAgain(t *testing.T) {

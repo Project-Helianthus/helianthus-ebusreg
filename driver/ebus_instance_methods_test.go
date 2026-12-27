@@ -164,6 +164,14 @@ type methodRegistry struct {
 }
 
 func (r *methodRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
+	return r.InstanceRegistry.Method(node, spec, r.recordMethod(node, spec, method))
+}
+
+func (r *methodRegistry) MethodWithTypedBinding(node semdriver.NodeRef, spec semdriver.MethodSpec, manual semdriver.NativeMethod, typed semdriver.TypedCallBinding) error {
+	return r.InstanceRegistry.MethodWithTypedBinding(node, spec, r.recordMethod(node, spec, manual), typed)
+}
+
+func (r *methodRegistry) recordMethod(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) semdriver.NativeMethod {
 	if node == r.Root() {
 		r.methods[string(spec.Local)] = method
 		registered := method
@@ -174,7 +182,7 @@ func (r *methodRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpe
 			return registered(ctx, data)
 		}
 	}
-	return r.InstanceRegistry.Method(node, spec, method)
+	return method
 }
 
 type methodFixture struct {
@@ -242,20 +250,22 @@ func (f *methodFixture) call(t *testing.T, method, arguments string) any {
 	return callFixtureMethod(t, f.registry.methods[method], method, arguments)
 }
 
-func (f *methodFixture) invokeMember() semdriver.MemberKey {
-	return semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
-}
-
-// recordedMethod applies the typed call context used by the old fields.
-func (f *methodFixture) recordedMethod(method string) semdriver.NativeMethod {
-	registered := f.registry.methods[method]
+func (f *methodFixture) recordedMethod(t *testing.T, method string) semdriver.NativeMethod {
+	t.Helper()
 	if method == "invoke" {
-		member := f.invokeMember()
+		cut, binding := f.bindTypedInvoke(t)
 		return func(ctx context.Context, arguments []byte) ([]byte, error) {
-			return registered(WithTypedInvoke(ctx, member), arguments)
+			outcome, err := binding.Invoke(ctx, cut, arguments)
+			if err != nil {
+				return nil, err
+			}
+			if outcome.Error != "" {
+				return nil, errors.New(outcome.Error)
+			}
+			return outcome.Native, nil
 		}
 	}
-	return registered
+	return f.registry.methods[method]
 }
 
 func callFixtureMethod(t *testing.T, invoke semdriver.NativeMethod, method, arguments string) any {
@@ -341,13 +351,7 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 			retainedCallsFrames(f.built)
 			f.site.mode = recorded.mode
 			for i, arguments := range recorded.arguments {
-				var got any
-				if recorded.method == "invoke" {
-					ctx := WithTypedInvoke(context.Background(), f.invokeMember())
-					got = awaitMethodOutcome(t, f.callWithContext(t, ctx, recorded.method, arguments))
-				} else {
-					got = f.call(t, recorded.method, arguments)
-				}
+				got := callFixtureMethod(t, f.recordedMethod(t, recorded.method), recorded.method, arguments)
 				want := recordedResult(decodeMethodJSON(t, recorded.results[i]))
 				withoutEntries(t, recorded.method, got)
 				if !reflect.DeepEqual(got, want) {
@@ -596,7 +600,7 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	}
 	refuse := func(method, name string, arguments []byte) {
 		t.Helper()
-		if result, err := f.recordedMethod(method)(context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
+		if result, err := f.recordedMethod(t, method)(context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s %s = %s, %v, want an error naming %q", method, arguments, result, err, name)
 		}
 	}
@@ -663,7 +667,7 @@ func TestInstanceMethodsAcceptTheCoercedArgumentsOfTheOldFields(t *testing.T) {
 			run := func(arguments string) (any, []string) {
 				f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 				f.admit(t, 0x31, 0x36)
-				return callFixtureMethod(t, f.recordedMethod(tc.method), tc.method, arguments), retainedCallsFrames(f.built)
+				return callFixtureMethod(t, f.recordedMethod(t, tc.method), tc.method, arguments), retainedCallsFrames(f.built)
 			}
 			got, frames := run(tc.coerced)
 			want, wantFrames := run(tc.plain)

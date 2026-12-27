@@ -164,6 +164,14 @@ type methodRegistry struct {
 }
 
 func (r *methodRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) error {
+	return r.InstanceRegistry.Method(node, spec, r.recordMethod(node, spec, method))
+}
+
+func (r *methodRegistry) MethodWithTypedBinding(node semdriver.NodeRef, spec semdriver.MethodSpec, manual semdriver.NativeMethod, typed semdriver.TypedCallBinding) error {
+	return r.InstanceRegistry.MethodWithTypedBinding(node, spec, r.recordMethod(node, spec, manual), typed)
+}
+
+func (r *methodRegistry) recordMethod(node semdriver.NodeRef, spec semdriver.MethodSpec, method semdriver.NativeMethod) semdriver.NativeMethod {
 	if node == r.Root() {
 		r.methods[string(spec.Local)] = method
 		registered := method
@@ -174,7 +182,7 @@ func (r *methodRegistry) Method(node semdriver.NodeRef, spec semdriver.MethodSpe
 			return registered(ctx, data)
 		}
 	}
-	return r.InstanceRegistry.Method(node, spec, method)
+	return method
 }
 
 type methodFixture struct {
@@ -242,20 +250,22 @@ func (f *methodFixture) call(t *testing.T, method, arguments string) any {
 	return callFixtureMethod(t, f.registry.methods[method], method, arguments)
 }
 
-func (f *methodFixture) invokeMember() semdriver.MemberKey {
-	return semdriver.MemberKey{Namespace: "ebusreg", Instance: f.built.key, Node: semdriver.NodeID(f.registry.Root().ID), Local: "invoke"}
-}
-
-// recordedMethod applies the typed call context used by the old fields.
-func (f *methodFixture) recordedMethod(method string) semdriver.NativeMethod {
-	registered := f.registry.methods[method]
+func (f *methodFixture) recordedMethod(t *testing.T, method string) semdriver.NativeMethod {
+	t.Helper()
 	if method == "invoke" {
-		member := f.invokeMember()
+		cut, binding := f.bindTypedInvoke(t)
 		return func(ctx context.Context, arguments []byte) ([]byte, error) {
-			return registered(WithTypedInvoke(ctx, member), arguments)
+			outcome, err := binding.Invoke(ctx, cut, arguments)
+			if err != nil {
+				return nil, err
+			}
+			if outcome.Error != "" {
+				return nil, errors.New(outcome.Error)
+			}
+			return outcome.Native, nil
 		}
 	}
-	return registered
+	return f.registry.methods[method]
 }
 
 func callFixtureMethod(t *testing.T, invoke semdriver.NativeMethod, method, arguments string) any {
@@ -341,13 +351,7 @@ func TestInstanceMethodsMatchTheRecordedOldBehaviour(t *testing.T) {
 			retainedCallsFrames(f.built)
 			f.site.mode = recorded.mode
 			for i, arguments := range recorded.arguments {
-				var got any
-				if recorded.method == "invoke" {
-					ctx := WithTypedInvoke(context.Background(), f.invokeMember())
-					got = awaitMethodOutcome(t, f.callWithContext(t, ctx, recorded.method, arguments))
-				} else {
-					got = f.call(t, recorded.method, arguments)
-				}
+				got := callFixtureMethod(t, f.recordedMethod(t, recorded.method), recorded.method, arguments)
 				want := recordedResult(decodeMethodJSON(t, recorded.results[i]))
 				withoutEntries(t, recorded.method, got)
 				if !reflect.DeepEqual(got, want) {
@@ -499,6 +503,54 @@ func TestInstanceRootNodeListsEachMethodOnce(t *testing.T) {
 	}
 }
 
+const typedRegisterWrite = `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`
+
+func TestInstanceInvokeRegistersTypedBinding(t *testing.T) {
+	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
+	f.admit(t, 0x31, 0x36)
+	cut, binding := f.bindTypedInvoke(t)
+	outcome, err := binding.Invoke(context.Background(), cut, []byte(typedRegisterWrite))
+	if err != nil {
+		requireManualFrames(t, f)
+		t.Fatal(err)
+	}
+	const want = `{"ok":true,"error":null,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":2,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}`
+	requireTypedInvokeOutcome(t, outcome, want)
+	requireManualFrames(t, f, "31>15/b524:020102000f000000a03f")
+}
+
+func (f *methodFixture) bindTypedInvoke(t *testing.T) (*tree.TreeCut, *tree.TypedMethod) {
+	t.Helper()
+	return f.bindTypedMethod(t, "invoke", "ebusreg", "ebusreg.invoke.typed")
+}
+
+func (f *methodFixture) bindTypedMethod(t *testing.T, method string, scope semdriver.ScopeID, schema semdriver.SchemaRef) (*tree.TreeCut, *tree.TypedMethod) {
+	t.Helper()
+	cut, listed := f.rootMethods(t)
+	t.Cleanup(func() { closeMethodCut(t, cut) })
+	for _, entry := range listed {
+		if entry.Local == method {
+			binding, err := f.tree.BindTypedMethod(tree.MethodRef(entry.Ref), scope, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cut, binding
+		}
+	}
+	t.Fatalf("the instance root node does not list %s", method)
+	return nil, nil
+}
+
+func requireTypedInvokeOutcome(t *testing.T, outcome tree.Outcome, want string) {
+	t.Helper()
+	if outcome.Error != "" || outcome.Receipt != "" || outcome.Operation != nil {
+		t.Fatalf("typed outcome = %+v", outcome)
+	}
+	if got := decodeMethodJSON(t, string(outcome.Native)); !reflect.DeepEqual(got, decodeMethodJSON(t, want)) {
+		t.Fatalf("typed result = %s, want %s", outcome.Native, want)
+	}
+}
+
 func (f *methodFixture) rootMethods(t *testing.T) (*tree.TreeCut, []tree.Descriptor) {
 	t.Helper()
 	cut, err := f.tree.Capture(context.Background(), tree.CutOptions{})
@@ -596,7 +648,7 @@ func TestInstanceMethodsRefuseUndecodableArguments(t *testing.T) {
 	}
 	refuse := func(method, name string, arguments []byte) {
 		t.Helper()
-		if result, err := f.recordedMethod(method)(context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
+		if result, err := f.recordedMethod(t, method)(context.Background(), arguments); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s %s = %s, %v, want an error naming %q", method, arguments, result, err, name)
 		}
 	}
@@ -663,7 +715,7 @@ func TestInstanceMethodsAcceptTheCoercedArgumentsOfTheOldFields(t *testing.T) {
 			run := func(arguments string) (any, []string) {
 				f := newMethodFixture(t, []byte{0x15}, "XCTL0")
 				f.admit(t, 0x31, 0x36)
-				return callFixtureMethod(t, f.recordedMethod(tc.method), tc.method, arguments), retainedCallsFrames(f.built)
+				return callFixtureMethod(t, f.recordedMethod(t, tc.method), tc.method, arguments), retainedCallsFrames(f.built)
 			}
 			got, frames := run(tc.coerced)
 			want, wantFrames := run(tc.plain)

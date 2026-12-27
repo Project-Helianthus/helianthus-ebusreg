@@ -193,6 +193,18 @@ eventRouter := router.NewBusEventRouter(bus)
 eventRouter.SetPlanes(planesFromEntries(entries))
 ```
 
+## Native invocation
+
+The eBUS instance root exposes one native `invoke` method. Raw discovery
+advertises scope `ebusreg` and schema `ebusreg.invoke`. Manual calls keep the 0.6
+policy for intent, confirmation, and idempotency.
+
+An existing typed host entry point binds the same method reference and scope
+through SemReg's `BindTypedMethod` with schema `ebusreg.invoke.typed`. That
+binding accepts `address`, `plane`, `method`, and `params` and returns the
+established typed result. Hosts select the binding when wiring their typed
+entry point.
+
 ## Focused Validation Commands
 
 | Area | Command |

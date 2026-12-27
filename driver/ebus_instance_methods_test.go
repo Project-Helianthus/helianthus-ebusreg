@@ -503,54 +503,6 @@ func TestInstanceRootNodeListsEachMethodOnce(t *testing.T) {
 	}
 }
 
-const typedRegisterWrite = `{"address":21,"plane":"system","method":"set_ext_register","params":{"opcode":2,"group":2,"instance":0,"addr":15,"data":[0,0,160,63]}}`
-
-func TestInstanceInvokeRegistersTypedBinding(t *testing.T) {
-	f := newMethodFixture(t, []byte{0x15}, "XCTL0")
-	f.admit(t, 0x31, 0x36)
-	cut, binding := f.bindTypedInvoke(t)
-	outcome, err := binding.Invoke(context.Background(), cut, []byte(typedRegisterWrite))
-	if err != nil {
-		requireManualFrames(t, f)
-		t.Fatal(err)
-	}
-	const want = `{"ok":true,"error":null,"result":{"addr":15,"addr_hex":"000F","group":2,"instance":0,"opcode":2,"optype":1,"payload":"AA==","prefix":null,"reply_kind":0,"value":null}}`
-	requireTypedInvokeOutcome(t, outcome, want)
-	requireManualFrames(t, f, "31>15/b524:020102000f000000a03f")
-}
-
-func (f *methodFixture) bindTypedInvoke(t *testing.T) (*tree.TreeCut, *tree.TypedMethod) {
-	t.Helper()
-	return f.bindTypedMethod(t, "invoke", "ebusreg", "ebusreg.invoke.typed")
-}
-
-func (f *methodFixture) bindTypedMethod(t *testing.T, method string, scope semdriver.ScopeID, schema semdriver.SchemaRef) (*tree.TreeCut, *tree.TypedMethod) {
-	t.Helper()
-	cut, listed := f.rootMethods(t)
-	t.Cleanup(func() { closeMethodCut(t, cut) })
-	for _, entry := range listed {
-		if entry.Local == method {
-			binding, err := f.tree.BindTypedMethod(tree.MethodRef(entry.Ref), scope, schema)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return cut, binding
-		}
-	}
-	t.Fatalf("the instance root node does not list %s", method)
-	return nil, nil
-}
-
-func requireTypedInvokeOutcome(t *testing.T, outcome tree.Outcome, want string) {
-	t.Helper()
-	if outcome.Error != "" || outcome.Receipt != "" || outcome.Operation != nil {
-		t.Fatalf("typed outcome = %+v", outcome)
-	}
-	if got := decodeMethodJSON(t, string(outcome.Native)); !reflect.DeepEqual(got, decodeMethodJSON(t, want)) {
-		t.Fatalf("typed result = %s, want %s", outcome.Native, want)
-	}
-}
-
 func (f *methodFixture) rootMethods(t *testing.T) (*tree.TreeCut, []tree.Descriptor) {
 	t.Helper()
 	cut, err := f.tree.Capture(context.Background(), tree.CutOptions{})

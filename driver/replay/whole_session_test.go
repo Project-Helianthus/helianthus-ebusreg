@@ -172,8 +172,7 @@ func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector
 		old = decodeJSONClasses(t, oldBytes)
 	}
 	t.Logf("destination execution: independent host, factory instance, %s", name)
-	entries := append(slices.Clone(approval.Paired), approval.Pending...)
-	comparison := sessionComparison{t: t, name: name, expectations: approval, entries: entries, used: map[int]int{}}
+	comparison := sessionComparison{t: t, name: name, entries: approval.Paired, used: map[int]int{}}
 	actual, beforeSend, newErr := runDestinationSession(t, ctx, root, input, approval)
 	newStatus := 0
 	newError := ""
@@ -187,21 +186,21 @@ func runWholeSession(t *testing.T, ctx context.Context, root, work, name, vector
 	comparison.compareValue("<session>", "execution_status", "", oldExecution, newExecution)
 	writeSessionArtifact(t, filepath.Join(work, name+"-execution.json"), map[string]any{"old": oldExecution, "destination": newExecution})
 	writeSessionArtifact(t, filepath.Join(work, name+"-destination.json"), actual)
-	if oldStatus == 0 || writer != nil {
-		members := approval.AbsentWhenEmpty.Members
-		old = projectSessionClasses(t, old, members)
-		actual = projectSessionClasses(t, decodeJSON[sessionClasses](t, []byte(sessionJSON(actual))), members)
+	if oldStatus != 0 {
+		t.Fatal("the indexed old replay did not produce actual output")
 	}
-	if writer != nil {
+	members := approval.AbsentWhenEmpty.Members
+	old = projectSessionClasses(t, old, members)
+	actual = projectSessionClasses(t, decodeJSON[sessionClasses](t, []byte(sessionJSON(actual))), members)
+	comparison.identity = expectedSessionIdentities(t, name, old, sessionInventory(t)[0].SerialNumber)
+	comparison.identityMatches = make(map[sessionIdentityPath]bool)
+	comparison.compareClasses(old, actual, beforeSend)
+	comparison.requireObserved()
+	if writer != nil && !t.Failed() {
 		result := resultFile{Kind: "whole-session", Case: name, Compared: outputClasses, OldStatus: oldStatus, NewStatus: newStatus}
 		path := writer.write(t, result, sessionResult(t, old, actual, result, oldError, newError))
 		assertSessionResultDifferences(t, loadJSON[resultFile](t, path))
 	}
-	if oldStatus != 0 {
-		t.Fatal("the indexed old replay did not produce actual output")
-	}
-	comparison.compareClasses(old, actual, beforeSend)
-	comparison.requireObserved()
 }
 
 func replayCommand(t *testing.T, ctx context.Context, root string, args ...string) (int, string) {
@@ -372,14 +371,6 @@ func runDestinationSession(t *testing.T, ctx context.Context, root string, input
 		outcome, err := executeSessionStep(ctx, site, control, step)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", step, err))
-			if step == "write_boiler_config" && errors.Is(err, errSessionMethodAbsent) {
-				outcome = map[string]any{"Success": false, "Error": err.Error()}
-				for _, pending := range expectations.Pending {
-					if pending.Case == input.Session+"/"+step && (pending.Field == "acquisitions" || pending.Field == "sends") && pending.New == "absent" {
-						wire.site.clock.Advance(cost + time.Duration(pending.ReadPauseMS)*time.Millisecond)
-					}
-				}
-			}
 		}
 		p, m, err := control.SteppedPublicViews()
 		if err != nil {
@@ -413,7 +404,7 @@ func executeSessionStep(ctx context.Context, site *host.Site, controls sessionCo
 		}
 		return nil, nil
 	case "write_boiler_config":
-		return invokeSessionMethod(ctx, site, "maximum_heating_flow_temperature_setpoint", `70`, false)
+		return invokeSessionMethod(ctx, site, "set_boiler_config", `{"field":"maximum_heating_flow_temperature_setpoint","value":"70"}`, false)
 	case "write_system_config":
 		return invokeSessionMethod(ctx, site, "ebusreg.operation.room_humidity_limit_maximum", `{"value":"55"}`, false)
 	case "write_zone_time_program", "write_dhw_time_program":
@@ -442,8 +433,6 @@ func executeSessionStep(ctx context.Context, site *host.Site, controls sessionCo
 	return nil, controls.DrainSteppedTasks(ctx)
 }
 
-var errSessionMethodAbsent = errors.New("factory method absent")
-
 func invokeSessionMethod(ctx context.Context, site *host.Site, local, args string, program bool) (_ any, err error) {
 	cut, err := site.Cut(ctx)
 	if err != nil {
@@ -469,7 +458,7 @@ func invokeSessionMethod(ctx context.Context, site *host.Site, local, args strin
 		return nil, err
 	}
 	if method == "" {
-		return nil, fmt.Errorf("%w: %s", errSessionMethodAbsent, local)
+		return nil, fmt.Errorf("factory method absent: %s", local)
 	}
 	prepared, err := cut.Prepare(ctx, host.MethodSelection{Method: method, Input: tree.Input{Encoded: []byte(args)}})
 	if err != nil {
@@ -484,7 +473,18 @@ func invokeSessionMethod(ctx context.Context, site *host.Site, local, args strin
 		return nil, err
 	}
 	if !program {
-		return map[string]any{"Success": outcome.Error == "", "Error": outcome.Error}, nil
+		success, message := outcome.Error == "", outcome.Error
+		if success && local == "set_boiler_config" {
+			var reply struct {
+				Success bool   `json:"success"`
+				Error   string `json:"error"`
+			}
+			if err := json.Unmarshal(outcome.Native, &reply); err != nil {
+				return nil, err
+			}
+			success, message = reply.Success, reply.Error
+		}
+		return map[string]any{"Success": success, "Error": message}, nil
 	}
 	result := output.MCPTimeProgramWriteResult{}
 	if outcome.Error != "" {
@@ -660,7 +660,7 @@ func (o *sessionObserver) addFrame(frame protocol.Frame, record sessionRecord) {
 	record["step"] = o.step
 	if frame.Primary == 0xb5 && len(frame.Data) > 0 &&
 		(frame.Secondary == 0x09 && frame.Data[0] == 0x0e ||
-			frame.Secondary == 0x24 && len(frame.Data) > 1 && frame.Data[1] == 0x01 ||
+			frame.Secondary == 0x24 && len(frame.Data) >= 6 && frame.Data[1] == 0x01 ||
 			frame.Secondary == 0x55 && frame.Data[0] == 0xa6) {
 		o.sends = append(o.sends, record)
 	} else {
@@ -792,13 +792,11 @@ type pairedSessionDifference struct {
 	Row, Case, Field, Basis string
 	Old, New                any
 	Matches                 int
-	ReadPauseMS             int `json:"read_pause_ms,omitempty"`
 }
 
 type sessionExpectations struct {
 	Format          string
 	Paired          []pairedSessionDifference `json:"paired_differences"`
-	Pending         []pairedSessionDifference `json:"pending_owner_decision"`
 	AbsentWhenEmpty struct {
 		Members []string
 		Basis   string
@@ -812,7 +810,7 @@ func sessionApproval(t *testing.T) sessionExpectations {
 		t.Fatal("expected signed whole-session differences")
 	}
 	seen := map[string]bool{}
-	for _, entry := range append(slices.Clone(report.Paired), report.Pending...) {
+	for _, entry := range report.Paired {
 		session, step, ok := strings.Cut(entry.Case, "/")
 		if !ok || (session != fullSite && session != cacheSite) || step == "" || entry.Row == "" || entry.Field == "" || entry.Basis == "" ||
 			sessionJSON(entry.Old) == sessionJSON(entry.New) || seen[sessionJSON(entry)] {
@@ -972,11 +970,12 @@ func sessionJSON(value any) string {
 }
 
 type sessionComparison struct {
-	t            *testing.T
-	name         string
-	expectations sessionExpectations
-	entries      []pairedSessionDifference
-	used         map[int]int
+	t               *testing.T
+	name            string
+	entries         []pairedSessionDifference
+	used            map[int]int
+	identity        sessionIdentityWant
+	identityMatches map[sessionIdentityPath]bool
 }
 
 func (c sessionComparison) recordMatch(i int, entry pairedSessionDifference) {
@@ -984,14 +983,14 @@ func (c sessionComparison) recordMatch(i int, entry pairedSessionDifference) {
 	if c.used[i] != 1 {
 		return
 	}
-	kind := "signed"
-	if i >= len(c.expectations.Paired) {
-		kind = "pending owner decision"
-	}
-	c.t.Logf("%s difference %s %s %s", kind, entry.Row, entry.Case, entry.Field)
+	c.t.Logf("signed difference %s %s %s", entry.Row, entry.Case, entry.Field)
 }
 
 func (c sessionComparison) requireObserved() {
+	for _, path := range c.unverifiedIdentities() {
+		c.t.Errorf("missing verified identity at %s %s (want %s)", path.step, path.field, sessionJSON(c.identity[path]))
+	}
+	c.t.Logf("verified %d of %d #787 ResourceID fields", len(c.identityMatches), len(c.identity))
 	for i, entry := range c.entries {
 		if !strings.HasPrefix(entry.Case, c.name+"/") {
 			continue
@@ -1129,6 +1128,11 @@ func matchesSessionField(pattern, field string) bool {
 }
 
 func (c sessionComparison) acceptValue(step, field string, old, destination any) bool {
+	path := sessionIdentityPath{step, field}
+	if want, ok := c.identity[path]; ok && old == "absent" && reflect.DeepEqual(want, destination) && !c.identityMatches[path] {
+		c.identityMatches[path] = true
+		return true
+	}
 	for i, entry := range c.entries {
 		if (entry.Case != c.name+"/"+step && entry.Case != c.name+"/*") || !matchesSessionField(entry.Field, field) {
 			continue
@@ -1144,13 +1148,13 @@ func (c sessionComparison) acceptValue(step, field string, old, destination any)
 func TestEbusWholeSessionReplayRejectsUnsignedHumidityDifferences(t *testing.T) {
 	approval := sessionApproval(t)
 	signed := sessionComparison{
-		t: t, name: fullSite, expectations: approval,
+		t: t, name: fullSite,
 		entries: approval.Paired,
 		used:    map[int]int{},
 	}
 	unsigned := sessionComparison{
-		t: t, name: fullSite, expectations: approval,
-		entries: append(slices.Clone(approval.Paired), approval.Pending...),
+		t: t, name: fullSite,
+		entries: slices.Clone(approval.Paired),
 		used:    map[int]int{},
 	}
 	for _, step := range []string{"write_system_config", "write_zone_time_program", "write_dhw_time_program"} {

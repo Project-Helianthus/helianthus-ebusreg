@@ -1,0 +1,1 @@
+The whole heating-system replay uses the route-based boiler configuration method to verify a flow-temperature setting change on a boiler without a serial number. The replay verifies resource identities against the fixture graph, including records that have no joined identity. The declaration check no longer allows a list of unconnected declarations.

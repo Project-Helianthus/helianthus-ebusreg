@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
@@ -156,7 +157,7 @@ func (a *Acquisition) endedAdmissionLocked() context.Context {
 	if bound := a.boundThermal.Load(); bound != nil {
 		return bound.generation
 	}
-	return nil
+	return a.poller.lastBoilerFlowAdmission()
 }
 
 // SuspendForAdmission starts suspended and releases the gate when the instance stops.
@@ -205,6 +206,9 @@ func (a *Acquisition) AdmitGeneration(source, companion byte, unbound bool) (con
 	// The retirement also detaches the publisher, in the same publication critical section, so an
 	// operation that selects the publisher afterwards sees none.
 	if err := a.retireAndDetachBoilerThermal(); err != nil {
+		return nil, err
+	}
+	if err := poller.withdrawMeasuredBoilerFlow(poller.lastBoilerFlowAdmission()); err != nil {
 		return nil, err
 	}
 	return a.bindAdmission(source, companion), nil
@@ -397,9 +401,13 @@ func (a *Acquisition) BoilerThermalAdmission() context.Context {
 // any other admission, and any publisher at all when admission is nil, is left alone. It reports
 // whether it applied.
 func (a *Acquisition) WithdrawBoundBoilerThermal(admission context.Context) (bool, error) {
-	return a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
+	applied, err := a.withdrawBoilerThermal(func(bound *boundBoilerThermal) bool {
 		return bound != nil && admission != nil && bound.generation == admission
 	}, false, false)
+	if graphErr := a.poller.withdrawMeasuredBoilerFlow(admission); graphErr != nil {
+		log.Printf("semantic_heat_generator_flow_withdrawal_failed err=%v", graphErr)
+	}
+	return applied, err
 }
 
 // retireBoilerThermal retires the earlier publisher's state in one operation under the boiler
@@ -422,7 +430,11 @@ func (a *Acquisition) retireAndDetachBoilerThermal() error {
 
 // WithdrawBoilerThermal clears the qualified scalar and withdraws its published fact.
 func (a *Acquisition) WithdrawBoilerThermal() error {
+	admission := a.poller.lastBoilerFlowAdmission()
 	_, err := a.withdrawBoilerThermal(func(*boundBoilerThermal) bool { return true }, false, false)
+	if admission != nil && admission.Err() != nil {
+		err = errors.Join(err, a.poller.withdrawMeasuredBoilerFlow(admission))
+	}
 	return err
 }
 

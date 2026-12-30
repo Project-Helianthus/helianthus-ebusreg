@@ -34,6 +34,7 @@ type Publisher struct {
 	zoneSources       map[zoneSettingRef]bool
 	boiler            boilerSettingState
 	generatorFault    publishedGeneratorFault
+	generatorFlow     publishedGeneratorFlow
 	mu                sync.Mutex
 	next              uint64
 	operator          map[semreg.NativeBindingID]semreg.ResourceID
@@ -83,7 +84,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	if faultOnly && statement.GeneratorFault == nil && p.generatorFault.id == "" {
 		return false, nil
 	}
-	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 && p.generatorFault.id == "" {
+	if !chooseRoot(statement).ok && len(p.dhw) == 0 && len(p.controllerFacts) == 0 && len(p.programFacts) == 0 && len(p.boiler.facts) == 0 && p.generatorFault.id == "" && p.generatorFlow.id == "" {
 		p.notePublishedResources(PublishedResources{})
 		return false, nil
 	}
@@ -109,6 +110,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	var capabilities map[zoneSettingRef]semreg.CapabilityInstance
 	var published PublishedResources
 	var generatorFault publishedGeneratorFault
+	generatorFlow, flowUpsert := p.generatorFlow, false
 	qualified := make(map[semreg.NativeBindingID]semreg.Uint64, len(p.qualifiedSettings))
 	maps.Copy(qualified, p.qualifiedSettings)
 	batch, err := session.Prepare(func(batch *semreg.PublicationBatch) {
@@ -120,6 +122,8 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		_, index, ok := buildResources(statement, originStamp{source: &source, epoch: &epoch})
 		if !ok {
 			p.generatorFault.withdraw(batch)
+			generatorFlow.withdraw(batch)
+			generatorFlow = publishedGeneratorFlow{}
 			if faultOnly {
 				return
 			}
@@ -165,6 +169,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		upserts = append([]semreg.IdentityLink(nil), carried...)
 		published = publishedResources(statement, index, batch.ResourceUpserts, carried, pending, committedLinks)
 		generatorFault = p.stageGeneratorFault(batch, statement.GeneratorFault, published.Boiler, generator, generatorBinding, carried, committedLinks)
+		if !faultOnly || statement.GeneratorFlow != nil || published.Boiler != p.PublishedResources().Boiler {
+			generatorFlow, flowUpsert = p.stageGeneratorFlow(batch, statement.GeneratorFlow, published.Boiler, generator, generatorBinding, carried, committedLinks)
+		}
 		if faultOnly {
 			return
 		}
@@ -195,6 +202,9 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 			return false, err
 		}
 	}
+	if flowUpsert && !statement.GeneratorFlow.Current() {
+		return false, context.Canceled
+	}
 	if err := tx.Commit(ctx); err != nil {
 		if operatorLinkRejected(err) {
 			return p.noteReplacements(upserts, pending), err
@@ -207,6 +217,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.noteOperatorLinks(pending)
 	p.notePublishedResources(published)
 	p.generatorFault = generatorFault
+	p.generatorFlow = generatorFlow
 	if !faultOnly {
 		p.dhw = dhw
 		p.commitDHWSettings(dhwWrites)

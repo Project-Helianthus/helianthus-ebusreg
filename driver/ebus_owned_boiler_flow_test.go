@@ -3,9 +3,11 @@ package driver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,8 +16,10 @@ import (
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
 	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/owner"
 	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
 // ownedFlowHost is the synthetic host: it holds publication authority and counts every callback
@@ -1231,4 +1235,241 @@ func TestOwnedBoilerFlowRefusesAFailedActiveProbe(t *testing.T) {
 	if len(host.hub.batches) != 0 || built.ownedFlow.hub.Load() != nil {
 		t.Fatal("failure left a binding or a publication")
 	}
+}
+
+func TestFactoryPublishesMeasuredBoilerFlowOnItsGenerator(t *testing.T) {
+	run := startMeasuredFlowReplay(t, "synthetic-generator", "1")
+	other := startMeasuredFlowReplay(t, "synthetic-peer", "7")
+	originalReply := []byte{0x0d, 0x18, 0, 0x20, 0x03}
+	peerReply := []byte{0x18, 0, 0x90, 0x01}
+	run.step(t, 0, originalReply, 1)
+	other.step(t, 0, peerReply, 1)
+	assertLegacyFlow(t, run.built, 50)
+	assertLegacyFlow(t, other.built, 25)
+	first := run.fact(t, "32315", originalReply)
+	peer := other.fact(t, "29815", peerReply)
+	if *first.BindingID == *peer.BindingID || first.CandidateID == peer.CandidateID ||
+		*first.Key.Dimensions[0].Value.Text == *peer.Key.Dimensions[0].Value.Text {
+		t.Fatal("independent targets shared an identity")
+	}
+
+	invalid := []byte{0x18, 0, 0, 0x80}
+	run.step(t, 30*time.Second, invalid, 0)
+	run.step(t, time.Hour, invalid, 1)
+	stale := run.fact(t, "32315", originalReply)
+	if !reflect.DeepEqual(first, stale) {
+		t.Fatalf("replacement bytes changed the retained candidate: %+v", stale)
+	}
+	for _, boundary := range []struct {
+		age          time.Duration
+		freshness    semreg.Freshness
+		availability semreg.Availability
+	}{
+		{30*time.Second - 1, semreg.FreshnessFresh, semreg.AvailabilityAvailable},
+		{30 * time.Second, semreg.FreshnessStale, semreg.AvailabilityDegraded},
+		{60*time.Second - 1, semreg.FreshnessStale, semreg.AvailabilityDegraded},
+		{60 * time.Second, semreg.FreshnessExpired, semreg.AvailabilityUnavailable},
+	} {
+		cut := run.snapshot(t)
+		view, err := semreg.EvaluateSnapshot(cut, semreg.EvaluationContext{
+			EvaluatedAt:       semreg.TimePoint{ClockID: "clock.utc", UncertaintyNS: "0", UnixNanoseconds: semreg.Int64(fmt.Sprint(run.start.Add(boundary.age).UnixNano()))},
+			EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: first.Times.ReceiptMonotonic.ClockEpochID, Nanoseconds: semreg.Uint64(fmt.Sprint(boundary.age.Nanoseconds()))},
+		})
+		if err != nil || len(view.Facts) != 1 || view.Facts[0].CandidateID != first.CandidateID ||
+			view.Facts[0].CandidateRevision != first.Revision || view.Facts[0].Freshness != boundary.freshness ||
+			view.Facts[0].EffectiveAvailability != boundary.availability {
+			t.Fatalf("age %v: evaluated facts = %+v, %v", boundary.age, view.Facts, err)
+		}
+	}
+
+	run.step(t, 2*time.Hour, peerReply, 1)
+	fresh := run.fact(t, "29815", peerReply)
+	if fresh.CandidateID != first.CandidateID || fresh.Revision == first.Revision || fresh.Times.ReceiptMonotonic.Nanoseconds != "7200000000000" {
+		t.Fatalf("valid replacement did not advance the receipt and revision: %+v", fresh)
+	}
+	run.devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "synthetic-replacement"})
+	run.step(t, 3*time.Hour, invalid, 1)
+	run.noFact(t)
+	run.step(t, 4*time.Hour, originalReply, 1)
+	replacement := run.fact(t, "32315", originalReply)
+	if replacement.CandidateID == first.CandidateID || *replacement.BindingID == *first.BindingID {
+		t.Fatal("physical replacement inherited the previous generator's binding")
+	}
+	if err := run.built.factory.Withdraw(run.built.key); err != nil {
+		t.Fatal(err)
+	}
+	run.noFact(t)
+	if status := run.built.acquired.RetainedView().BoilerStatus(); status == nil || status.State.WaterPressureBar == nil {
+		t.Fatalf("withdrawal erased another native field: %+v", status)
+	}
+	if err := run.built.factory.Admit(run.built.key, 0x31, 0); err != nil {
+		t.Fatal(err)
+	}
+	flow, err := run.built.factory.OwnedBoilerFlow(run.built.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := ownedFlowHandle("epoch:legacy", "1")
+	host := newOwnedFlowHost(handle)
+	if err := host.bind(flow, 0x31, 0, handle, ""); err != nil {
+		t.Fatal(err)
+	}
+	run.step(t, 5*time.Hour, peerReply, 1)
+	reappeared := run.fact(t, "29815", peerReply)
+	if reappeared.CandidateID != replacement.CandidateID || reappeared.Times.ReceiptMonotonic.Nanoseconds != "18000000000000" {
+		t.Fatalf("returning generator did not use its new received value: %+v", reappeared)
+	}
+	assertOwnedFlowNoHostCalls(t, host)
+	run.built.fenceWithdrawal()()
+	run.noFact(t)
+	if got := other.fact(t, "29815", peerReply); !reflect.DeepEqual(peer, got) {
+		t.Fatalf("independent generator changed: %+v", got)
+	}
+}
+
+type measuredFlowReplay struct {
+	built   *instance
+	devices *registry.DeviceRegistry
+	native  *indexedRegistry
+	session vendorKernelSession
+	source  runtime.SessionSpec
+	reply   atomic.Pointer[[]byte]
+	reads   atomic.Int32
+	elapsed atomic.Int64
+	start   time.Time
+}
+
+func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.Uint64) *measuredFlowReplay {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r := &measuredFlowReplay{start: time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)}
+	wire := &steppedPassWire{requested: make(chan struct{}), answer: func(command []byte) ([]byte, bool) {
+		if !bytes.Equal(command[:4], []byte{0x31, 0x08, 0xb5, 0x09}) {
+			return []byte{0}, true
+		}
+		switch request := command[5 : len(command)-1]; {
+		case bytes.Equal(request, []byte{0x0d, 0x18, 0}):
+			r.reads.Add(1)
+			if reply := r.reply.Load(); reply != nil {
+				return *reply, true
+			}
+		case bytes.Equal(request, []byte{0x0d, 0x02, 0}):
+			return []byte{0x0d, 0x02, 0, 0x80, 0x01}, true
+		}
+		return []byte{0}, true
+	}}
+	r.devices = registry.NewDeviceRegistry(nil)
+	r.devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: generator})
+	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
+	bus.Run(ctx)
+	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
+		return owner.Substrate{Bus: bus, Transport: wire, Registry: r.devices}, nil
+	})
+	plans, err := factory.Plan(semdriver.Config{Instance: "vendor-devices", Enabled: true,
+		Transport: json.RawMessage(`{"scan_source":49}`), Options: optionsWithoutStartupScan(t, nil)})
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("plan = %v, %v", plans, err)
+	}
+	r.built = constructHeld(t, factory, plans[0])
+	r.built.HoldPolling()
+	r.built.SetPollTiming(func() time.Time { return r.start.Add(time.Duration(r.elapsed.Load())) }, func(context.Context, time.Duration) bool { return true })
+	r.native = newIndexedSession(plans[0].Instance).registry.(*indexedRegistry)
+	r.native.methods = make(map[semdriver.MemberKey]semdriver.NativeMethod)
+	service, err := runtime.NewCutService(runtime.Options{Incarnation: "synthetic", Clock: vendorKernelClock{time.Now()},
+		EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock.synthetic", Nanoseconds: "0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.source = runtime.SessionSpec{
+		Driver: Kind, Instance: "vendor-devices", Asset: semreg.AssetID("asset:" + generator), Source: semreg.SourceID("source:" + generator),
+		Epoch: semreg.SourceEpochID("epoch:" + generator), Generation: generation, Validators: []semreg.PackValidator{thermal.New()}, Graph: true,
+	}
+	kernel, err := service.OpenSession(r.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.session = vendorKernelSession{native: r.native, kernel: kernel}
+	if err := r.built.Start(ctx, r.session); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.built.Stop(context.Background()) })
+	assertSteppedRefresh(t, r.built.RunRefreshStep, "discovery")
+	return r
+}
+
+func (r *measuredFlowReplay) step(t *testing.T, age time.Duration, reply []byte, requests int32) {
+	t.Helper()
+	r.elapsed.Store(int64(age))
+	r.reply.Store(&reply)
+	before := r.reads.Load()
+	assertSteppedRefresh(t, r.built.RunRefreshStep, "boiler_fast")
+	if count := r.reads.Load() - before; count != requests {
+		t.Fatalf("routed B509 flow reads = %d, want %d", count, requests)
+	}
+}
+
+func (r *measuredFlowReplay) snapshot(t *testing.T) semreg.Snapshot {
+	t.Helper()
+	return vendorSnapshot(t, r.session.kernel)
+}
+
+func (r *measuredFlowReplay) noFact(t *testing.T) {
+	t.Helper()
+	if facts := flowFacts(r.snapshot(t)); len(facts) != 0 {
+		t.Fatalf("flow should be withdrawn: %+v", facts)
+	}
+}
+
+func (r *measuredFlowReplay) fact(t *testing.T, coefficient string, reply []byte) semreg.FactCandidate {
+	t.Helper()
+	status := readBusQuery[struct {
+		ResourceID semreg.ResourceID `json:"resource_id"`
+	}](t, r.native, "boiler_status", nil)
+	cut := r.snapshot(t)
+	facts := flowFacts(cut)
+	if len(facts) != 1 || status.ResourceID == "" {
+		t.Fatalf("boiler_status resource %q has no unique flow: %+v", status.ResourceID, facts)
+	}
+	fact := facts[0]
+	subject := string(status.ResourceID)
+	key := semreg.FactKey{PackID: "helianthus.pack.thermal", PackVersion: "1.0.0", FactID: "thermal.measurement.heat_generator_flow_temperature",
+		Dimensions: []semreg.Dimension{{ID: "thermal.dimension.heat_generator", Value: semreg.Value{Kind: semreg.ValueText, Text: &subject}}}}
+	digest := sha256.Sum256([]byte(fmt.Sprintf("B509 0D 18 00 31 to 08 00/00/1800 %x", reply)))
+	if !reflect.DeepEqual(fact.Key, key) || fact.Value == nil || fact.Value.Quantity == nil ||
+		*fact.Value.Quantity != (semreg.Quantity{Number: semreg.Decimal{Coefficient: coefficient, Exponent10: -2}, Unit: "unit.kelvin"}) ||
+		cut.AssetID != r.source.Asset || fact.Origin.Kind != semreg.OriginNativeObservation ||
+		fact.Origin.SourceID == nil || *fact.Origin.SourceID != r.source.Source ||
+		fact.Quality.Assertion != semreg.AssertionObserved || fact.Quality.Qualification != semreg.QualificationCandidate ||
+		fact.BindingID == nil || fact.Origin.BindingID == nil || *fact.Origin.BindingID != *fact.BindingID ||
+		fact.Origin.SourceEpochID == nil || *fact.Origin.SourceEpochID != r.source.Epoch ||
+		fact.SourceEpochID == nil || *fact.SourceEpochID != r.source.Epoch ||
+		fact.DriverGeneration == nil || *fact.DriverGeneration != r.source.Generation ||
+		len(fact.Evidence) != 1 || len(fact.Origin.Evidence) != 1 || fact.Evidence[0] != fact.Origin.Evidence[0] ||
+		fact.Evidence[0].Digest != semreg.Digest(fmt.Sprintf("sha256:%x", digest)) {
+		t.Fatalf("wrong generator flow observation: %+v", fact)
+	}
+	if fact.FreshnessPolicy != (semreg.FreshnessPolicy{PolicyID: "ebusreg.freshness.heat_generator_flow", Version: "1.0.0",
+		FreshForNS: "30000000000", RetainForNS: "60000000000", MaxWallUncertaintyNS: "0"}) {
+		t.Fatalf("wrong flow freshness policy: %+v", fact.FreshnessPolicy)
+	}
+	var resource, binding, link, service bool
+	for _, row := range cut.Resources {
+		resource = resource || row.ResourceID == status.ResourceID && row.Kind == "resource.heat_generator"
+	}
+	for _, row := range cut.Bindings {
+		binding = binding || row.BindingID == *fact.BindingID
+	}
+	for _, row := range cut.IdentityLinks {
+		link = link || row.BindingID == *fact.BindingID && row.Resource != nil && *row.Resource == status.ResourceID
+	}
+	for _, row := range cut.Services {
+		service = service || row.BindingID == *fact.BindingID && row.Resource != nil && *row.Resource == status.ResourceID &&
+			row.Definition.ID == "thermal.service.heat_generator"
+	}
+	if !resource || !binding || !link || !service || len(cut.Capabilities) != 0 || len(cut.Facts) != 1 {
+		t.Fatalf("wrong graph for flow: resource=%t binding=%t link=%t service=%t capabilities=%d facts=%d",
+			resource, binding, link, service, len(cut.Capabilities), len(cut.Facts))
+	}
+	return fact
 }

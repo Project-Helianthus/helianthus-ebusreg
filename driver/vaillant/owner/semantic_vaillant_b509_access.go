@@ -282,8 +282,16 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 				Data:      buildB509ReadSelector(addr),
 			}
 			ceiling, observed := p.boilerCeilingOwner(reqCtx, request, addr)
+			var flow boilerFlowRoute
+			var measured bool
+			if addr == boilerB509FlowTemperature {
+				flow, measured = p.boilerFlowRoute(request)
+			}
 			witness := p.nativeDeviceWitness(target)
 			response, err := p.sendSemanticFrame(reqCtx, request)
+			if measured {
+				p.retainMeasuredBoilerFlow(flow, response, err)
+			}
 			var payload []byte
 			var matched bool
 			if err == nil && response != nil {

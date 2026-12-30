@@ -205,7 +205,10 @@ func (p *vaillantSemanticPoller) mergeAndPublishBoilerStatus(source semanticSnap
 			published = true
 		}
 	}()
-	if published {
+	p.mu.Lock()
+	measuredFlow := p.boilerMeasuredFlow
+	p.mu.Unlock()
+	if published || onlyOnFlowChange && measuredFlow != nil && !measuredFlow.route.current(p) {
 		p.refreshThermalGraph()
 	}
 }

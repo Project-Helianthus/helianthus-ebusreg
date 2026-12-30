@@ -1254,11 +1254,11 @@ func TestFactoryPublishesMeasuredBoilerFlowOnItsGenerator(t *testing.T) {
 	}
 
 	invalid := []byte{0x18, 0, 0, 0x80}
-	run.step(t, 30*time.Second, invalid, 0)
-	run.step(t, time.Hour, invalid, 1)
-	stale := run.fact(t, "32315", originalReply)
-	if !reflect.DeepEqual(first, stale) {
-		t.Fatalf("replacement bytes changed the retained candidate: %+v", stale)
+	for _, tick := range []time.Duration{30 * time.Second, time.Hour} {
+		run.step(t, tick, invalid, 1)
+		if stale := run.fact(t, "32315", originalReply); !reflect.DeepEqual(first, stale) {
+			t.Fatalf("tick %v: replacement bytes changed the retained candidate: %+v", tick, stale)
+		}
 	}
 	for _, boundary := range []struct {
 		age          time.Duration
@@ -1327,16 +1327,37 @@ func TestFactoryPublishesMeasuredBoilerFlowOnItsGenerator(t *testing.T) {
 	}
 }
 
+func TestFactoryRefreshesMeasuredBoilerFlowEachFastCycle(t *testing.T) {
+	run := startMeasuredFlowReplay(t, "synthetic-generator", "1")
+	const interval = 30 * time.Second
+	const replyDelay = 100 * time.Millisecond
+	run.replyDelay.Store(int64(replyDelay))
+	reply := []byte{0x0d, 0x18, 0, 0x20, 0x03}
+	var previous semreg.FactCandidate
+	for _, tick := range []time.Duration{0, interval, 2 * interval} {
+		run.step(t, tick, reply, 1)
+		fact := run.fact(t, "32315", reply)
+		if want := run.start.Add(tick + replyDelay).UnixNano(); fact.Times.ReceivedAt.UnixNanoseconds != semreg.Int64(fmt.Sprint(want)) {
+			t.Fatalf("tick %v: receipt = %s, want %d", tick, fact.Times.ReceivedAt.UnixNanoseconds, want)
+		}
+		if tick > 0 && (fact.CandidateID != previous.CandidateID || fact.Revision == previous.Revision) {
+			t.Fatalf("tick %v: identical reply did not renew the same candidate: %+v", tick, fact)
+		}
+		previous = fact
+	}
+}
+
 type measuredFlowReplay struct {
-	built   *instance
-	devices *registry.DeviceRegistry
-	native  *indexedRegistry
-	session vendorKernelSession
-	source  runtime.SessionSpec
-	reply   atomic.Pointer[[]byte]
-	reads   atomic.Int32
-	elapsed atomic.Int64
-	start   time.Time
+	built      *instance
+	devices    *registry.DeviceRegistry
+	native     *indexedRegistry
+	session    vendorKernelSession
+	source     runtime.SessionSpec
+	reply      atomic.Pointer[[]byte]
+	replyDelay atomic.Int64
+	reads      atomic.Int32
+	elapsed    atomic.Int64
+	start      time.Time
 }
 
 func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.Uint64) *measuredFlowReplay {
@@ -1352,6 +1373,7 @@ func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.U
 		case bytes.Equal(request, []byte{0x0d, 0x18, 0}):
 			r.reads.Add(1)
 			if reply := r.reply.Load(); reply != nil {
+				r.elapsed.Add(r.replyDelay.Load())
 				return *reply, true
 			}
 		case bytes.Equal(request, []byte{0x0d, 0x02, 0}):

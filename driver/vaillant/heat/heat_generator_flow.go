@@ -79,6 +79,11 @@ func (p *Publisher) WithdrawHeatGeneratorFlow(ctx context.Context, session semdr
 		return nil
 	}
 	tx, err := session.Publisher().Begin(ctx)
+	if semreg.ErrorIdentifier(err) == semreg.StaleDriverGeneration {
+		// The host has ended this generation and owns cleanup of its publication.
+		p.generatorFlow = publishedGeneratorFlow{}
+		return nil
+	}
 	if err != nil {
 		return err
 	}

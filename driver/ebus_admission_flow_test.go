@@ -421,6 +421,33 @@ func (x *ownedFlowStoppedFixture) assertSettled(t *testing.T) {
 // whose own withdrawal the hub rejected leaves nothing to retry: the transient hub error must not become
 // a permanent cleanup error or a pending withdrawal that blocks the key. The Stop report, true when it
 // was given, stays as it was.
+func TestFactoryStopsWithPublishedMeasuredBoilerFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fenced bool
+	}{
+		{name: "live session withdraws the fact"},
+		{name: "host-fenced session confirms stop", fenced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := startMeasuredFlowReplay(t, "synthetic-generator", "1")
+			reply := []byte{0x0d, 0x18, 0, 0x20, 0x03}
+			run.step(t, 0, reply, 1)
+			run.fact(t, "32315", reply)
+			if tc.fenced {
+				run.session.kernel.Fence()
+			}
+			report := run.built.Stop(context.Background())
+			if !report.Confirmed || report.Err != nil {
+				t.Fatalf("stop confirmed = %t, error = %v", report.Confirmed, report.Err)
+			}
+			if !tc.fenced {
+				run.noFact(t)
+			}
+		})
+	}
+}
+
 func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T) {
 	const (
 		beforeTheStopAsksAgain = iota

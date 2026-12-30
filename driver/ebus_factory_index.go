@@ -108,7 +108,7 @@ vaillant/heat/feeds_overrun.go 8y0avLxiPnJtt2MKHF4BQafuv+QXmkubiy9Fxmexs7M Overr
 vaillant/heat/feeds_system.go bpFmmhO9fFbwm9om4M/HNgM9Mapf4ZYphTLbG5DezEE SystemFeeds DeriveSystem DeriveFault
 vaillant/heat/feeds_zone.go K7oHNxjKWBbgJvFbH3n3FpN+ksw7H88+0Q16pThQAz0 ZoneFeeds
 vaillant/heat/heat_generator_fault.go YWwheTJlTbKj/f8fYCcID3h82hiAzGJoEtRQnBlZlek
-vaillant/heat/heat_generator_flow.go hAnX52bRFd3nb8he1XHOrAlt8zghMmAbDiDUCPiTDa8
+vaillant/heat/heat_generator_flow.go ZvSRZNLdfvaV0hTBc6gjXDdNJHREA8L2kh/7ndpja6U
 vaillant/heat/held_records.go WNnKQJH1PfRvbxFWQiciHBkgtLr577oMupAiXAPXCh8
 vaillant/heat/program_publication.go UXGGK56ldVk6gbEoazF6UauRW1VtNDQ9/mnF6pV4e+U programWeekdays
 vaillant/heat/published_resources.go 6JLav3Jw+c/nFeDR07vw5jE8wG30ykTj1qZSv7GhbQg

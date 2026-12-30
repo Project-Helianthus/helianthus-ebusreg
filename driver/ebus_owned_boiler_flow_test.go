@@ -80,30 +80,6 @@ func (h *ownedFlowHost) bind(flow OwnedBoilerFlow, source, companion byte, handl
 	return flow.Bind(source, companion, handle, qualification, h.declare, h.begin, h.readAdmitted, h.snapshot)
 }
 
-type ownedFlowCallbacks struct {
-	declare      func(semreg.AssetID, semreg.SourceID, []semreg.PackValidator, func(semreg.Snapshot) error) error
-	begin        func(any, semreg.AssetID) (any, error)
-	readAdmitted func(semreg.AssetID) bool
-	snapshot     func(semreg.AssetID) (semreg.Snapshot, error)
-}
-
-func (c *ownedFlowCallbacks) drop(index int) {
-	switch index {
-	case 0:
-		c.declare = nil
-	case 1:
-		c.begin = nil
-	case 2:
-		c.readAdmitted = nil
-	case 3:
-		c.snapshot = nil
-	}
-}
-
-func (c ownedFlowCallbacks) bind(flow OwnedBoilerFlow, source, companion byte, handle any, qualification string) error {
-	return flow.Bind(source, companion, handle, qualification, c.declare, c.begin, c.readAdmitted, c.snapshot)
-}
-
 // ownedFlowFactory builds owning instances whose every open creates its own scripted wire and bus.
 type ownedFlowFactory struct {
 	*Factory
@@ -764,9 +740,18 @@ func TestOwnedBoilerFlowRejectsInvalidAuthorityWithoutEffect(t *testing.T) {
 		{"missing snapshot", 0x31, 0, first, qualification, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			callbacks := ownedFlowCallbacks{host.declare, host.begin, host.readAdmitted, host.snapshot}
-			callbacks.drop(tc.dropCallback)
-			if err := callbacks.bind(flow, tc.source, tc.companion, tc.handle, tc.qualification); err == nil {
+			declare, begin, readAdmitted, snapshot := host.declare, host.begin, host.readAdmitted, host.snapshot
+			switch tc.dropCallback {
+			case 0:
+				declare = nil
+			case 1:
+				begin = nil
+			case 2:
+				readAdmitted = nil
+			case 3:
+				snapshot = nil
+			}
+			if err := flow.Bind(tc.source, tc.companion, tc.handle, tc.qualification, declare, begin, readAdmitted, snapshot); err == nil {
 				t.Fatal("accepted")
 			}
 			if built.ownedFlow.hub.Load() != live || live.retired.Load() {
@@ -1096,24 +1081,9 @@ func ownedFlowReply(mode *atomic.Int32) func(protocol.Frame) []byte {
 
 func constructOwnedDelayedFlow(t *testing.T, clock *atomic.Int64, reply func(protocol.Frame) []byte) *instance {
 	t.Helper()
-	wire := &retainedCallsWire{reply: reply}
-	devices := registry.NewDeviceRegistry(nil)
-	devices.Register(registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
-	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: protocol.NewBus(wire, protocol.BusConfig{}, 0), Transport: wire, Registry: devices}, nil
-	})
-	plans, err := factory.Plan(semdriver.Config{
-		Instance: "delayed", Enabled: true, Transport: json.RawMessage(`{"protocol":"tcp-plain","scan_source_auto":true}`),
-		Options: json.RawMessage(`{"scan":true,"startup_probe_targets":[8]}`),
-	})
-	if err != nil || len(plans) != 1 {
-		t.Fatalf("Plan: %v, %v", plans, err)
-	}
-	built := constructHeld(t, factory, plans[0])
-	built.HoldPolling()
-	start := time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)
-	built.SetPollTiming(func() time.Time { return start.Add(time.Duration(clock.Load())) }, func(context.Context, time.Duration) bool { return true })
-	t.Cleanup(func() { assertSubstrateStop(t, built) })
+	built := constructAdmissionFlow(t, `{"protocol":"tcp-plain","scan_source_auto":true}`, `{"scan":true,"startup_probe_targets":[8]}`,
+		nil, reply, registry.DeviceInfo{Address: 0x08, DeviceID: "BAI"})
+	(&ownedFlowFactory{clock: clock}).prepare(built)
 	return built
 }
 
@@ -1132,16 +1102,12 @@ func TestOwnedBoilerFlowFollowsDelayedActiveProbe(t *testing.T) {
 	mode.Store(2)
 	built := constructOwnedDelayedFlow(t, clock, ownedFlowReply(mode))
 	transitions, notices := observeAdmissionFlow(t, built)
-	rebuilding, resume := make(chan struct{}), make(chan struct{})
-	released := false
-	defer func() {
-		if !released {
-			close(resume)
-		}
-	}()
+	rebuilding := make(chan struct{})
+	resumed, resume := context.WithCancel(context.Background())
+	defer resume()
 	if err := built.factory.AttachStartupScanRebuild(built.key, func() error {
 		close(rebuilding)
-		<-resume
+		<-resumed.Done()
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -1167,8 +1133,7 @@ func TestOwnedBoilerFlowFollowsDelayedActiveProbe(t *testing.T) {
 	}
 	assertOwnedFlowNoHostCalls(t, host)
 
-	close(resume)
-	released = true
+	resume()
 	receiveAdmissionEvent(t, transitions, admissionTransition{"active", 0x7f, 0x84, "active_probe_passed"})
 	receiveAdmissionEvent(t, notices, admissionNotice{0x7f, 0x84, "source_selection_warmup"})
 	waitStartupSignal(t, built.scanSignals.ActiveProbePassed, "active probe")
@@ -1270,7 +1235,7 @@ func TestFactoryPublishesMeasuredBoilerFlowOnItsGenerator(t *testing.T) {
 		{60*time.Second - 1, semreg.FreshnessStale, semreg.AvailabilityDegraded},
 		{60 * time.Second, semreg.FreshnessExpired, semreg.AvailabilityUnavailable},
 	} {
-		cut := run.snapshot(t)
+		cut := vendorSnapshot(t, run.session.kernel)
 		view, err := semreg.EvaluateSnapshot(cut, semreg.EvaluationContext{
 			EvaluatedAt:       semreg.TimePoint{ClockID: "clock.utc", UncertaintyNS: "0", UnixNanoseconds: semreg.Int64(fmt.Sprint(run.start.Add(boundary.age).UnixNano()))},
 			EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: first.Times.ReceiptMonotonic.ClockEpochID, Nanoseconds: semreg.Uint64(fmt.Sprint(boundary.age.Nanoseconds()))},
@@ -1287,7 +1252,7 @@ func TestFactoryPublishesMeasuredBoilerFlowOnItsGenerator(t *testing.T) {
 	if fresh.CandidateID != first.CandidateID || fresh.Revision == first.Revision || fresh.Times.ReceiptMonotonic.Nanoseconds != "7200000000000" {
 		t.Fatalf("valid replacement did not advance the receipt and revision: %+v", fresh)
 	}
-	run.devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "synthetic-replacement"})
+	run.built.substrate.Registry.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: "synthetic-replacement"})
 	run.step(t, 3*time.Hour, invalid, 1)
 	run.noFact(t)
 	run.step(t, 4*time.Hour, originalReply, 1)
@@ -1347,9 +1312,27 @@ func TestFactoryRefreshesMeasuredBoilerFlowEachFastCycle(t *testing.T) {
 	}
 }
 
+func TestFactoryStopsWithPublishedMeasuredBoilerFlow(t *testing.T) {
+	for _, fenced := range []bool{false, true} {
+		run := startMeasuredFlowReplay(t, "synthetic-generator", "1")
+		reply := []byte{0x0d, 0x18, 0, 0x20, 0x03}
+		run.step(t, 0, reply, 1)
+		run.fact(t, "32315", reply)
+		if fenced {
+			run.session.kernel.Fence()
+		}
+		report := run.built.Stop(context.Background())
+		if !report.Confirmed || report.Err != nil {
+			t.Fatalf("host fenced %t: stop confirmed = %t, error = %v", fenced, report.Confirmed, report.Err)
+		}
+		if !fenced {
+			run.noFact(t)
+		}
+	}
+}
+
 type measuredFlowReplay struct {
 	built      *instance
-	devices    *registry.DeviceRegistry
 	native     *indexedRegistry
 	session    vendorKernelSession
 	source     runtime.SessionSpec
@@ -1365,38 +1348,26 @@ func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.U
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	r := &measuredFlowReplay{start: time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC)}
-	wire := &steppedPassWire{requested: make(chan struct{}), answer: func(command []byte) ([]byte, bool) {
-		if !bytes.Equal(command[:4], []byte{0x31, 0x08, 0xb5, 0x09}) {
-			return []byte{0}, true
+	answer := func(frame protocol.Frame) []byte {
+		if frame.Source != 0x31 || frame.Target != 0x08 || frame.Primary != 0xb5 || frame.Secondary != 0x09 {
+			return []byte{0}
 		}
-		switch request := command[5 : len(command)-1]; {
-		case bytes.Equal(request, []byte{0x0d, 0x18, 0}):
+		switch {
+		case bytes.Equal(frame.Data, []byte{0x0d, 0x18, 0}):
 			r.reads.Add(1)
 			if reply := r.reply.Load(); reply != nil {
 				r.elapsed.Add(r.replyDelay.Load())
-				return *reply, true
+				return *reply
 			}
-		case bytes.Equal(request, []byte{0x0d, 0x02, 0}):
-			return []byte{0x0d, 0x02, 0, 0x80, 0x01}, true
+		case bytes.Equal(frame.Data, []byte{0x0d, 0x02, 0}):
+			return []byte{0x0d, 0x02, 0, 0x80, 0x01}
 		}
-		return []byte{0}, true
-	}}
-	r.devices = registry.NewDeviceRegistry(nil)
-	r.devices.Register(registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: generator})
-	bus := protocol.NewBus(wire, protocol.BusConfig{Observer: protocol.BusObserverFunc(wire.observe)}, 0)
-	bus.Run(ctx)
-	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
-		return owner.Substrate{Bus: bus, Transport: wire, Registry: r.devices}, nil
-	})
-	plans, err := factory.Plan(semdriver.Config{Instance: "vendor-devices", Enabled: true,
-		Transport: json.RawMessage(`{"scan_source":49}`), Options: optionsWithoutStartupScan(t, nil)})
-	if err != nil || len(plans) != 1 {
-		t.Fatalf("plan = %v, %v", plans, err)
+		return []byte{0}
 	}
-	r.built = constructHeld(t, factory, plans[0])
-	r.built.HoldPolling()
-	r.built.SetPollTiming(func() time.Time { return r.start.Add(time.Duration(r.elapsed.Load())) }, func(context.Context, time.Duration) bool { return true })
-	r.native = newIndexedSession(plans[0].Instance).registry.(*indexedRegistry)
+	r.built = constructAdmissionFlow(t, `{"scan_source":49}`, string(optionsWithoutStartupScan(t, nil)), nil, answer,
+		registry.DeviceInfo{Address: 0x08, Manufacturer: "Vaillant", DeviceID: "BAI00", SerialNumber: generator})
+	(&ownedFlowFactory{clock: &r.elapsed}).prepare(r.built)
+	r.native = newIndexedSession(r.built.key).registry.(*indexedRegistry)
 	r.native.methods = make(map[semdriver.MemberKey]semdriver.NativeMethod)
 	service, err := runtime.NewCutService(runtime.Options{Incarnation: "synthetic", Clock: vendorKernelClock{time.Now()},
 		EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock.synthetic", Nanoseconds: "0"}})
@@ -1404,7 +1375,7 @@ func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.U
 		t.Fatal(err)
 	}
 	r.source = runtime.SessionSpec{
-		Driver: Kind, Instance: "vendor-devices", Asset: semreg.AssetID("asset:" + generator), Source: semreg.SourceID("source:" + generator),
+		Driver: Kind, Instance: r.built.key, Asset: semreg.AssetID("asset:" + generator), Source: semreg.SourceID("source:" + generator),
 		Epoch: semreg.SourceEpochID("epoch:" + generator), Generation: generation, Validators: []semreg.PackValidator{thermal.New()}, Graph: true,
 	}
 	kernel, err := service.OpenSession(r.source)
@@ -1415,7 +1386,8 @@ func startMeasuredFlowReplay(t *testing.T, generator string, generation semreg.U
 	if err := r.built.Start(ctx, r.session); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { r.built.Stop(context.Background()) })
+	// Without a startup scan the instance leaves an injected bus to its owner.
+	r.built.substrate.Bus.Run(ctx)
 	assertSteppedRefresh(t, r.built.RunRefreshStep, "discovery")
 	return r
 }
@@ -1431,14 +1403,9 @@ func (r *measuredFlowReplay) step(t *testing.T, age time.Duration, reply []byte,
 	}
 }
 
-func (r *measuredFlowReplay) snapshot(t *testing.T) semreg.Snapshot {
-	t.Helper()
-	return vendorSnapshot(t, r.session.kernel)
-}
-
 func (r *measuredFlowReplay) noFact(t *testing.T) {
 	t.Helper()
-	if facts := flowFacts(r.snapshot(t)); len(facts) != 0 {
+	if facts := flowFacts(vendorSnapshot(t, r.session.kernel)); len(facts) != 0 {
 		t.Fatalf("flow should be withdrawn: %+v", facts)
 	}
 }
@@ -1448,7 +1415,7 @@ func (r *measuredFlowReplay) fact(t *testing.T, coefficient string, reply []byte
 	status := readBusQuery[struct {
 		ResourceID semreg.ResourceID `json:"resource_id"`
 	}](t, r.native, "boiler_status", nil)
-	cut := r.snapshot(t)
+	cut := vendorSnapshot(t, r.session.kernel)
 	facts := flowFacts(cut)
 	if len(facts) != 1 || status.ResourceID == "" {
 		t.Fatalf("boiler_status resource %q has no unique flow: %+v", status.ResourceID, facts)

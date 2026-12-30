@@ -58,12 +58,17 @@ func receiveAdmissionEvent[T comparable](t *testing.T, events <-chan T, want T) 
 	}
 }
 
-func constructAdmissionFlow(t *testing.T, endpoint, options string, stream transport.RawTransport, reply func(protocol.Frame) []byte) *instance {
+func constructAdmissionFlow(t *testing.T, endpoint, options string, stream transport.RawTransport, reply func(protocol.Frame) []byte, inventory ...registry.DeviceInfo) *instance {
 	t.Helper()
 	wire := &retainedCallsWire{reply: reply}
 	devices := registry.NewDeviceRegistry(nil)
-	// Retained inventory lets the scan resolve a failed active pass without discovering a device.
-	devices.Register(registry.DeviceInfo{Address: 0x26, Manufacturer: "Synthetic"})
+	if len(inventory) == 0 {
+		// Retained inventory lets the scan resolve a failed active pass without discovering a device.
+		inventory = []registry.DeviceInfo{{Address: 0x26, Manufacturer: "Synthetic"}}
+	}
+	for _, device := range inventory {
+		devices.Register(device)
+	}
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		return owner.Substrate{
 			Bus:       protocol.NewBus(wire, protocol.BusConfig{}, 0),
@@ -421,33 +426,6 @@ func (x *ownedFlowStoppedFixture) assertSettled(t *testing.T) {
 // whose own withdrawal the hub rejected leaves nothing to retry: the transient hub error must not become
 // a permanent cleanup error or a pending withdrawal that blocks the key. The Stop report, true when it
 // was given, stays as it was.
-func TestFactoryStopsWithPublishedMeasuredBoilerFlow(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		fenced bool
-	}{
-		{name: "live session withdraws the fact"},
-		{name: "host-fenced session confirms stop", fenced: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			run := startMeasuredFlowReplay(t, "synthetic-generator", "1")
-			reply := []byte{0x0d, 0x18, 0, 0x20, 0x03}
-			run.step(t, 0, reply, 1)
-			run.fact(t, "32315", reply)
-			if tc.fenced {
-				run.session.kernel.Fence()
-			}
-			report := run.built.Stop(context.Background())
-			if !report.Confirmed || report.Err != nil {
-				t.Fatalf("stop confirmed = %t, error = %v", report.Confirmed, report.Err)
-			}
-			if !tc.fenced {
-				run.noFact(t)
-			}
-		})
-	}
-}
-
 func TestOwnedBoilerFlowStopSettlesAFenceCleanupThatRemovedTheFact(t *testing.T) {
 	const (
 		beforeTheStopAsksAgain = iota

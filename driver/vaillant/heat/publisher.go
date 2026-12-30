@@ -66,6 +66,12 @@ func (p *Publisher) publishStatement(ctx context.Context, session semdriver.Sess
 	}
 	p.publishMu.Lock()
 	defer p.publishMu.Unlock()
+	if ctx == nil {
+		return errors.New("heat: nil context")
+	}
+	if session == nil || session.Publisher() == nil {
+		return errors.New("heat: nil session publisher")
+	}
 	replaced, err := p.publish(ctx, session, statement, faultOnly)
 	if err == nil || !operatorLinkRejected(err) || !replaced {
 		return err
@@ -75,12 +81,6 @@ func (p *Publisher) publishStatement(ctx context.Context, session semdriver.Sess
 }
 
 func (p *Publisher) publish(ctx context.Context, session semdriver.Session, statement Statement, faultOnly bool) (bool, error) {
-	if ctx == nil {
-		return false, errors.New("heat: nil context")
-	}
-	if session == nil || session.Publisher() == nil {
-		return false, errors.New("heat: nil session publisher")
-	}
 	if faultOnly && statement.GeneratorFault == nil && p.generatorFault.id == "" {
 		return false, nil
 	}
@@ -211,11 +211,7 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 		}
 		return false, err
 	}
-	p.held.remember(batch.ResourceUpserts)
-	p.held.forgetRelations(batch.RelationWithdrawals)
-	p.held.rememberRelations(batch.RelationUpserts)
-	p.noteOperatorLinks(pending)
-	p.notePublishedResources(published)
+	p.noteThermalGraph(batch, pending, published)
 	p.generatorFault = generatorFault
 	p.generatorFlow = generatorFlow
 	if !faultOnly {
@@ -229,6 +225,14 @@ func (p *Publisher) publish(ctx context.Context, session semdriver.Session, stat
 	p.qualifiedSettings = qualified
 	committed = true
 	return false, nil
+}
+
+func (p *Publisher) noteThermalGraph(batch semreg.PublicationBatch, pending []semreg.IdentityLink, published PublishedResources) {
+	p.held.remember(batch.ResourceUpserts)
+	p.held.forgetRelations(batch.RelationWithdrawals)
+	p.held.rememberRelations(batch.RelationUpserts)
+	p.noteOperatorLinks(pending)
+	p.notePublishedResources(published)
 }
 
 func stageThermalBatch(tx semdriver.PublicationTransaction, batch semreg.PublicationBatch) error {

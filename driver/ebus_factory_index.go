@@ -108,11 +108,11 @@ vaillant/heat/feeds_overrun.go 8y0avLxiPnJtt2MKHF4BQafuv+QXmkubiy9Fxmexs7M Overr
 vaillant/heat/feeds_system.go bpFmmhO9fFbwm9om4M/HNgM9Mapf4ZYphTLbG5DezEE SystemFeeds DeriveSystem DeriveFault
 vaillant/heat/feeds_zone.go K7oHNxjKWBbgJvFbH3n3FpN+ksw7H88+0Q16pThQAz0 ZoneFeeds
 vaillant/heat/heat_generator_fault.go YWwheTJlTbKj/f8fYCcID3h82hiAzGJoEtRQnBlZlek
-vaillant/heat/heat_generator_flow.go ZvSRZNLdfvaV0hTBc6gjXDdNJHREA8L2kh/7ndpja6U
+vaillant/heat/heat_generator_flow.go 6DPNc5Zbk3jolNJfJZfKq2/UYOkTM0kuJMMNcOkdCUE
 vaillant/heat/held_records.go WNnKQJH1PfRvbxFWQiciHBkgtLr577oMupAiXAPXCh8
 vaillant/heat/program_publication.go UXGGK56ldVk6gbEoazF6UauRW1VtNDQ9/mnF6pV4e+U programWeekdays
 vaillant/heat/published_resources.go 6JLav3Jw+c/nFeDR07vw5jE8wG30ykTj1qZSv7GhbQg
-vaillant/heat/publisher.go sjW4w4wB59uOyXSgGRMhKoXmyzJyfiOwJB6cp1DVl2w
+vaillant/heat/publisher.go gfksmBGchYZkTNPh2bguXBaEe4f7OSoiVX+KwUhQK/s
 vaillant/heat/relations.go gzoKpirg1OIjclM3Utm/UER8kyWBaZT0EC5RbktUpuY
 vaillant/heat/resources.go g8cjxm0+mMbTCwySlbwqpcFjYNKpKfJ2xSm0njUp4hg PumpRooted DeviceResource
 vaillant/heat/zone_settings.go 0oiVtDAHA3dbYJ4p+LN0dEB1H+zEMGftUVwgsJlBUw0 zoneSettingKinds

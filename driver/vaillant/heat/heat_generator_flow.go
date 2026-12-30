@@ -9,6 +9,9 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
+// GeneratorFlow is one flow temperature that the current heat generator reported,
+// with the reply it came from, its receipt times and the source admission it was
+// read under. Current reports whether that admission still permits publication.
 type GeneratorFlow struct {
 	Quantity                            semreg.Quantity
 	RouteEvidence                       string
@@ -71,6 +74,9 @@ func (p *Publisher) stageGeneratorFlow(batch *semreg.PublicationBatch, flow *Gen
 	return publishedGeneratorFlow{candidate.CandidateID, stamp, flow.Admission}, upsert
 }
 
+// WithdrawHeatGeneratorFlow withdraws the published flow temperature when it was
+// read under the given admission, and leaves every other observation in place. A
+// failed transaction keeps the publication so that the withdrawal can be retried.
 func (p *Publisher) WithdrawHeatGeneratorFlow(ctx context.Context, session semdriver.Session, admission context.Context) error {
 	p.publishMu.Lock()
 	defer p.publishMu.Unlock()

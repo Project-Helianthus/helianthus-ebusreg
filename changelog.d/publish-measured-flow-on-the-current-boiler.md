@@ -1,0 +1,1 @@
+Publish measured boiler flow in kelvin on the current heat generator through the driver’s existing native read. Retain the original receipt across missed reads and withdraw the observation when its source ends.

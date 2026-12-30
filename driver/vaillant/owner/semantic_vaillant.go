@@ -193,6 +193,8 @@ type vaillantSemanticPoller struct {
 	boiler                                *vaillantBoilerSnapshot
 	boilerFlowCached                      bool
 	boilerFlowObservedAt                  time.Time
+	boilerMeasuredFlow                    *boilerFlowSample
+	boilerMeasuredFlowClock               time.Time
 	currentErrorFault                     string
 	boilerFault                           boilerFaultSample
 	boilerFaultClock                      time.Time

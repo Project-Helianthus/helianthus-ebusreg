@@ -54,7 +54,7 @@ type boilerSettingBatch struct {
 
 func appendGeneratorBinding(batch *semreg.PublicationBatch, links *[]semreg.IdentityLink, statement Statement) (semreg.NativeBindingID, semreg.ResourceID) {
 	resource, _, resolved := DeviceResource(statement, false)
-	if !resolved || len(statement.BoilerCeilings) == 0 && statement.GeneratorFault == nil {
+	if !resolved || len(statement.BoilerCeilings) == 0 && statement.GeneratorFault == nil && statement.GeneratorFlow == nil {
 		return "", ""
 	}
 	return appendPositionedBinding(batch, links, resource, "generator-serial "+statement.GeneratorSerial, "B509 configuration"), resource

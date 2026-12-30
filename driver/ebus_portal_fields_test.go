@@ -142,14 +142,15 @@ func testPortalHeatingLimit(t *testing.T, key semdriver.InstanceKey, withControl
 	assertPortalHeatingFactAbsent(t, before, field)
 
 	assertSteppedRefresh(t, steps.RunRefreshStep, "discovery")
+	for _, service := range session.published().Services {
+		if service.Definition == field.ServiceRef {
+			t.Fatal("generator service was published without a boiler sample")
+		}
+	}
 	assertSteppedRefresh(t, steps.RunRefreshStep, "boiler_fast")
 	discovered := session.published()
 	generator := portalFixtureGenerator(t, native, discovered, withController)
-	for _, service := range discovered.Services {
-		if service.Definition == field.ServiceRef {
-			t.Fatal("generator service was published without a ceiling sample")
-		}
-	}
+	assertPortalServiceCarriesOnlyMeasuredFlow(t, discovered, field, generator)
 	assertPortalHeatingFactAbsent(t, discovered, field)
 
 	assertSteppedRefresh(t, steps.RunRefreshStep, "boiler_medium")
@@ -344,6 +345,35 @@ func assertPortalHeatingFactAbsent(t *testing.T, snapshot portalPublication, fie
 	t.Helper()
 	if candidates := snapshot.candidates(field.Ref.ID); len(candidates) != 0 {
 		t.Fatalf("unexpected limit candidates: %+v", candidates)
+	}
+}
+
+// Before a ceiling is read, the generator service belongs to the measured flow
+// alone and offers no setting.
+func assertPortalServiceCarriesOnlyMeasuredFlow(t *testing.T, snapshot portalPublication, field portalField, generator semreg.ResourceID) {
+	t.Helper()
+	flows := snapshot.candidates("thermal.measurement.heat_generator_flow_temperature")
+	if len(flows) != 1 || flows[0].BindingID == nil {
+		t.Fatalf("measured flow candidates = %+v, want one bound to %s", flows, generator)
+	}
+	dimensions := flows[0].Key.Dimensions
+	if len(dimensions) != 1 || dimensions[0].Value.Text == nil || *dimensions[0].Value.Text != string(generator) {
+		t.Fatalf("measured flow dimensions = %+v, want %s", dimensions, generator)
+	}
+	services := 0
+	for _, service := range snapshot.Services {
+		if service.Definition == field.ServiceRef {
+			services++
+		}
+	}
+	service, found := snapshot.generatorService(field, generator, flows[0].BindingID)
+	if !found || services != 1 {
+		t.Fatalf("generator services without a ceiling sample = %+v, want only that of the measured flow", snapshot.Services)
+	}
+	for _, capability := range snapshot.Capabilities {
+		if capability.Definition == field.CapabilityRef || capability.ServiceInstance == service.InstanceID {
+			t.Fatalf("ceiling capability was published without a ceiling sample: %+v", capability)
+		}
 	}
 }
 

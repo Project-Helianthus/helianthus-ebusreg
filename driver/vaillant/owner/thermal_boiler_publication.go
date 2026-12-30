@@ -2,6 +2,7 @@ package owner
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -9,13 +10,154 @@ import (
 	"math/big"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-ebusgo/protocol"
+	"github.com/Project-Helianthus/helianthus-ebusreg/driver/vaillant/heat"
+	"github.com/Project-Helianthus/helianthus-ebusreg/registry"
+	"github.com/Project-Helianthus/helianthus-ebusreg/vaillant/system"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	semdriver "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
+
+type boilerFlowRoute struct {
+	source, companion, target byte
+	admission                 *admissionDispatch
+	continuity                registry.QualifiedIdentityContinuity
+	serial                    string
+}
+
+type boilerFlowSample struct {
+	route    boilerFlowRoute
+	quantity semreg.Quantity
+	reply    []byte
+	received time.Time
+}
+
+func (p *vaillantSemanticPoller) boilerFlowRoute(request protocol.Frame) (boilerFlowRoute, bool) {
+	p.mu.Lock()
+	route := boilerFlowRoute{source: p.source, companion: p.companion, target: request.Target, admission: p.sourceAdmission}
+	available := p.installationSession != nil && request.Target != 0 && p.boilerAddress == request.Target && p.controller != request.Target
+	p.mu.Unlock()
+	if !available || p.reg == nil || route.admission == nil || route.admission.generation.Err() != nil ||
+		route.source != request.Source || request.EffectiveFrameType() != protocol.FrameTypeInitiatorTarget ||
+		request.Primary != vaillantB509Primary || request.Secondary != vaillantB509Secondary ||
+		!bytes.Equal(request.Data, []byte{0x0d, 0x18, 0x00}) {
+		return boilerFlowRoute{}, false
+	}
+	device, found := p.reg.LookupEntrySnapshot(route.target)
+	if !found || snapshotTargetAddressForRouting(device) != route.target {
+		return boilerFlowRoute{}, false
+	}
+	if !system.DeclareBoilerTarget(registry.DeviceInfo{Manufacturer: device.Manufacturer, DeviceID: device.DeviceID}).Declared {
+		return boilerFlowRoute{}, false
+	}
+	p.reg.WithCurrentQualifiedIdentityContinuity(route.target, func(witness registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+		identity := witness.IdentityAuthority
+		if strings.EqualFold(identity.Manufacturer, device.Manufacturer) && strings.EqualFold(identity.DeviceID, device.DeviceID) &&
+			strings.EqualFold(identity.SerialNumber, device.SerialNumber) {
+			route.serial, route.continuity = identity.SerialNumber, continuity
+		}
+	})
+	return route, route.serial != ""
+}
+
+func (r boilerFlowRoute) current(p *vaillantSemanticPoller) bool {
+	if r.admission.generation.Err() != nil {
+		return false
+	}
+	p.mu.Lock()
+	routed := p.sourceAdmission == r.admission && p.source == r.source && p.companion == r.companion &&
+		p.boilerAddress == r.target && p.controller != r.target
+	p.mu.Unlock()
+	if !routed {
+		return false
+	}
+	current := false
+	p.reg.WithCurrentQualifiedIdentityContinuity(r.target, func(_ registry.QualifiedIdentityWitness, continuity registry.QualifiedIdentityContinuity) {
+		current = continuity == r.continuity
+	})
+	return current
+}
+
+func (p *vaillantSemanticPoller) retainMeasuredBoilerFlow(route boilerFlowRoute, reply *protocol.Frame, err error) {
+	if err != nil || reply == nil || !route.current(p) {
+		return
+	}
+	quantity, valid := measuredBoilerFlowValue(reply.Data)
+	if !valid {
+		return
+	}
+	sample := &boilerFlowSample{route: route, quantity: quantity, reply: bytes.Clone(reply.Data), received: p.now()}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.boilerMeasuredFlowClock.IsZero() {
+		p.boilerMeasuredFlowClock = sample.received
+	}
+	p.boilerMeasuredFlow = sample
+}
+
+func measuredBoilerFlowValue(reply []byte) (semreg.Quantity, bool) {
+	switch {
+	case len(reply) == 5 && bytes.HasPrefix(reply, []byte{0x0d, 0x18, 0x00}):
+		return boilerFlowQuantity(reply[3:])
+	case len(reply) == 4 && bytes.HasPrefix(reply, []byte{0x18, 0x00}):
+		return boilerFlowQuantity(reply[2:])
+	default:
+		return semreg.Quantity{}, false
+	}
+}
+
+func (p *vaillantSemanticPoller) thermalBoilerFlow(target byte, serial string) *heat.GeneratorFlow {
+	p.mu.Lock()
+	sample, start := p.boilerMeasuredFlow, p.boilerMeasuredFlowClock
+	p.mu.Unlock()
+	if sample == nil || sample.route.target != target || sample.route.serial != strings.ToUpper(strings.TrimSpace(serial)) {
+		return nil
+	}
+	current := func() bool {
+		p.mu.Lock()
+		same := p.boilerMeasuredFlow == sample
+		p.mu.Unlock()
+		return same && sample.route.current(p)
+	}
+	if !sample.route.current(p) {
+		return nil
+	}
+	return &heat.GeneratorFlow{
+		Quantity: sample.quantity, Reply: sample.reply, ReceivedAt: sample.received, EvaluatedAt: p.now(), ClockStart: start,
+		RouteEvidence: fmt.Sprintf("B509 0D 18 00 %02x to %02x", sample.route.source, sample.route.target),
+		Admission:     sample.route.admission.generation, Current: current,
+	}
+}
+
+func (p *vaillantSemanticPoller) withdrawMeasuredBoilerFlow(admission context.Context) error {
+	p.mu.Lock()
+	publisher, ok := p.thermalGraph.(interface {
+		WithdrawHeatGeneratorFlow(context.Context, semdriver.Session, context.Context) error
+	})
+	ctx, session := p.installationCtx, p.installationSession
+	if sample := p.boilerMeasuredFlow; sample != nil && sample.route.admission.generation == admission {
+		p.boilerMeasuredFlow = nil
+	}
+	p.mu.Unlock()
+	if !ok || session == nil || ctx == nil || admission == nil {
+		return nil
+	}
+	return publisher.WithdrawHeatGeneratorFlow(context.WithoutCancel(ctx), session, admission)
+}
+
+func (p *vaillantSemanticPoller) lastBoilerFlowAdmission() context.Context {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sourceAdmission == nil {
+		return nil
+	}
+	return p.sourceAdmission.generation
+}
 
 type boilerThermalIdentity struct {
 	Asset                                           semreg.AssetID
@@ -182,22 +324,24 @@ func boilerThermalValue(o *boilerThermalObservation, b *boilerThermalBinding) (*
 	if len(o.Reply) != len(prefix)+2 || !bytes.Equal(o.Reply[:len(prefix)], prefix) {
 		return nil, false
 	}
-	raw := o.Reply[len(prefix):]
-	if raw[0] == 0 && raw[1] == 0x80 {
-		return nil, false
-	}
-	n := int64(int16(binary.LittleEndian.Uint16(raw)))
-	// The native value n/16 degree Celsius = (n*625)*10^-4, exactly, including
-	// valid zero. It is converted once, here, to the registry's kelvin.
-	kelvin, ok := thermalKelvinFromCelsius(thermalDecimal(big.NewInt(n*625), -4))
+	quantity, ok := boilerFlowQuantity(o.Reply[len(prefix):])
 	if !ok {
 		return nil, false
 	}
-	value := &semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Number: kelvin, Unit: thermalKelvin}}
+	value := &semreg.Value{Kind: semreg.ValueQuantity, Quantity: &quantity}
 	if thermal.New().ValidateFact(boilerThermalKey(), value) != nil {
 		return nil, false
 	}
 	return value, true
+}
+
+func boilerFlowQuantity(raw []byte) (semreg.Quantity, bool) {
+	n := int64(int16(binary.LittleEndian.Uint16(raw)))
+	if n < -100*16 || n > 200*16 {
+		return semreg.Quantity{}, false
+	}
+	kelvin, ok := thermalKelvinFromCelsius(thermalDecimal(big.NewInt(n*625), -4))
+	return semreg.Quantity{Number: kelvin, Unit: thermalKelvin}, ok
 }
 
 // boilerThermalField is the boiler flow field of the accepted thermal

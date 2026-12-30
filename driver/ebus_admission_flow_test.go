@@ -58,12 +58,17 @@ func receiveAdmissionEvent[T comparable](t *testing.T, events <-chan T, want T) 
 	}
 }
 
-func constructAdmissionFlow(t *testing.T, endpoint, options string, stream transport.RawTransport, reply func(protocol.Frame) []byte) *instance {
+func constructAdmissionFlow(t *testing.T, endpoint, options string, stream transport.RawTransport, reply func(protocol.Frame) []byte, inventory ...registry.DeviceInfo) *instance {
 	t.Helper()
 	wire := &retainedCallsWire{reply: reply}
 	devices := registry.NewDeviceRegistry(nil)
-	// Retained inventory lets the scan resolve a failed active pass without discovering a device.
-	devices.Register(registry.DeviceInfo{Address: 0x26, Manufacturer: "Synthetic"})
+	if len(inventory) == 0 {
+		// Retained inventory lets the scan resolve a failed active pass without discovering a device.
+		inventory = []registry.DeviceInfo{{Address: 0x26, Manufacturer: "Synthetic"}}
+	}
+	for _, device := range inventory {
+		devices.Register(device)
+	}
 	factory := NewFactoryWithTransport(func(context.Context, owner.Config) (owner.Substrate, error) {
 		return owner.Substrate{
 			Bus:       protocol.NewBus(wire, protocol.BusConfig{}, 0),

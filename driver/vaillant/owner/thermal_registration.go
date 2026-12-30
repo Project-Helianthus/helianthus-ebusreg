@@ -202,6 +202,7 @@ func (p *vaillantSemanticPoller) thermalStatement(draft thermalDraft) heat.State
 	if p != nil && p.reg != nil && draft.boilerAddress != 0 {
 		if snap, ok := p.reg.LookupEntrySnapshot(draft.boilerAddress); ok {
 			statement.GeneratorSerial = snap.SerialNumber
+			statement.GeneratorFlow = p.thermalBoilerFlow(draft.boilerAddress, statement.GeneratorSerial)
 		}
 	}
 	statement.HeatPumps = p.heatPumps(draft.catalog, draft.catalogErr)

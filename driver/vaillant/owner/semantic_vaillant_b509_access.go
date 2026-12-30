@@ -261,29 +261,43 @@ func (p *vaillantSemanticPoller) readB509ValueWithMaxAge(ctx context.Context, ta
 		timeout = 2 * time.Second
 	}
 
+	request := protocol.Frame{
+		FrameType: protocol.FrameTypeInitiatorTarget,
+		Source:    source,
+		Target:    target,
+		Primary:   vaillantB509Primary,
+		Secondary: vaillantB509Secondary,
+		Data:      buildB509ReadSelector(addr),
+	}
 	watchKey := engine.NewB509WatchKey(target, addr)
 	p.registerSweep.markScheduled(watchKey.Canonical())
 	watchRuntime := p.prepareSemanticReadWatchRuntime(watchKey)
 	maxAge := watchRuntime.maxAge
 	if maxAgeOverride >= 0 {
 		maxAge = maxAgeOverride
+	} else if addr == boilerB509FlowTemperature {
+		if _, measured := p.boilerFlowRoute(request); measured {
+			// The previous reply can still be cached when the next fast cycle starts.
+			// Measured flow needs a new receipt from that cycle's read.
+			maxAge = 0
+		}
 	}
 	value, stats, err := p.scheduler.GetWatchWithStats(ctx, watchKey, maxAge, func(ctx context.Context) ([]byte, error) {
 		var lastErr error
 		for attempt := 0; attempt < 3; attempt++ {
 			p.readMu.Lock()
 			reqCtx, cancel := context.WithTimeout(ctx, timeout)
-			request := protocol.Frame{
-				FrameType: protocol.FrameTypeInitiatorTarget,
-				Source:    source,
-				Target:    target,
-				Primary:   vaillantB509Primary,
-				Secondary: vaillantB509Secondary,
-				Data:      buildB509ReadSelector(addr),
-			}
 			ceiling, observed := p.boilerCeilingOwner(reqCtx, request, addr)
+			var flow boilerFlowRoute
+			var measured bool
+			if addr == boilerB509FlowTemperature {
+				flow, measured = p.boilerFlowRoute(request)
+			}
 			witness := p.nativeDeviceWitness(target)
 			response, err := p.sendSemanticFrame(reqCtx, request)
+			if measured {
+				p.retainMeasuredBoilerFlow(flow, response, err)
+			}
 			var payload []byte
 			var matched bool
 			if err == nil && response != nil {

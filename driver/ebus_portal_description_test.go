@@ -37,12 +37,13 @@ func TestPortalContributionIsTheClosedDocument(t *testing.T) {
 	document := portalObject(t, decodeMethodJSON(t, string(data)), "contract", "manifest_id", "manifest_version",
 		"contributor", "requires", "groups", "fields", "views", "actions", "diagnostics")
 	if document["contract"] != "helianthus.gateway.portal-contribution/v1" || document["manifest_id"] != "portal.ebus" ||
-		document["manifest_version"] != "1.0.0" {
+		document["manifest_version"] != "1.1.0" {
 		t.Errorf("identity = %v %v %v", document["contract"], document["manifest_id"], document["manifest_version"])
 	}
 	contributor := portalObject(t, document["contributor"], "driver_id", "native_contract")
 	contract := portalObject(t, contributor["native_contract"], "owner", "contract", "version")
-	if contributor["driver_id"] != "first" || contract["owner"] != string(Kind) {
+	if contributor["driver_id"] != "first" || contract["owner"] != string(Kind) || contract["contract"] != "ebusreg.native" ||
+		contract["version"] != "1.0.0" {
 		t.Errorf("contributor = %v", contributor)
 	}
 	requires := portalObject(t, document["requires"], "semantic_kernel", "packs")
@@ -53,27 +54,26 @@ func TestPortalContributionIsTheClosedDocument(t *testing.T) {
 	if pack := portalObject(t, packs[0], "id", "version"); pack["id"] != "helianthus.pack.thermal" || pack["version"] != "1.0.0" {
 		t.Errorf("pack = %v", pack)
 	}
-	for _, empty := range []string{"fields", "actions"} {
-		if list, ok := document[empty].([]any); !ok || len(list) != 0 {
-			t.Errorf("%s = %v, want an empty array", empty, document[empty])
-		}
+	if actions, ok := document["actions"].([]any); !ok || len(actions) != 0 {
+		t.Errorf("actions = %v, want an empty array", document["actions"])
 	}
 	groups := document["groups"].([]any)
-	if len(groups) != 1 {
+	if len(groups) != 2 {
 		t.Fatalf("groups = %v", groups)
 	}
 	group := portalObject(t, groups[0], "id", "label", "resource_context", "order")
 	portalObject(t, group["label"], "key", "default")
-	if group["resource_context"] == "" {
-		t.Error("the group has no resource context")
+	if group["id"] != "ebus" || group["resource_context"] != "instance" {
+		t.Errorf("Explorer group = %v", group)
 	}
 	views := document["views"].([]any)
-	if len(views) != 1 {
+	if len(views) != 2 {
 		t.Fatalf("views = %v", views)
 	}
 	view := portalObject(t, views[0], "id", "group", "label", "renderer", "slot", "field_ids", "diagnostic_ids", "order")
 	portalObject(t, view["label"], "key", "default")
-	if view["slot"] != "native_diagnostics" || view["group"] != group["id"] || view["renderer"] != "evidence_table" {
+	if view["id"] != "portal.ebus.explorer" || view["slot"] != "native_diagnostics" || view["group"] != group["id"] ||
+		view["renderer"] != "evidence_table" || view["order"] != float64(0) {
 		t.Errorf("view = %v", view)
 	}
 	var ids []any
@@ -89,6 +89,44 @@ func TestPortalContributionIsTheClosedDocument(t *testing.T) {
 	}
 	if !slices.Equal(view["diagnostic_ids"].([]any), ids) || len(view["field_ids"].([]any)) != 0 {
 		t.Errorf("the view shows %v of %v", view["diagnostic_ids"], ids)
+	}
+	assertPortalGeneratorView(t, document, groups[1], views[1])
+}
+
+func assertPortalGeneratorView(t *testing.T, document map[string]any, groupEntry, viewEntry any) {
+	t.Helper()
+	group := portalObject(t, groupEntry, "id", "label", "resource_context", "order")
+	portalObject(t, group["label"], "key", "default")
+	if group["id"] != "heat_generator" || group["resource_context"] != "heat_generator" || group["order"] != float64(1) {
+		t.Errorf("generator group = %v", group)
+	}
+	fields := document["fields"].([]any)
+	if len(fields) != 1 {
+		t.Fatalf("fields = %v", fields)
+	}
+	field := portalObject(t, fields[0], "id", "group", "label", "ref", "unit_ref", "service_ref", "capability_ref", "order")
+	label := portalObject(t, field["label"], "key", "default")
+	if field["id"] != "heating_flow_temperature_maximum" || field["group"] != group["id"] || label["default"] != "Maximum heating flow temperature" {
+		t.Errorf("generator field = %v", field)
+	}
+	for member, id := range map[string]string{
+		"ref":            "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+		"unit_ref":       "unit.kelvin",
+		"service_ref":    "thermal.service.heat_generator",
+		"capability_ref": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+	} {
+		ref := portalObject(t, field[member], "id", "pack", "version")
+		pack := portalObject(t, ref["pack"], "id", "version")
+		if ref["id"] != id || ref["version"] != "1.0.0" || pack["id"] != "helianthus.pack.thermal" || pack["version"] != "1.0.0" {
+			t.Errorf("%s = %v, want %s from the thermal pack", member, ref, id)
+		}
+	}
+	view := portalObject(t, viewEntry, "id", "group", "label", "renderer", "slot", "field_ids", "diagnostic_ids", "order")
+	portalObject(t, view["label"], "key", "default")
+	if view["id"] != "portal.ebus.heat_generator" || view["group"] != group["id"] || view["renderer"] != "field_table" ||
+		view["slot"] != "lens" || view["order"] != float64(1) || !slices.Equal(view["field_ids"].([]any), []any{field["id"]}) ||
+		len(view["diagnostic_ids"].([]any)) != 0 {
+		t.Errorf("generator view = %v", view)
 	}
 }
 
@@ -135,6 +173,11 @@ func TestPortalContributionNamesMembersOfTheNamespace(t *testing.T) {
 	}
 	if !named["query.adapter_hardware_info"] {
 		t.Error("the description does not name the adapter information")
+	}
+	progress := tree.Ref(rootMemberRef(t, f.registry.Root(), tree.KeywordStreams, "explorer_scan_progress"))
+	stream, err := cut.Describe(context.Background(), progress)
+	if err != nil || stream.Local != "explorer_scan_progress" || stream.Kind != tree.EntryStream || stream.Withdrawn {
+		t.Errorf("Explorer progress stream: %+v, %v", stream, err)
 	}
 }
 

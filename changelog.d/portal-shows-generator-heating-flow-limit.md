@@ -1,0 +1,1 @@
+- The eBUS Portal shows the published maximum heating flow temperature in kelvin on its heat generator in both controller installations and standalone boilers.
